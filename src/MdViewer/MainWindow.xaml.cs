@@ -109,6 +109,9 @@ namespace MdViewer
         /// <summary>页面回报的「最后一次滚动比例」，关窗/切文档时同步落盘用。</summary>
         private double _liveRatio;
 
+        /// <summary>当前页面的编号；用来丢弃上一页迟到的滚动消息。</summary>
+        private string _currentDocId;
+
         /// <summary>进宽屏之前目录是不是开着的：退出宽屏时按这个还原，不动设置里的 TocVisible。</summary>
         private bool _tocBeforeWide;
 
@@ -350,7 +353,12 @@ namespace MdViewer
                             ? rp.GetString()
                             : null;
                         double ratio;
+                        string docId = raw;
+                        int bar = raw == null ? -1 : raw.IndexOf('|');
+                        if (bar >= 0) { docId = raw.Substring(0, bar); raw = raw.Substring(bar + 1); }
+
                         if (!string.IsNullOrEmpty(_currentPath) &&
+                            (string.IsNullOrEmpty(_currentDocId) || string.Equals(docId, _currentDocId, StringComparison.Ordinal)) &&
                             double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out ratio) &&
                             ratio >= 0 && ratio <= 1)
                         {
@@ -682,14 +690,17 @@ namespace MdViewer
 
             _docSeq++;
             _docHost = "md" + _docSeq + ".local";
+            _currentDocId = _docSeq.ToString(CultureInfo.InvariantCulture);
             string dir = Path.GetDirectoryName(_currentPath) ?? App.DataDir;
 
             string body = ImageRewriter.Rewrite(_doc.BodyHtml, dir, _docHost);
             body = ImageRewriter.RewriteLinks(body, dir, _docHost);
 
+            var pageOptions = BuildPageOptions(Path.GetFileName(_currentPath), "https://" + _docHost);
+            pageOptions.DocId = _currentDocId;
             var page = MarkdownRenderer.BuildPage(
                 new RenderedMarkdown { BodyHtml = body, Toc = _doc.Toc },
-                BuildPageOptions(Path.GetFileName(_currentPath), "https://" + _docHost));
+                pageOptions);
 
             try
             {
@@ -745,6 +756,7 @@ namespace MdViewer
             if (_epub == null || !_webReady) return;
 
             _docSeq++;
+            _currentDocId = _docSeq.ToString(CultureInfo.InvariantCulture);
 
             var epubDoc = new RenderedMarkdown { BodyHtml = _epub.BodyHtml, Toc = _epub.Toc };
             var options = BuildPageOptions(
@@ -753,6 +765,7 @@ namespace MdViewer
                     : _epub.Title,
                 "https://" + CacheHost,
                 epubDoc);
+            options.DocId = _currentDocId;
 
             options.ExtraOrigins = new List<string> { "https://" + _epubHost };
             options.BodyClass = App.Settings.WideMode ? "epub-body wide" : "epub-body";
@@ -1041,11 +1054,11 @@ namespace MdViewer
                 App.Settings.ScrollPositions = new Dictionary<string, double>();
             App.Settings.ScrollPositions[path] = Math.Round(ratio, 4);
 
-            if (App.Settings.ScrollPositions.Count > 40)
+            if (App.Settings.ScrollPositions.Count > 20)
             {
                 // 太多就只留最近的一批（字典无序，按值不重要，直接砍）
                 var keys = new List<string>(App.Settings.ScrollPositions.Keys);
-                for (int i = 0; i < keys.Count - 40; i++) App.Settings.ScrollPositions.Remove(keys[i]);
+                for (int i = 0; i < keys.Count - 20; i++) App.Settings.ScrollPositions.Remove(keys[i]);
             }
             App.SaveSettings();
         }
@@ -1097,6 +1110,7 @@ namespace MdViewer
             _currentPath = null;
             _currentKind = KindMarkdown;
             _liveRatio = 0;
+            _currentDocId = null;
             _epub = null;
             _epubHost = null;
             StopWatching();
@@ -1372,6 +1386,16 @@ namespace MdViewer
             App.Settings.WindowHeight = Height;
         }
 
+        /// <summary>设置里清了历史：标签栏、欢迎页最近列表一起清掉（当前打开的文档不关）。</summary>
+        public void ApplyHistoryCleared()
+        {
+            _tabs.Clear();
+            PersistTabs();
+            RefreshTabBar();
+            _liveRatio = 0;
+            UpdateWelcomeRecent();
+            StatusRight.Text = "已清除历史记录";
+        }
         /// <summary>设置里改了「默认显示目录」时，把开关同步到工具栏。</summary>
         public void SyncTocVisibility(bool visible)
         {

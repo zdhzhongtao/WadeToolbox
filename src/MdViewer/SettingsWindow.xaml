@@ -248,8 +248,11 @@
                         <StackPanel Orientation="Horizontal">
                             <Button x:Name="ResetButton" Content="恢复默认设置" Style="{StaticResource GhostButton}"
                                     Padding="14,6" Click="ResetSettings_Click" />
+                            <Button x:Name="ClearHistoryButton" Content="清除历史记录" Style="{StaticResource GhostButton}"
+                                    Padding="14,6" Margin="8,0,0,0" Click="ClearHistory_Click"
+                                    ToolTip="清空最近打开、阅读位置和上次打开的标签，不影响主题/字体/文件关联" />
                         </StackPanel>
-                        <TextBlock Text="外观（明暗、主题、字号、正文宽度、宽屏）、阅读开关、更新配置回到出厂值。最近打开、每篇读到的位置、窗口大小会保留 —— 那些是你的使用痕迹，不是设置。重置前会自动备份一份 settings.json 到数据目录。"
+                        <TextBlock Text="恢复默认设置只动外观、阅读开关和更新配置；最近打开、阅读位置、窗口大小属于使用痕迹，会保留。历史现在单独存在 history.json，可用「清除历史记录」清空。重置前会自动备份一份 settings.json 到数据目录。"
                                    Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,10,0,0" />
                     </StackPanel>
                 </Border>

@@ -104,6 +104,9 @@ namespace MdViewer.Core
         /// <summary>用户自定义皮肤 css（空 = 不用）。排在 style.css 之后，好让它覆盖变量。</summary>
         public string CustomCss { get; set; }
 
+        /// <summary>这一页的编号。页面回报滚动位置时带上它，宿主用来丢弃上一页的迟到消息。</summary>
+        public string DocId { get; set; }
+
         public PageOptions()
         {
             Title = "Markdown";
@@ -307,6 +310,8 @@ namespace MdViewer.Core
 
             sb.Append("<body");
             if (bodyClass.Length > 0) sb.Append(" class=\"").Append(WebUtility.HtmlEncode(bodyClass)).Append('"');
+            if (!string.IsNullOrWhiteSpace(options.DocId))
+                sb.Append(" data-doc-id=\"").Append(WebUtility.HtmlEncode(options.DocId)).Append('"');
             sb.Append(" style=\"--md-font-size:").Append(fontSize.ToString(CultureInfo.InvariantCulture)).Append("px;");
             sb.Append("--content-width:").Append(widthValue).Append(';');
 

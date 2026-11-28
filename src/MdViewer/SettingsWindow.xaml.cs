@@ -653,6 +653,22 @@ namespace MdViewer
 
         // ───────────────────────── 重置 ─────────────────────────
 
+        private void ClearHistory_Click(object sender, RoutedEventArgs e)
+        {
+            var confirm = MessageBox.Show(
+                "会清空：最近打开、每篇文档的阅读位置、上次打开的标签。\n\n主题、字体、文件关联、书库目录都不受影响。继续？",
+                "清除历史记录", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (confirm != MessageBoxResult.Yes) return;
+
+            App.ClearHistory();
+
+            var owner = Owner as MainWindow;
+            if (owner != null)
+            {
+                owner.ApplyHistoryCleared();
+                owner.ShowToast("已清除历史记录", "最近打开、阅读位置、标签已清空", App.DataDir);
+            }
+        }
         /// <summary>
         /// 恢复默认设置。改的是本窗口背后那一个 App.Settings 实例（整体替换），
         /// 所以重置完必须重新 LoadValues，否则界面上还是旧值。

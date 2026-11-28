@@ -43,7 +43,7 @@ namespace MdViewer.Tests
         }
 
         [Fact]
-        public void 最多十二条()
+        public void 最多八条()
         {
             using (var dir = new TempDir())
             {
@@ -54,7 +54,7 @@ namespace MdViewer.Tests
                     current = RecentFiles.Add(current, path, Now.AddMinutes(i));
                 }
                 Assert.Equal(RecentFiles.MaxCount, current.Count);
-                Assert.Equal(12, current.Count);
+                Assert.Equal(8, current.Count);
                 Assert.EndsWith("f19.md", current[0].Path, StringComparison.OrdinalIgnoreCase);
             }
         }

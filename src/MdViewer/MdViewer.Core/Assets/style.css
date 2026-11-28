@@ -780,7 +780,8 @@ pre {
     border: 1px solid var(--line);
     border-radius: var(--radius, 8px);
     /* 右侧留出复制按钮/语言标签的位置，代码首行不再被压住 */
-    padding: 14px 88px 14px 16px;
+    /* 复制按钮在顶部，代码从第二行开始，不会被压住；右侧不再预留，避免多出横向滚动条 */
+    padding: 34px 16px 14px 16px;
     overflow-x: auto;
     line-height: 1.6;
 }
@@ -997,7 +998,7 @@ section.epub-chapter img { border-radius: calc(var(--radius, 8px) * .5); }
     overflow-x: auto;
 }
 
-.mermaid svg { max-width: none; height: auto; }
+.mermaid svg { max-width: 100%; height: auto; }
 
 /* 库没加载出来时把源码还回去，至少能看 */
 pre.mermaid-failed {
@@ -1279,7 +1280,7 @@ p, li, h1, h2, h3, h4, h5, h6, td, th, blockquote, .markdown-body {
     body.zen,
     body.zen.wide { padding: 0; }
     /* 长代码行在纸上没有滚动条，必须换行，否则右侧被静默裁掉 */
-    pre { overflow: visible !important; white-space: pre-wrap !important; padding-right: 16px !important; }
+    pre { overflow: visible !important; white-space: pre-wrap !important; padding: 14px 16px !important; }
     pre code { white-space: pre-wrap !important; overflow-wrap: anywhere; word-break: break-word; }
     .mermaid { overflow: visible; }
     .mermaid svg { max-width: 100%; }

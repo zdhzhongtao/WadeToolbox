@@ -66,7 +66,6 @@ namespace MdViewer.Tests
 
             Assert.Single(reset.RecentEntries);
             Assert.Equal(@"D:\docs\a.md", reset.RecentEntries[0].Path);
-            Assert.Single(reset.RecentFiles);
             Assert.Equal(0.42, reset.ScrollPositions[@"D:\docs\a.md"], 3);
             Assert.Equal(@"D:\docs", reset.LastDir);
             Assert.True(reset.AssocHinted);

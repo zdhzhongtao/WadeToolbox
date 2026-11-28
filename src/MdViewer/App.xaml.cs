@@ -185,10 +185,10 @@ namespace MdViewer
             }
 
             Settings = SettingsStore.Load(DataDir);
-            if (Settings.RecentFiles == null) Settings.RecentFiles = new System.Collections.Generic.List<string>();
-            if (Settings.RecentEntries == null) Settings.RecentEntries = new System.Collections.Generic.List<RecentEntry>();
-            if (Settings.ScrollPositions == null) Settings.ScrollPositions = new System.Collections.Generic.Dictionary<string, double>();
+            // 历史单独存 history.json；第一次运行会从老 settings.json 里迁移出来
+            Settings.History = HistoryStore.Load(DataDir);
             SettingsStore.Normalize(Settings);
+            EnsureHistoryFiles();
             ApplyTheme(Theme.ForMarkdownTheme(EffectiveMarkdownTheme));
             HookSystemThemeChange();
 
@@ -494,6 +494,16 @@ namespace MdViewer
         {
             try { SettingsStore.Save(DataDir, Settings); }
             catch (Exception ex) { Log.Error("保存设置失败", ex); }
+
+            try { HistoryStore.Save(DataDir, Settings.History); }
+            catch (Exception ex) { Log.Error("保存历史失败", ex); }
+        }
+
+        /// <summary>清空最近打开、阅读位置、会话标签（设置本身不动）。</summary>
+        public static void ClearHistory()
+        {
+            Settings.History = new HistoryData();
+            SaveSettings();
         }
 
         /// <summary>
@@ -538,6 +548,34 @@ namespace MdViewer
             }
         }
 
+        /// <summary>
+        /// 第一次跑 0.5.6：history.json 还没建就把内存里的历史落盘；
+        /// 老 settings.json 里还残留历史字段的话顺手重写一份干净的（只剩配置）。
+        /// </summary>
+        private static void EnsureHistoryFiles()
+        {
+            try
+            {
+                bool historyExists = File.Exists(HistoryStore.PathIn(DataDir));
+                if (!historyExists) HistoryStore.Save(DataDir, Settings.History);
+
+                string settingsPath = SettingsStore.PathIn(DataDir);
+                bool legacy = false;
+                if (File.Exists(settingsPath))
+                {
+                    string json = File.ReadAllText(settingsPath);
+                    legacy = json.IndexOf("\"RecentEntries\"", StringComparison.Ordinal) >= 0
+                             || json.IndexOf("\"ScrollPositions\"", StringComparison.Ordinal) >= 0
+                             || json.IndexOf("\"OpenTabs\"", StringComparison.Ordinal) >= 0;
+                }
+
+                if (legacy) SettingsStore.Save(DataDir, Settings);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("迁移历史文件失败", ex);
+            }
+        }
         /// <summary>清掉上次渲染留下的 html，别让 cache 目录越堆越大。</summary>
         private static void CleanCache()
         {

@@ -1095,7 +1095,8 @@
             if (now - lastRatioPost > 700 && Math.abs(ratio - lastRatioValue) > 0.002) {
                 lastRatioPost = now;
                 lastRatioValue = ratio;
-                post('scrollRatio', ratio.toFixed(4));
+                var docId = (document.body && document.body.getAttribute('data-doc-id')) || '';
+                post('scrollRatio', docId + '|' + ratio.toFixed(4));
             }
             ticking = false;
         });

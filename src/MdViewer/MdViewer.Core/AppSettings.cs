@@ -10,6 +10,10 @@ namespace MdViewer.Core
     /// <summary>存 %APPDATA%\MdViewer\settings.json 的东西。Version 是配置格式版本。</summary>
     public sealed class AppSettings
     {
+        /// <summary>使用痕迹（最近打开、阅读位置、会话标签），单独存 history.json。</summary>
+        [JsonIgnore]
+        public HistoryData History { get; set; } = new HistoryData();
+
         /// <summary>配置格式版本。1 = 最初版；2 = 加最近条目时间、阅读宽度、自动刷新、更新设置。</summary>
         public int Version { get; set; } = SettingsStore.CurrentVersion;
 
@@ -44,11 +48,21 @@ namespace MdViewer.Core
         /// </summary>
         public bool WideMode { get; set; }
 
-        /// <summary>旧版字段：只有路径。保留是为了能从老配置迁移，新代码只写不用。</summary>
-        public List<string> RecentFiles { get; set; } = new List<string>();
+        /// <summary>旧版字段：只有路径。仅迁移用。</summary>
+        [JsonIgnore]
+        public List<string> RecentFiles
+        {
+            get { return History.RecentFiles; }
+            set { History.RecentFiles = value; }
+        }
 
         /// <summary>最近打开（带时间），最新的在第 0 位。</summary>
-        public List<RecentEntry> RecentEntries { get; set; } = new List<RecentEntry>();
+        [JsonIgnore]
+        public List<RecentEntry> RecentEntries
+        {
+            get { return History.RecentEntries; }
+            set { History.RecentEntries = value; }
+        }
 
         public double WindowWidth { get; set; } = 1200;
         public double WindowHeight { get; set; } = 820;
@@ -59,7 +73,12 @@ namespace MdViewer.Core
         public bool WindowMaximized { get; set; }
         public double TocWidth { get; set; } = 240;
         public bool TocVisible { get; set; } = true;
-        public string LastDir { get; set; } = string.Empty;
+        [JsonIgnore]
+        public string LastDir
+        {
+            get { return History.LastDir; }
+            set { History.LastDir = value; }
+        }
 
         /// <summary>用户已经点过"关联 .md 文件"（仅用于界面提示，真实状态去读注册表）。</summary>
         public bool AssocHinted { get; set; }
@@ -70,8 +89,13 @@ namespace MdViewer.Core
         /// <summary>重新打开同一篇文档时回到上次的阅读位置。</summary>
         public bool RememberScroll { get; set; } = true;
 
-        /// <summary>每篇文档读到哪儿了（0~1 的比例），键是完整路径，最多留 40 条。</summary>
-        public Dictionary<string, double> ScrollPositions { get; set; } = new Dictionary<string, double>();
+        /// <summary>每篇文档读到哪儿了（0~1 的比例），键是完整路径。</summary>
+        [JsonIgnore]
+        public Dictionary<string, double> ScrollPositions
+        {
+            get { return History.ScrollPositions; }
+            set { History.ScrollPositions = value; }
+        }
 
         /// <summary>GitHub 仓库（owner/repo），自动更新从这里取最新 Release。</summary>
         public string UpdateRepo { get; set; } = "zdhzhongtao/WadeToolbox";
@@ -112,10 +136,20 @@ namespace MdViewer.Core
         public bool RestoreLastDocument { get; set; } = true;
 
         /// <summary>上次看的文档（会话恢复用）。</summary>
-        public string LastDocument { get; set; } = string.Empty;
+        [JsonIgnore]
+        public string LastDocument
+        {
+            get { return History.LastDocument; }
+            set { History.LastDocument = value; }
+        }
 
         /// <summary>上次打开着的标签（会话恢复用，最新的在最后）。</summary>
-        public List<string> OpenTabs { get; set; } = new List<string>();
+        [JsonIgnore]
+        public List<string> OpenTabs
+        {
+            get { return History.OpenTabs; }
+            set { History.OpenTabs = value; }
+        }
 
         /// <summary>「用其他程序编辑」用的命令（空 = 自动找 VS Code → Typora → 记事本）。</summary>
         public string ExternalEditor { get; set; } = string.Empty;
@@ -210,7 +244,6 @@ namespace MdViewer.Core
                 settings.RecentEntries = RecentFiles.FromLegacy(settings.RecentFiles);
 
             settings.RecentEntries = RecentFiles.Normalize(settings.RecentEntries);
-            settings.RecentFiles = RecentFiles.ToPaths(settings.RecentEntries);
 
             if (string.IsNullOrWhiteSpace(settings.UpdateRepo)) settings.UpdateRepo = "zdhzhongtao/WadeToolbox";
             if (settings.SkippedVersion == null) settings.SkippedVersion = string.Empty;
@@ -411,7 +444,6 @@ namespace MdViewer.Core
 
             // 先把设置收敛到合法状态，再把最近列表镜像回旧字段（万一回退到老版本也还能用）
             Normalize(settings);
-            settings.RecentFiles = RecentFiles.ToPaths(settings.RecentEntries);
             AtomicFile.WriteJson(PathIn(dataDir), settings, JsonOptions);
         }
     }

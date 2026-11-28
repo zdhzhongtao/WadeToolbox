@@ -62,14 +62,15 @@ namespace MdViewer.Tests
                     OpenedAt = new DateTimeOffset(2026, 11, 15, 9, 0, 0, TimeSpan.FromHours(8)).ToString("o")
                 });
                 SettingsStore.Save(dir.Path, settings);
+                HistoryStore.Save(dir.Path, settings.History);
 
                 var loaded = SettingsStore.Load(dir.Path);
+                loaded.History = HistoryStore.Load(dir.Path);
                 Assert.Equal(SettingsStore.CurrentVersion, loaded.Version);
                 Assert.Equal("dark", loaded.Theme);
                 Assert.Equal(20, loaded.FontSize);
                 Assert.False(loaded.TocVisible);
-                Assert.Single(loaded.RecentFiles);
-                Assert.Single(loaded.RecentEntries);
+                Assert.Single(loaded.History.RecentEntries);
             }
         }
 
@@ -137,9 +138,15 @@ namespace MdViewer.Tests
                     OpenedAt = new DateTimeOffset(2026, 11, 15, 9, 0, 0, TimeSpan.FromHours(8)).ToString("o")
                 });
                 SettingsStore.Save(dir.Path, settings);
+                HistoryStore.Save(dir.Path, settings.History);
+
+                // 历史单独存 history.json；settings.json 里不应该再有这些痕迹
+                string settingsJson = File.ReadAllText(SettingsStore.PathIn(dir.Path));
+                Assert.DoesNotContain("RecentEntries", settingsJson);
+                Assert.DoesNotContain("ScrollPositions", settingsJson);
 
                 // OpenedTime 是只读计算属性，写进 json 就是纯噪音（而且永远不同步）
-                string json = File.ReadAllText(SettingsStore.PathIn(dir.Path));
+                string json = File.ReadAllText(HistoryStore.PathIn(dir.Path));
                 Assert.DoesNotContain("OpenedTime", json);
                 Assert.Contains("OpenedAt", json);
             }
@@ -153,7 +160,8 @@ namespace MdViewer.Tests
                 dir.File("settings.json",
                     "{\"Version\":1,\"RecentFiles\":[\"C:\\\\a.md\",\"C:\\\\b.md\"]}");
 
-                var loaded = SettingsStore.Load(dir.Path);
+                // 0.5.6 起历史从 settings.json 迁到 history.json
+                HistoryData loaded = HistoryStore.Load(dir.Path);
 
                 Assert.Equal(2, loaded.RecentEntries.Count);
                 Assert.Equal(@"C:\a.md", loaded.RecentEntries[0].Path);

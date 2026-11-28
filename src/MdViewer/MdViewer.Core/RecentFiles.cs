@@ -42,7 +42,7 @@ namespace MdViewer.Core
     /// </summary>
     public static class RecentFiles
     {
-        public const int MaxCount = 12;
+        public const int MaxCount = 8;
 
         public static List<RecentEntry> Add(IEnumerable<RecentEntry> current, string path, DateTimeOffset now)
         {

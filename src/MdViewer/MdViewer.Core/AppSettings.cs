@@ -250,6 +250,14 @@ namespace MdViewer.Core
             if (settings.LastUpdateCheck == null) settings.LastUpdateCheck = string.Empty;
             if (settings.LastDir == null) settings.LastDir = string.Empty;
 
+            // 老配置里的更新仓库还是几个工具共用的旧仓库（WorkEncourager），
+            // 在那里找不到 MdViewer 的 release；迁到本仓库。
+            string repo = (settings.UpdateRepo ?? string.Empty).Trim().Trim('/');
+            if (repo.Length == 0 || string.Equals(repo, "zdhzhongtao/WorkEncourager", StringComparison.OrdinalIgnoreCase))
+                settings.UpdateRepo = "zdhzhongtao/WadeToolbox";
+            else
+                settings.UpdateRepo = repo;
+
             // ── 0.5.0 新增字段的收敛 ──
             settings.FontBody = CleanFontName(settings.FontBody);
             settings.FontCode = CleanFontName(settings.FontCode);

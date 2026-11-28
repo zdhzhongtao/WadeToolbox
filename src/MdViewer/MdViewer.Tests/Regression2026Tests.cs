@@ -256,6 +256,17 @@ namespace MdViewer.Tests
             Assert.True(settings.ScrollPositions.ContainsKey(@"c:\c.md"));
         }
 
+        [Fact]
+        public void 旧的更新仓库会迁到本仓库()
+        {
+            var settings = new AppSettings { UpdateRepo = "zdhzhongtao/WorkEncourager" };
+            SettingsStore.Normalize(settings);
+            Assert.Equal("zdhzhongtao/WadeToolbox", settings.UpdateRepo);
+
+            var custom = new AppSettings { UpdateRepo = "someone/else" };
+            SettingsStore.Normalize(custom);
+            Assert.Equal("someone/else", custom.UpdateRepo);
+        }
         // ───────────────────────── 更新 ─────────────────────────
 
         [Fact]

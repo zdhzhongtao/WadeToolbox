@@ -164,7 +164,7 @@ namespace MdViewer
             }
             catch (Exception ex)
             {
-                MessageBox.Show("无法创建数据目录：" + DataDir + "\n" + ex.Message, "启动失败");
+                AppDialog.Error(null, "无法创建数据目录：" + DataDir + "\n" + ex.Message, "启动失败");
                 Shutdown(1);
                 return;
             }
@@ -246,7 +246,7 @@ namespace MdViewer
                 catch (Exception ex)
                 {
                     Log.Error("生成样例失败", ex);
-                    MessageBox.Show("生成样例失败：" + ex.Message, "出错了");
+                    AppDialog.Error(null, "生成样例失败：" + ex.Message, "出错了");
                     Shutdown(1);
                     return;
                 }
@@ -269,8 +269,9 @@ namespace MdViewer
                     Log.Info("已有实例在运行，转发失败，直接退出。");
                     if (!string.IsNullOrWhiteSpace(initialPath))
                     {
-                        MessageBox.Show("本程序已经在运行，但暂时没能把文件交给它。\n请稍等一秒再双击一次，或从任务栏切到已打开的窗口。",
-                            "Markdown 阅读器", MessageBoxButton.OK, MessageBoxImage.Information);
+                        AppDialog.Info(null,
+                            "本程序已经在运行，但暂时没能把文件交给它。\n请稍等一秒再双击一次，或从任务栏切到已打开的窗口。",
+                            "Markdown 阅读器");
                     }
                 }
                 Shutdown(0);

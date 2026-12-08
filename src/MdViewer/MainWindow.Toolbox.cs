@@ -109,7 +109,7 @@ namespace MdViewer
             string path = EnsureToolboxFile();
             if (string.IsNullOrEmpty(path))
             {
-                MessageBox.Show("Web 工具箱没能释放出来，日志里有详细原因。", "出错了");
+                AppDialog.Error(this, "Web 工具箱没能释放出来，日志里有详细原因。", "出错了");
                 return;
             }
 
@@ -121,7 +121,7 @@ namespace MdViewer
             catch (Exception ex)
             {
                 Log.Error("打开 Web 工具箱失败", ex);
-                MessageBox.Show("打不开浏览器：\n" + path + "\n\n" + ex.Message, "出错了");
+                AppDialog.Error(this, "打不开浏览器：\n" + path + "\n\n" + ex.Message, "出错了");
             }
         }
     }

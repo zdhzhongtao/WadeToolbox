@@ -46,7 +46,7 @@ namespace MdViewer
             catch (Exception ex)
             {
                 Log.Error("生成样例失败", ex);
-                MessageBox.Show("生成样例失败：" + ex.Message, "出错了");
+                AppDialog.Error(this, "生成样例失败：" + ex.Message, "出错了");
             }
         }
 
@@ -165,6 +165,7 @@ namespace MdViewer
             App.DarkOverride = null;
             App.ApplyTheme(Theme.ForMarkdownTheme(theme));
             DwmHelper.ApplyDarkTitleBar(this, theme.IsDark);
+            DwmHelper.SyncThemeBorder(this, IsActive);
             App.SaveSettings();
             UpdateChrome();
             ApplyViewBackground();
@@ -310,7 +311,7 @@ namespace MdViewer
         {
             if (!_webReady)
             {
-                MessageBox.Show("页面还没准备好（或者 WebView2 运行时缺失），暂时导不出 PDF。", "导出 PDF");
+                AppDialog.Warn(this, "页面还没准备好（或者 WebView2 运行时缺失），暂时导不出 PDF。", "导出 PDF");
                 return;
             }
             if (string.IsNullOrEmpty(_currentPath)) return;
@@ -358,13 +359,13 @@ namespace MdViewer
                 }
                 else
                 {
-                    MessageBox.Show("导出 PDF 没成功，打印机/环境可能有限制。", "导出 PDF");
+                    AppDialog.Error(this, "导出 PDF 没成功，打印机/环境可能有限制。", "导出 PDF");
                 }
             }
             catch (Exception ex)
             {
                 Log.Error("导出 PDF 失败", ex);
-                MessageBox.Show("导出 PDF 失败：" + ex.Message, "出错了");
+                AppDialog.Error(this, "导出 PDF 失败：" + ex.Message, "出错了");
             }
         }
 
@@ -486,7 +487,7 @@ namespace MdViewer
             catch (Exception ex)
             {
                 Log.Error("导出 HTML 失败", ex);
-                MessageBox.Show("导出 HTML 失败：" + ex.Message, "出错了");
+                AppDialog.Error(this, "导出 HTML 失败：" + ex.Message, "出错了");
             }
         }
 
@@ -609,7 +610,7 @@ namespace MdViewer
             catch (Exception ex)
             {
                 Log.Error("保存 SVG 失败", ex);
-                MessageBox.Show("保存 SVG 失败：" + ex.Message, "出错了");
+                AppDialog.Error(this, "保存 SVG 失败：" + ex.Message, "出错了");
             }
         }
         // ───────────────────────── 文件关联 ─────────────────────────
@@ -619,7 +620,7 @@ namespace MdViewer
             string exe = Environment.ProcessPath;
             if (string.IsNullOrWhiteSpace(exe))
             {
-                MessageBox.Show("拿不到本程序路径，关联失败。", "关联 .md 文件");
+                AppDialog.Error(this, "拿不到本程序路径，关联失败。", "关联 .md 文件");
                 return;
             }
 
@@ -637,32 +638,33 @@ namespace MdViewer
                         + string.Join("\n· ", plan.SkippedDefaults);
                 }
 
-                MessageBox.Show("已注册到当前用户（HKCU），不需要管理员。\n\n" + FileAssociation.UserHint + extra,
+                AppDialog.Info(this, "已注册到当前用户（HKCU），不需要管理员。\n\n" + FileAssociation.UserHint + extra,
                     "关联 .md 文件");
             }
             catch (Exception ex)
             {
                 Log.Error("写注册表失败", ex);
-                MessageBox.Show("关联失败：" + ex.Message, "出错了");
+                AppDialog.Error(this, "关联失败：" + ex.Message, "出错了");
             }
         }
 
         private void Unassoc_Click(object sender, RoutedEventArgs e)
         {
-            var result = MessageBox.Show("只删除本程序自己写的注册表键（MdViewer.md 与三个扩展名指向），" +
-                "不动其他程序的 ProgId。继续？", "取消关联", MessageBoxButton.YesNo, MessageBoxImage.Question);
-            if (result != MessageBoxResult.Yes) return;
+            if (!AppDialog.Confirm(this,
+                "只删除本程序自己写的注册表键（MdViewer.md 与三个扩展名指向），不动其他程序的 ProgId。确定继续吗？",
+                "取消关联", "取消关联", "保留", AppDialogIcon.Question))
+                return;
 
             try
             {
                 FileAssoc.Unregister();
                 UpdateChrome();
-                MessageBox.Show("已经取消关联。下次双击 .md 会回到系统默认程序。", "取消关联");
+                AppDialog.Info(this, "已经取消关联。下次双击 .md 会回到系统默认程序。", "取消关联");
             }
             catch (Exception ex)
             {
                 Log.Error("取消关联失败", ex);
-                MessageBox.Show("取消关联失败：" + ex.Message, "出错了");
+                AppDialog.Error(this, "取消关联失败：" + ex.Message, "出错了");
             }
         }
 
@@ -710,7 +712,7 @@ namespace MdViewer
             catch (Exception ex)
             {
                 Log.Error("打开资源管理器失败：" + path, ex);
-                MessageBox.Show("打不开所在文件夹：" + path + "\n\n" + ex.Message, "出错了");
+                AppDialog.Error(this, "打不开所在文件夹：" + path + "\n\n" + ex.Message, "出错了");
             }
         }
 
@@ -725,7 +727,7 @@ namespace MdViewer
             catch (Exception ex)
             {
                 Log.Error("打开失败：" + target, ex);
-                MessageBox.Show("打不开：" + target + "\n\n" + ex.Message, "出错了");
+                AppDialog.Error(this, "打不开：" + target + "\n\n" + ex.Message, "出错了");
             }
         }
     }

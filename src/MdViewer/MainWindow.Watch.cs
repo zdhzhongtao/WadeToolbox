@@ -123,10 +123,9 @@ namespace MdViewer
         private void UpdateWatchHint()
         {
             bool on = _watcher != null;
-            AutoWatchHint.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-            ReloadButton.ToolTip = App.Settings.AutoReload
-                ? "重新读取这个文件 (F5)　·　已开启自动刷新"
-                : "重新读取这个文件 (F5)";
+            ReloadButton.ToolTip = on
+                ? "重新读取 (F5) · 已开启外部改动自动刷新"
+                : "重新读取 (F5)";
         }
 
         private void ShowReloadHint(string text, bool positive)
@@ -255,7 +254,7 @@ namespace MdViewer
             if (seq != _openSeq) return false;
             if (_webFailed)
             {
-                MessageBox.Show("这台机器上没有 WebView2 运行时，EPUB 的排版显示不了。\n" +
+                AppDialog.Warn(this, "这台机器上没有 WebView2 运行时，EPUB 的排版显示不了。\n" +
                     "可以点下面的按钮去装一个，装完重启本程序。", "打不开 EPUB");
                 return false;
             }
@@ -324,7 +323,7 @@ namespace MdViewer
                 Log.Error("EPUB 解析失败：" + full, ex);
                 if (seq == _openSeq)
                 {
-                    MessageBox.Show(ex.Message, "打不开这本 EPUB");
+                    AppDialog.Error(this, ex.Message, "打不开这本 EPUB");
                     if (string.IsNullOrEmpty(_currentPath)) ShowWelcome();
                 }
                 return false;
@@ -334,7 +333,7 @@ namespace MdViewer
                 Log.Error("EPUB 解析失败：" + full, ex);
                 if (seq == _openSeq)
                 {
-                    MessageBox.Show("这本 EPUB 打不开：\n" + ex.Message, "出错了");
+                    AppDialog.Error(this, "这本 EPUB 打不开：\n" + ex.Message, "出错了");
                     if (string.IsNullOrEmpty(_currentPath)) ShowWelcome();
                 }
                 return false;
@@ -453,14 +452,13 @@ namespace MdViewer
         private void ShowAbout()
         {
             string version = App.VersionText;
-            MessageBox.Show(
+            AppDialog.Info(this,
                 "Markdown 阅读器 " + version + "\n"
-                + ".md / .epub 本地阅读，纯离线\n\n"
+                + ".md / .epub 本地阅读与编辑，纯离线运行\n\n"
                 + "数据目录：" + App.DataDir + "\n"
-                + "日志：" + Log.FilePath + "\n\n"
+                + "日志文件：" + Log.FilePath + "\n\n"
                 + "按 F5 重新读取，设置里可以开启自动刷新。",
-                "关于",
-                MessageBoxButton.OK, MessageBoxImage.Information);
+                "关于 Markdown 阅读器");
         }
     }
 }

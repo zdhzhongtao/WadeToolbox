@@ -117,12 +117,11 @@ namespace MdViewer
 
             if (PickFolderButton != null)
                 PickFolderButton.ToolTip = hasRoot
-                    ? App.Settings.FolderRoot
-                    : "把一个文件夹当书库，双击里面的文档就能读";
+                    ? "切换文件夹（当前：" + App.Settings.FolderRoot + "）"
+                    : "选择文件夹作为书库";
 
-            // 文件页签的标题显示书库名，比一直写"文件"有用
-            if (TabFiles != null && TabFiles.IsChecked == true && TocTitle != null)
-                TocTitle.Text = FolderTitleText();
+            if (TabFiles != null && TabFiles.IsChecked == true)
+                UpdateSidebarContextLabel("files");
         }
 
         /// <summary>文件页签标题：有书库就是文件夹名，否则"文件"。</summary>

@@ -111,7 +111,6 @@ namespace MdViewer
 
             _suppressRecentFilter = true;
             RecentFilter.Text = string.Empty;
-            RecentFilterHint.Visibility = Visibility.Visible;
             _suppressRecentFilter = false;
 
             // 最近面板锚在标题栏下方；菜单关闭可能连带关掉 StaysOpen=false 的 Popup，延迟一拍再打开。
@@ -156,9 +155,6 @@ namespace MdViewer
         private void RecentFilter_TextChanged(object sender, TextChangedEventArgs e)
         {
             if (_suppressRecentFilter) return;
-            RecentFilterHint.Visibility = string.IsNullOrEmpty(RecentFilter.Text)
-                ? Visibility.Visible
-                : Visibility.Collapsed;
             RefreshRecentList();
         }
 
@@ -244,11 +240,9 @@ namespace MdViewer
             RecentPopup.IsOpen = false;
             if (row.Missing)
             {
-                var answer = MessageBox.Show(
-                    "这个文件已经不在原来的位置了：\n" + row.Path +
-                    "\n\n要把它从最近列表里移除吗？", "文件找不到",
-                    MessageBoxButton.YesNo, MessageBoxImage.Question);
-                if (answer == MessageBoxResult.Yes)
+                if (AppDialog.Confirm(this,
+                    "这个文件已经不在原来的位置了：\n" + row.Path + "\n\n要把它从最近列表里移除吗？",
+                    "文件找不到", "移除", "保留", AppDialogIcon.Question))
                 {
                     App.Settings.RecentEntries = RecentFiles.Remove(App.Settings.RecentEntries, row.Path);
                     App.SaveSettings();

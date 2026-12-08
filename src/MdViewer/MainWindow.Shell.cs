@@ -41,11 +41,7 @@ namespace MdViewer
             TocBody.Visibility = tab == "toc" ? Visibility.Visible : Visibility.Collapsed;
             FolderPanel.Visibility = tab == "files" ? Visibility.Visible : Visibility.Collapsed;
             NotesPanel.Visibility = tab == "notes" ? Visibility.Visible : Visibility.Collapsed;
-            TocCount.Visibility = tab == "toc" ? Visibility.Visible : Visibility.Collapsed;
-
-            TocTitle.Text = tab == "files"
-                ? FolderTitleText()
-                : (tab == "notes" ? "笔记" : (_currentKind == KindEpub ? "章节" : "大纲"));
+            UpdateSidebarContextLabel(tab);
 
             if (App.Settings.SidebarTab != tab)
             {
@@ -98,11 +94,34 @@ namespace MdViewer
             TocList.ItemsSource = null;
             TocList.ItemsSource = _tocView;
 
-            if (TocCount != null)
+            if (TocCount != null && (TabToc == null || TabToc.IsChecked == true))
             {
                 if (_tocRows.Count == 0) TocCount.Text = string.Empty;
                 else if (keyword.Length == 0) TocCount.Text = _tocRows.Count + " 项";
                 else TocCount.Text = _tocView.Count + " / " + _tocRows.Count;
+            }
+        }
+
+        /// <summary>页签行右侧的精简上下文：大纲显示项数，文件显示当前目录名，笔记显示条数。</summary>
+        private void UpdateSidebarContextLabel(string tab)
+        {
+            if (TocCount == null) return;
+            TocCount.Visibility = Visibility.Visible;
+            if (tab == "files")
+            {
+                bool hasRoot = !string.IsNullOrWhiteSpace(App.Settings.FolderRoot) && Directory.Exists(App.Settings.FolderRoot);
+                TocCount.Text = hasRoot ? FolderTitleText() : string.Empty;
+                TocCount.ToolTip = hasRoot ? App.Settings.FolderRoot : null;
+            }
+            else if (tab == "notes")
+            {
+                TocCount.Text = string.IsNullOrEmpty(NoteCount?.Text) ? string.Empty : NoteCount.Text + " 条";
+                TocCount.ToolTip = null;
+            }
+            else
+            {
+                TocCount.ToolTip = null;
+                ApplyTocFilter();
             }
         }
 
@@ -244,6 +263,7 @@ namespace MdViewer
         {
             App.ApplyTheme(Theme.ForMarkdownTheme(App.EffectiveMarkdownTheme));
             DwmHelper.ApplyDarkTitleBar(this, App.IsDarkTheme);
+            DwmHelper.SyncThemeBorder(this, IsActive);
             UpdateChrome();
             ApplyViewBackground();
             RefreshTabBar();

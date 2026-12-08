@@ -101,7 +101,7 @@ namespace MdViewer
             catch (Exception ex)
             {
                 Log.Error("帮助窗口 WebView2 初始化失败", ex);
-                MessageBox.Show(this,
+                AppDialog.Error(this,
                     "帮助页加载失败：" + ex.Message + "\n\n可以先用浏览器打开：\n" + _htmlPath,
                     "使用文档");
                 try

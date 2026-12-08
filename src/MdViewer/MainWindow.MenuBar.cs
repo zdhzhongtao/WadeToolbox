@@ -21,6 +21,7 @@ namespace MdViewer
 
         // ── 编辑 ──
         private void MenuInsertImage_Click(object sender, RoutedEventArgs e) => InsertImage_Click(sender, e);
+        private void MenuDiscard_Click(object sender, RoutedEventArgs e) => _ = DiscardCurrentChangesAsync();
         private void MenuCopyRich_Click(object sender, RoutedEventArgs e) => _ = CopyRichTextAsync();
         private void MenuExternal_Click(object sender, RoutedEventArgs e) => OpenInExternalEditor();
         private void MenuFind_Click(object sender, RoutedEventArgs e) => ShowFindBar();
@@ -85,7 +86,7 @@ namespace MdViewer
             string path = EnsureHelpFile();
             if (string.IsNullOrEmpty(path))
             {
-                MessageBox.Show("使用文档没能释放出来，日志里有详细原因。", "出错了");
+                AppDialog.Error(this, "使用文档没能释放出来，日志里有详细原因。", "出错了");
                 return;
             }
 
@@ -96,7 +97,7 @@ namespace MdViewer
             catch (Exception ex)
             {
                 Log.Error("打开使用文档失败", ex);
-                MessageBox.Show("打不开使用文档：" + ex.Message, "出错了");
+                AppDialog.Error(this, "打不开使用文档：" + ex.Message, "出错了");
             }
         }
 

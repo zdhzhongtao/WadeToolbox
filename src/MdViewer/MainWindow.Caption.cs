@@ -66,8 +66,10 @@ namespace MdViewer
             if (handle == IntPtr.Zero) return;
             _hwndSource = HwndSource.FromHwnd(handle);
             _hwndSource?.AddHook(WindowProc);
+            DwmHelper.ApplyWindowShadow(this);
             DwmHelper.ApplyWin11RoundedCorners(this);
             DwmHelper.ApplyDarkTitleBar(this, App.IsDarkTheme);
+            DwmHelper.SyncThemeBorder(this, IsActive);
         }
 
         private void UnhookWindowMessages()
@@ -131,6 +133,27 @@ namespace MdViewer
                     ? new Thickness(0)
                     : new Thickness(1);
             }
+        }
+
+        private void Window_Activated(object sender, EventArgs e)
+        {
+            SyncWindowBorderVisual(true);
+        }
+
+        private void Window_Deactivated(object sender, EventArgs e)
+        {
+            SyncWindowBorderVisual(false);
+        }
+
+        private void SyncWindowBorderVisual(bool active)
+        {
+            if (WindowOuterBorder != null)
+            {
+                WindowOuterBorder.SetResourceReference(
+                    System.Windows.Controls.Border.BorderBrushProperty,
+                    active ? "ThemeInputBorder" : "ThemeCardBorder");
+            }
+            DwmHelper.SyncThemeBorder(this, active);
         }
 
         private void MinButton_Click(object sender, RoutedEventArgs e)

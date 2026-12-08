@@ -100,7 +100,8 @@ namespace MdViewer
             if (TabBarHost == null) return;
 
             TabBarHost.Children.Clear();
-            TabBar.Visibility = _tabs.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            bool hasUntitled = _session.IsUntitled;
+            TabBar.Visibility = (_tabs.Count == 0 && !hasUntitled) ? Visibility.Collapsed : Visibility.Visible;
 
             bool prevActive = false;
             Border activeBorder = null;
@@ -108,109 +109,78 @@ namespace MdViewer
             for (int i = 0; i < _tabs.Count; i++)
             {
                 TabEntry tab = _tabs[i];
-                bool active = NoteStore.SamePath(tab.Path, _currentPath);
+                bool active = !hasUntitled && NoteStore.SamePath(tab.Path, _currentPath);
                 bool showDirtyDot = active && _editDirty;
 
                 if (i > 0 && !active && !prevActive)
                 {
-                    var sep = new Border
-                    {
-                        Width = 1,
-                        Height = 15,
-                        VerticalAlignment = VerticalAlignment.Center
-                    };
-                    sep.SetResourceReference(Border.BackgroundProperty, "ThemeDivider");
-                    TabBarHost.Children.Add(sep);
+                    AddTabDivider();
                 }
                 prevActive = active;
 
-                var panel = new StackPanel { Orientation = Orientation.Horizontal };
+                var border = CreateTabBorder(
+                    title: tab.Title,
+                    toolTip: tab.Path,
+                    active: active,
+                    isFirst: i == 0,
+                    showDirtyDot: showDirtyDot,
+                    closeToolTip: "关闭这个标签 (Ctrl+W)",
+                    onClose: () => CloseTab(tab.Path));
 
-                if (showDirtyDot)
-                {
-                    var dot = new System.Windows.Shapes.Ellipse
-                    {
-                        Width = 6,
-                        Height = 6,
-                        Margin = new Thickness(0, 0, 6, 0),
-                        VerticalAlignment = VerticalAlignment.Center
-                    };
-                    dot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "ThemeAccent");
-                    panel.Children.Add(dot);
-                }
-
-                var label = new TextBlock
-                {
-                    Text = tab.Title,
-                    MaxWidth = 170,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    FontSize = 12.5
-                };
-                label.SetResourceReference(TextBlock.ForegroundProperty, active ? "ThemeTextPrimary" : "ThemeTextSecondary");
-                panel.Children.Add(label);
-
-                var closeIcon = new System.Windows.Shapes.Path
-                {
-                    Data = Geometry.Parse("M 0,0 L 8,8 M 8,0 L 0,8"),
-                    StrokeThickness = 1.3,
-                    StrokeStartLineCap = PenLineCap.Round,
-                    StrokeEndLineCap = PenLineCap.Round,
-                    Stretch = Stretch.None,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-                closeIcon.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "ThemeTextMuted");
-
-                var close = new Border
-                {
-                    Width = 18,
-                    Height = 18,
-                    Margin = new Thickness(6, 0, 0, 0),
-                    Background = Brushes.Transparent,
-                    Cursor = Cursors.Hand,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    ToolTip = "关闭这个标签 (Ctrl+W)",
-                    Child = closeIcon
-                };
-
-                close.MouseEnter += (s, e) => closeIcon.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "ThemeTextPrimary");
-                close.MouseLeave += (s, e) => closeIcon.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "ThemeTextMuted");
-                close.MouseLeftButtonDown += (s, e) =>
-                {
-                    e.Handled = true;
-                    CloseTab(tab.Path);
-                };
-                panel.Children.Add(close);
-
-                var border = new Border
-                {
-                    Height = 34,
-                    Padding = new Thickness(12, 0, 8, 0),
-                    Margin = new Thickness(0),
-                    CornerRadius = new CornerRadius(7, 7, 0, 0),
-                    Cursor = Cursors.Hand,
-                    BorderThickness = new Thickness(0),
-                    Child = panel,
-                    Tag = tab.Path,
-                    ToolTip = tab.Path
-                };
-                if (active)
-                {
-                    border.SetResourceReference(Border.BackgroundProperty, "ThemeWindowBg");
-                    activeBorder = border;
-                }
-                else
-                {
-                    border.Background = Brushes.Transparent;
-                    border.MouseEnter += (s, e) => border.SetResourceReference(Border.BackgroundProperty, "ThemeHoverBg");
-                    border.MouseLeave += (s, e) => border.Background = Brushes.Transparent;
-                }
-
+                border.Tag = tab.Path;
                 border.MouseLeftButtonDown += Tab_Click;
                 border.MouseDown += Tab_MouseDown;
                 border.ContextMenu = BuildTabMenu(tab.Path);
                 TabBarHost.Children.Add(border);
+
+                if (active) activeBorder = border;
+            }
+
+            // 新建未命名草稿同样在标签栏里拥有独立页签与 × 关闭按钮，不再出现“无处放弃/关闭”的死角
+            // 未命名页签始终为活动态，自带左/右边线，切勿再额外插入 AddTabDivider（否则会出现双竖线）
+            if (hasUntitled)
+            {
+                var untitledBorder = CreateTabBorder(
+                    title: "未命名文档",
+                    toolTip: "未命名草稿（尚未保存）",
+                    active: true,
+                    isFirst: _tabs.Count == 0,
+                    showDirtyDot: _editDirty,
+                    closeToolTip: "关闭草稿 (Ctrl+W)",
+                    onClose: () => _ = CloseCurrentTabAsync());
+
+                untitledBorder.MouseDown += (s, e) =>
+                {
+                    if (e.ChangedButton == MouseButton.Middle)
+                    {
+                        e.Handled = true;
+                        _ = CloseCurrentTabAsync();
+                    }
+                };
+                untitledBorder.ContextMenu = BuildUntitledTabMenu();
+                TabBarHost.Children.Add(untitledBorder);
+                activeBorder = untitledBorder;
+            }
+
+            // 标签栏末尾放一个紧凑的「+」新建文档按钮
+            if (_tabs.Count > 0 || hasUntitled)
+            {
+                var newTabBtn = new Button
+                {
+                    Width = 26,
+                    Height = 26,
+                    Margin = new Thickness(6, 0, 6, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = "新建文档 (Ctrl+N)",
+                    Style = Application.Current?.TryFindResource("FlatIconButton") as Style,
+                    Content = new System.Windows.Shapes.Path
+                    {
+                        Data = Geometry.Parse("M8,3.5 V12.5 M3.5,8 H12.5"),
+                        Style = Application.Current?.TryFindResource("StatusIconPath") as Style
+                    }
+                };
+                newTabBtn.Click += (s, e) => _ = NewDocumentAsync();
+                TabBarHost.Children.Add(newTabBtn);
             }
 
             if (activeBorder != null)
@@ -220,6 +190,142 @@ namespace MdViewer
                     try { activeBorder.BringIntoView(); } catch (Exception) { }
                 };
             }
+        }
+
+        private void AddTabDivider()
+        {
+            var sep = new Border
+            {
+                Width = 1,
+                Height = 14,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            sep.SetResourceReference(Border.BackgroundProperty, "ThemeDivider");
+            TabBarHost.Children.Add(sep);
+        }
+
+        private Border CreateTabBorder(
+            string title,
+            string toolTip,
+            bool active,
+            bool isFirst,
+            bool showDirtyDot,
+            string closeToolTip,
+            Action onClose)
+        {
+            var panel = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            if (showDirtyDot)
+            {
+                var dot = new System.Windows.Shapes.Ellipse
+                {
+                    Width = 6,
+                    Height = 6,
+                    Margin = new Thickness(0, 0, 6, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                dot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "ThemeAccent");
+                panel.Children.Add(dot);
+            }
+
+            var label = new TextBlock
+            {
+                Text = title,
+                MaxWidth = 170,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+                FontSize = 12.5,
+                FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal
+            };
+            label.SetResourceReference(TextBlock.ForegroundProperty, active ? "ThemeTextPrimary" : "ThemeTextSecondary");
+            panel.Children.Add(label);
+
+            var closeIcon = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M 0,0 L 7,7 M 7,0 L 0,7"),
+                StrokeThickness = 1.35,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                Stretch = Stretch.None,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            closeIcon.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "ThemeTextMuted");
+
+            var close = new Border
+            {
+                Width = 18,
+                Height = 18,
+                Margin = new Thickness(6, 0, 0, 0),
+                CornerRadius = new CornerRadius(4),
+                Background = Brushes.Transparent,
+                Cursor = Cursors.Hand,
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = closeToolTip,
+                Child = closeIcon
+            };
+
+            close.MouseEnter += (s, e) =>
+            {
+                close.SetResourceReference(Border.BackgroundProperty, "ThemeHoverBg");
+                closeIcon.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "ThemeTextPrimary");
+            };
+            close.MouseLeave += (s, e) =>
+            {
+                close.Background = Brushes.Transparent;
+                closeIcon.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "ThemeTextMuted");
+            };
+            close.MouseLeftButtonDown += (s, e) =>
+            {
+                e.Handled = true;
+                onClose?.Invoke();
+            };
+            panel.Children.Add(close);
+
+            // VS Code 风格满高紧贴式标签：无外围空隙、无双竖线，活动标签纯色底覆盖底线与正文无缝相连
+            var border = new Border
+            {
+                Height = 33,
+                Padding = new Thickness(12, 0, 8, 0),
+                Margin = new Thickness(0),
+                CornerRadius = new CornerRadius(0),
+                VerticalAlignment = VerticalAlignment.Stretch,
+                Cursor = Cursors.Hand,
+                BorderThickness = active ? new Thickness(isFirst ? 0 : 1, 0, 1, 0) : new Thickness(0),
+                Child = panel,
+                ToolTip = toolTip
+            };
+            if (active)
+            {
+                border.SetResourceReference(Border.BackgroundProperty, "ThemeCardBg");
+                border.SetResourceReference(Border.BorderBrushProperty, "ThemeDivider");
+            }
+            else
+            {
+                border.Background = Brushes.Transparent;
+                border.MouseEnter += (s, e) => border.SetResourceReference(Border.BackgroundProperty, "ThemeHoverBg");
+                border.MouseLeave += (s, e) => border.Background = Brushes.Transparent;
+            }
+            return border;
+        }
+
+        private ContextMenu BuildUntitledTabMenu()
+        {
+            var menu = new ContextMenu();
+
+            var save = new MenuItem { Header = "保存", InputGestureText = "Ctrl+S" };
+            save.Click += (s, e) => _ = SaveAsync(false);
+            menu.Items.Add(save);
+
+            var discard = new MenuItem { Header = "关闭并放弃草稿", InputGestureText = "Ctrl+W" };
+            discard.Click += (s, e) => _ = DiscardCurrentChangesAsync();
+            menu.Items.Add(discard);
+
+            return menu;
         }
 
         private ContextMenu BuildTabMenu(string path)
@@ -296,7 +402,7 @@ namespace MdViewer
                 if (!await ConfirmDiscardChangesAsync()) return;
                 if (!File.Exists(path))
                 {
-                    MessageBox.Show("这个文件已经不在了：\n" + path, "打不开");
+                    AppDialog.Warn(this, "这个文件已经不在了：\n" + path, "打不开");
                     _switchingTab = false;
                     await CloseTabAsync(path);
                     return;
@@ -315,11 +421,30 @@ namespace MdViewer
             if (_session.IsUntitled)
             {
                 if (!await ConfirmDiscardChangesAsync()) return;
-                ShowWelcome();
+                await CloseUntitledToFallbackAsync();
                 return;
             }
             if (string.IsNullOrEmpty(_currentPath)) return;
             await CloseTabAsync(_currentPath);
+        }
+
+        /// <summary>关闭未命名草稿后，如果还有其他打开的标签，自动切回最后一个标签而不是退回欢迎页。</summary>
+        private async Task CloseUntitledToFallbackAsync()
+        {
+            ImageStore.CleanupDraft(_draftId);
+            _draftId = null;
+            _editDirty = false;
+            _session.IsUntitled = false;
+            _currentMode = ModeRead;
+
+            if (_tabs.Count > 0)
+            {
+                await SwitchTabAsync(_tabs[_tabs.Count - 1].Path, force: true);
+                return;
+            }
+
+            ShowWelcome();
+            RefreshTabBar();
         }
 
         private async Task SwitchRelativeTabAsync(int delta)

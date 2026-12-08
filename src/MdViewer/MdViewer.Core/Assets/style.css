@@ -83,21 +83,21 @@ body.wide {
 
 ::selection { background: var(--selection); color: var(--fg); }
 
-/* 顶部阅读进度条（3px，不挡内容） */
+/* 顶部阅读进度条（2px 细条，滚动离开顶部后平稳常驻，不闪烁） */
 #readbar {
     position: fixed;
     top: 0;
     left: 0;
     right: 0;
-    height: 3px;
+    height: 2px;
     background: transparent;
     z-index: 90;
     pointer-events: none;
     opacity: 0;
-    transition: opacity .25s ease;
+    transition: opacity .2s ease;
 }
 
-#readbar.on { opacity: 1; }
+#readbar.on { opacity: 0.55; }
 
 #readbar > i {
     display: block;
@@ -772,7 +772,7 @@ body.mode-split #source {
     display: block;
     width: 100%;
     height: 100%;
-    padding: 16px;
+    padding: 24px 28px 120px;
     margin: 0;
     border: 0;
     outline: 0;
@@ -811,7 +811,12 @@ body.mode-split .markdown-body {
     min-width: 0;
     max-width: none;
     margin: 0;
-    padding: 32px 24px 120px;
+    padding: 24px 32px 120px;
+}
+
+/* 分屏模式下让左侧源码首行与右侧预览首行对齐，避免右侧标题低一截 */
+body.mode-split .markdown-body > :first-child {
+    margin-top: 0;
 }
 
 /* ───────────── 即时渲染（IR） ─────────────
@@ -954,11 +959,13 @@ body.mode-ir .vditor-devtools {
 body.mode-ir .vditor-ir {
     min-height: 60vh;
     background: transparent;
+    overflow: visible !important;
 }
 body.mode-ir .vditor-reset {
     border: 0 !important;
     outline: 0 !important;
     box-shadow: none !important;
+    overflow: visible !important;
     background: var(--bg) !important;
     color: var(--fg) !important;
     caret-color: var(--accent) !important;
@@ -991,16 +998,30 @@ body.mode-ir .vditor-reset pre {
     background: var(--code-bg, var(--card)) !important;
     border-color: var(--line) !important;
     padding: 14px 16px !important;
+    max-width: 100% !important;
+    overflow-x: auto !important;
 }
+/* 表格保持 100% 全宽但允许单元格自动换行，防止撑爆编辑区在底部出现全局横向滚动条 */
 body.mode-ir .vditor-reset table {
     display: table !important;
     width: 100% !important;
+    max-width: 100% !important;
     table-layout: auto;
     border-color: var(--line) !important;
+}
+body.mode-ir .vditor-reset table tr {
+    background-color: transparent !important;
+    border-top-color: var(--line) !important;
+}
+body.mode-ir .vditor-reset table tbody tr:nth-child(2n) {
+    background-color: var(--card, transparent) !important;
 }
 body.mode-ir .vditor-reset th,
 body.mode-ir .vditor-reset td {
     border-color: var(--line) !important;
+    white-space: normal !important;
+    word-break: break-word !important;
+    overflow-wrap: anywhere;
 }
 body.mode-ir .vditor-reset img { max-width: 100%; }
 body.mode-ir .vditor-ir__marker,

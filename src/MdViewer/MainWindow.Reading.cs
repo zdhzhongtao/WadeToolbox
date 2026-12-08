@@ -164,7 +164,7 @@ namespace MdViewer
 
             if (string.IsNullOrWhiteSpace(editor))
             {
-                MessageBox.Show("没找到可用的编辑器。可以在「设置 → 阅读」里指定一个程序，\n" +
+                AppDialog.Info(this, "没找到可用的编辑器。可以在「设置 → 阅读」里指定一个程序，\n" +
                                 "或者在资源管理器里右键这个文件手动打开。", "用其他程序编辑");
                 return;
             }
@@ -179,7 +179,7 @@ namespace MdViewer
             catch (Exception ex)
             {
                 Log.Error("用外部程序打开失败：" + editor, ex);
-                MessageBox.Show("打不开编辑器：" + editor + "\n\n" + ex.Message, "出错了");
+                AppDialog.Error(this, "打不开编辑器：" + editor + "\n\n" + ex.Message, "出错了");
             }
         }
 
@@ -347,7 +347,7 @@ namespace MdViewer
         {
             if (!_webReady || _web.Core == null)
             {
-                MessageBox.Show("页面还没准备好，暂时导不出长图。", "导出长图");
+                AppDialog.Warn(this, "页面还没准备好，暂时导不出长图。", "导出长图");
                 return;
             }
             if (string.IsNullOrEmpty(_currentPath)) return;
@@ -371,7 +371,7 @@ namespace MdViewer
             else
             {
                 StatusRight.Text = string.Empty;
-                MessageBox.Show("生成失败，可能是文档太长超出截图上限。可以先减小字号再试。", "导出长图");
+                AppDialog.Error(this, "生成失败，可能是文档太长超出截图上限。可以先减小字号再试。", "导出长图");
             }
         }
 

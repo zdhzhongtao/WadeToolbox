@@ -474,7 +474,7 @@ namespace MdViewer
             string exe = Environment.ProcessPath;
             if (string.IsNullOrWhiteSpace(exe))
             {
-                MessageBox.Show("拿不到本程序路径，关联失败。", "关联 .md 文件");
+                AppDialog.Error(this, "拿不到本程序路径，关联失败。", "关联 .md 文件");
                 return;
             }
 
@@ -489,33 +489,33 @@ namespace MdViewer
                     ? "\n\n这些扩展名被别的程序占着，只登记成「可选用本程序打开」：\n· " + string.Join("\n· ", plan.SkippedDefaults)
                     : string.Empty;
 
-                MessageBox.Show("已注册到当前用户（HKCU），不需要管理员。\n\n"
+                AppDialog.Info(this, "已注册到当前用户（HKCU），不需要管理员。\n\n"
                     + FileAssociation.UserHint + extra, "关联 .md 文件");
             }
             catch (Exception ex)
             {
                 Log.Error("写注册表失败", ex);
-                MessageBox.Show("关联失败：" + ex.Message, "出错了");
+                AppDialog.Error(this, "关联失败：" + ex.Message, "出错了");
             }
         }
 
         private void Unassoc_Click(object sender, RoutedEventArgs e)
         {
-            var answer = MessageBox.Show(
-                "只删除本程序自己写的注册表键（MdViewer.md 与扩展名指向），不动其他程序的 ProgId。继续？",
-                "取消关联", MessageBoxButton.YesNo, MessageBoxImage.Question);
-            if (answer != MessageBoxResult.Yes) return;
+            if (!AppDialog.Confirm(this,
+                "只删除本程序自己写的注册表键（MdViewer.md 与扩展名指向），不动其他程序的 ProgId。确定继续吗？",
+                "取消关联", "取消关联", "保留", AppDialogIcon.Question))
+                return;
 
             try
             {
                 FileAssoc.Unregister();
                 RefreshAssoc();
-                MessageBox.Show("已经取消关联。", "取消关联");
+                AppDialog.Info(this, "已经取消关联。", "取消关联");
             }
             catch (Exception ex)
             {
                 Log.Error("取消关联失败", ex);
-                MessageBox.Show("取消关联失败：" + ex.Message, "出错了");
+                AppDialog.Error(this, "取消关联失败：" + ex.Message, "出错了");
             }
         }
 
@@ -705,10 +705,10 @@ namespace MdViewer
                 return;
             }
 
-            var confirm = MessageBox.Show(
-                "新版本已下载好。\n\n会关闭本程序、替换文件，然后自动重新打开。继续吗？",
-                "安装更新", MessageBoxButton.YesNo, MessageBoxImage.Question);
-            if (confirm != MessageBoxResult.Yes) return;
+            if (!AppDialog.Confirm(this,
+                "新版本已下载好。\n\n会关闭本程序、替换文件，然后自动重新打开。确定继续吗？",
+                "安装更新", "立即安装", "稍后", AppDialogIcon.Info))
+                return;
 
             string incoming = target + ".new";
             string backup = target + ".old";
@@ -759,10 +759,10 @@ namespace MdViewer
 
         private void ClearHistory_Click(object sender, RoutedEventArgs e)
         {
-            var confirm = MessageBox.Show(
-                "会清空：最近打开、每篇文档的阅读位置、上次打开的标签。\n\n主题、字体、文件关联、书库目录都不受影响。继续？",
-                "清除历史记录", MessageBoxButton.YesNo, MessageBoxImage.Question);
-            if (confirm != MessageBoxResult.Yes) return;
+            if (!AppDialog.Confirm(this,
+                "会清空：最近打开、每篇文档的阅读位置、上次打开的标签。\n\n主题、字体、文件关联、书库目录都不受影响。确定清空吗？",
+                "清除历史记录", "清空历史", "取消", AppDialogIcon.Warning, isDanger: true))
+                return;
 
             App.ClearHistory();
 
@@ -779,12 +779,12 @@ namespace MdViewer
         /// </summary>
         private void ResetSettings_Click(object sender, RoutedEventArgs e)
         {
-            var answer = MessageBox.Show(
+            if (!AppDialog.Confirm(this,
                 "会把外观、阅读、更新相关的设置恢复成默认值。\n\n"
                 + "保留：最近打开、每篇的阅读位置、窗口大小。\n"
-                + "重置前会把当前设置备份到数据目录。\n\n继续吗？",
-                "恢复默认设置", MessageBoxButton.YesNo, MessageBoxImage.Question);
-            if (answer != MessageBoxResult.Yes) return;
+                + "重置前会把当前设置备份到数据目录。",
+                "恢复默认设置", "恢复默认", "取消", AppDialogIcon.Warning, isDanger: true))
+                return;
 
             string backup = App.ResetSettings();
 

@@ -561,16 +561,15 @@ namespace MdViewer
             string ext = (Path.GetExtension(path) ?? string.Empty).ToLowerInvariant();
             if (DangerousLinkExtensions.Contains(ext))
             {
-                MessageBox.Show("这个链接指向可执行文件/脚本，阅读器不会直接运行它：\n" + path,
-                    "已拦截", MessageBoxButton.OK, MessageBoxImage.Warning);
+                AppDialog.Warn(this, "这个链接指向可执行文件/脚本，阅读器不会直接运行它：\n" + path, "已拦截");
                 return;
             }
 
             if (string.IsNullOrEmpty(ext))
             {
-                var confirm = MessageBox.Show("这个链接没有扩展名，确定要打开吗？\n" + path,
-                    "打开文件", MessageBoxButton.YesNo, MessageBoxImage.Question);
-                if (confirm != MessageBoxResult.Yes) return;
+                if (!AppDialog.Confirm(this, "这个链接没有扩展名，确定要打开吗？\n" + path,
+                    "打开文件", "仍然打开", "取消", AppDialogIcon.Warning))
+                    return;
             }
 
             OpenExternal(path);
@@ -673,7 +672,7 @@ namespace MdViewer
                 return;
             }
 
-            Title = (_editDirty ? "● " : string.Empty) + name + " - Markdown 阅读器";
+            Title = (_editDirty ? "● " : string.Empty) + name;
         }
 
         private void UnmapCurrentHosts()
@@ -704,13 +703,13 @@ namespace MdViewer
             catch (Exception ex)
             {
                 Log.Error("路径不合法：" + path, ex);
-                MessageBox.Show("这个路径看不懂：" + path, "打不开");
+                AppDialog.Error(this, "这个路径看不懂：" + path, "打不开");
                 return;
             }
 
             if (!File.Exists(full))
             {
-                MessageBox.Show("文件不存在：\n" + full, "打不开");
+                AppDialog.Warn(this, "文件不存在：\n" + full, "打不开");
                 RemoveRecentSilently(full);
                 return;
             }
@@ -775,7 +774,7 @@ namespace MdViewer
             catch (Exception ex)
             {
                 Log.Error("读文件失败：" + full, ex);
-                MessageBox.Show("读不了这个文件：\n" + full + "\n\n" + ex.Message, "打不开");
+                AppDialog.Error(this, "读不了这个文件：\n" + full + "\n\n" + ex.Message, "打不开");
                 return;
             }
 
@@ -1039,9 +1038,9 @@ namespace MdViewer
 
             ApplyTocFilter();
 
-            // 只在「大纲」页签上改标题，否则会盖掉文件 / 笔记页签自己的标题
-            if (TabToc == null || TabToc.IsChecked == true)
-                TocTitle.Text = _currentKind == KindEpub ? "章节" : "目录";
+            // EPUB 用「章节」、Markdown 用「大纲」，写在图标页签 Tooltip 上
+            if (TabToc != null)
+                TabToc.ToolTip = _currentKind == KindEpub ? "章节" : "大纲";
 
             // 刚打开文档时页面停在顶部，把第一项标成"当前章节"，
             // 否则目录里一片没有焦点，看不出读到哪了
@@ -1357,6 +1356,7 @@ namespace MdViewer
             TocColumn.MaxWidth = show ? 420 : 0;
 
             TocPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (TocSplitter != null) TocSplitter.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
             TocColumn.Width = show ? new GridLength(Math.Min(420, Math.Max(140, App.Settings.TocWidth))) : new GridLength(0);
         }
 
@@ -1376,8 +1376,9 @@ namespace MdViewer
             }
             else
             {
+                // 标题数量已在大纲页签展示，状态栏只保留精简字数与阅读时长，减少冗余
                 var stats = _doc != null && _doc.Stats != null ? _doc.Stats : ReadingStats.Analyze(_currentText);
-                StatusRight.Text = string.Format("{0} 个标题 · {1}", headings, stats.Summary);
+                StatusRight.Text = stats.Summary;
             }
         }
 
@@ -1404,7 +1405,12 @@ namespace MdViewer
         private void UpdateResponsiveChrome()
         {
             if (TitleGroup != null)
-                TitleGroup.Visibility = ActualWidth >= 1000 ? Visibility.Visible : Visibility.Collapsed;
+            {
+                bool showTitle = ActualWidth >= 1020;
+                TitleGroup.Visibility = showTitle ? Visibility.Visible : Visibility.Collapsed;
+                if (showTitle && TitleText != null)
+                    TitleText.MaxWidth = Math.Max(140, Math.Min(420, ActualWidth - 640));
+            }
         }
 
         // ───────────────────────── 外观同步 ─────────────────────────
@@ -1422,13 +1428,13 @@ namespace MdViewer
                 : "宽屏：正文铺满窗口并收起目录，多列表格改成左右滚动 (Ctrl+Shift+W)";
 
             bool associated = FileAssoc.IsAssociated(Environment.ProcessPath ?? string.Empty);
-            AssocLabel.Text = associated ? "已关联 ✓" : "未关联 .md";
             if (AssocMenuItem != null) AssocMenuItem.Header = associated ? "取消关联 .md" : "关联 .md 文件";
             if (TocMenuItem != null) TocMenuItem.IsChecked = TocToggle.IsChecked == true;
             if (WideMenuItem != null) WideMenuItem.IsChecked = App.Settings.WideMode;
             ApplyTocVisibility();
             UpdateNavButtons();
             UpdateWatchHint();
+            UpdateResponsiveChrome();
             RefreshThemeMenu();
         }
 
@@ -1577,15 +1583,22 @@ namespace MdViewer
             {
                 if (_editDirty && !_closingAfterSave)
                 {
-                    var answer = MessageBox.Show(
-                        "这篇文档还有未保存的改动，关闭前要保存吗？\n\n是 = 保存并关闭\n否 = 丢弃改动直接关闭\n取消 = 留在当前文档",
-                        "还没保存", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
-                    if (answer == MessageBoxResult.Cancel)
+                    string docName = _session.IsUntitled
+                        ? "未命名文档"
+                        : (string.IsNullOrEmpty(_currentPath) ? "当前文档" : Path.GetFileName(_currentPath));
+                    var answer = AppDialog.ConfirmSave(
+                        this,
+                        "关闭前保存更改？",
+                        "「" + docName + "」还有未保存的改动。如果直接关闭，这些修改将会丢失。",
+                        saveText: "保存并关闭",
+                        discardText: "不保存",
+                        cancelText: "取消");
+                    if (answer == AppDialogResult.Cancel)
                     {
                         e.Cancel = true;
                         return;
                     }
-                    if (answer == MessageBoxResult.Yes)
+                    if (answer == AppDialogResult.Primary)
                     {
                         e.Cancel = true;
                         _ = SaveAndCloseAsync();

@@ -11,10 +11,11 @@
         AllowDrop="True" Drop="Window_Drop" DragOver="Window_DragOver"
         Closing="Window_Closing" PreviewKeyDown="Window_PreviewKeyDown"
         StateChanged="Window_StateChanged"
+        Activated="Window_Activated" Deactivated="Window_Deactivated"
         Loaded="Window_Loaded">
     <shell:WindowChrome.WindowChrome>
         <shell:WindowChrome CaptionHeight="36" ResizeBorderThickness="6,4,6,6"
-                            GlassFrameThickness="0" CornerRadius="0"
+                            GlassFrameThickness="0,0,0,1" CornerRadius="0"
                             UseAeroCaptionButtons="False" />
     </shell:WindowChrome.WindowChrome>
 
@@ -74,13 +75,16 @@
             </DataTemplate.Triggers>
         </DataTemplate>
 
-        <!-- 笔记面板的一行：标题 + 细节 + 右侧悬停删除按钮 -->
+        <!-- 笔记面板的一行：标题 + 细节 + 右侧无框删除图标 -->
         <DataTemplate x:Key="NoteRowTemplate">
             <DockPanel Margin="0,2" Background="Transparent">
-                <Button DockPanel.Dock="Right" Content="✕" Width="20" Height="20" Padding="0"
-                        FontSize="10.5" Margin="4,0,0,0" VerticalAlignment="Center"
-                        Style="{StaticResource IconButton}" ToolTip="删除这条记录"
-                        Click="NoteRowDelete_Click" />
+                <Button DockPanel.Dock="Right" Width="22" Height="22" Padding="0"
+                        Margin="4,0,0,0" VerticalAlignment="Center"
+                        Style="{StaticResource FlatIconButton}" ToolTip="删除这条记录"
+                        Click="NoteRowDelete_Click">
+                    <Path Style="{StaticResource StatusIconPath}"
+                          Data="M5,5 L11,11 M11,5 L5,11" />
+                </Button>
                 <StackPanel>
                     <TextBlock Text="{Binding Title}" FontSize="12.5" TextTrimming="CharacterEllipsis"
                                Foreground="{DynamicResource ThemeTextPrimary}" />
@@ -114,36 +118,48 @@
                 <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightBrushKey}" Color="Transparent" />
             </Style.Resources>
             <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource ThemeHoverBg}" />
+                </Trigger>
                 <Trigger Property="IsSelected" Value="True">
                     <Setter Property="Background" Value="{DynamicResource ThemeNavActiveBg}" />
                 </Trigger>
             </Style.Triggers>
         </Style>
 
-        <!-- 侧栏页签按钮 -->
+        <!-- 侧栏图标页签按钮（Obsidian / VS Code 风格：紧凑图标 + Tooltip，窄侧栏绝不挤压） -->
         <Style x:Key="SidebarTabButton" TargetType="RadioButton">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Foreground" Value="{DynamicResource ThemeNavFg}" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="MinWidth" Value="28" />
+            <Setter Property="Padding" Value="6,0" />
+            <Setter Property="FontSize" Value="11.5" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
-                        <Border x:Name="Bg" Background="Transparent" CornerRadius="6" Padding="8,4"
-                                Cursor="Hand">
+                        <Border x:Name="Bg" Background="Transparent" CornerRadius="6"
+                                Padding="{TemplateBinding Padding}"
+                                Cursor="Hand" SnapsToDevicePixels="True">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Bg" Property="Background"
                                         Value="{DynamicResource ThemeHoverBg}" />
+                                <Setter Property="Foreground" Value="{DynamicResource ThemeTextPrimary}" />
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="Bg" Property="Background"
                                         Value="{DynamicResource ThemeNavActiveBg}" />
+                                <Setter Property="Foreground" Value="{DynamicResource ThemeNavActiveFg}" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
-            <Setter Property="Foreground" Value="{DynamicResource ThemeNavFg}" />
-            <Setter Property="FontSize" Value="12" />
         </Style>
 
         <!-- 自绘标题栏的窗口按钮：最小化 / 最大化 / 关闭 -->
@@ -189,7 +205,7 @@
         </Style>
     </Window.Resources>
 
-    <Border x:Name="WindowOuterBorder" BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1">
+    <Border x:Name="WindowOuterBorder" BorderBrush="{DynamicResource ThemeInputBorder}" BorderThickness="1">
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -230,6 +246,8 @@
                     </MenuItem>
                     <MenuItem Header="编辑" Style="{StaticResource MenuBarItem}">
                         <MenuItem x:Name="InsertImageMenuItem" Header="插入图片" Click="MenuInsertImage_Click" />
+                        <MenuItem x:Name="DiscardMenuItem" Header="放弃未保存改动" IsEnabled="False" Click="MenuDiscard_Click" />
+                        <Separator />
                         <MenuItem Header="复制为富文本（贴 Word / 飞书）" InputGestureText="Ctrl+Shift+C" Click="MenuCopyRich_Click" />
                         <MenuItem Header="用外部程序编辑" InputGestureText="Ctrl+Shift+E" Click="MenuExternal_Click" />
                         <Separator />
@@ -320,100 +338,101 @@
             </Grid>
         </Border>
 
-        <!-- ══════════ 标签栏 ══════════ -->
-        <!-- 标签栏：标签彼此紧贴，当前那个和正文同色相连（Chrome 那种），
-             所以这里不画底部分隔线，靠活动标签自己的背景把交界处连起来。 -->
+        <!-- ══════════ 标签栏（VS Code 风格：底线放在标签层下方，活动标签纯色底自然覆盖自己脚下那段，与正文无缝相连） ══════════ -->
         <Border x:Name="TabBar" Grid.Row="1" Visibility="Collapsed"
                 Background="{DynamicResource ThemeNavBg}"
                 Padding="0">
-            <ScrollViewer x:Name="TabScroller" HorizontalScrollBarVisibility="Auto"
-                          VerticalScrollBarVisibility="Disabled">
-                <StackPanel x:Name="TabBarHost" Orientation="Horizontal"
-                            VerticalAlignment="Bottom"
-                            MouseDown="TabBar_MouseDown" />
-            </ScrollViewer>
+            <Grid>
+                <Border Height="1" VerticalAlignment="Bottom"
+                        Background="{DynamicResource ThemeDivider}" />
+                <ScrollViewer x:Name="TabScroller" HorizontalScrollBarVisibility="Auto"
+                              VerticalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="TabBarHost" Orientation="Horizontal"
+                                VerticalAlignment="Stretch"
+                                MouseDown="TabBar_MouseDown" />
+                </ScrollViewer>
+            </Grid>
         </Border>
 
         <!-- ══════════ 搜索条 ══════════ -->
         <Border x:Name="FindBar" Grid.Row="2" Visibility="Collapsed" Padding="10,6"
                 Background="{DynamicResource ThemeCardBg}"
                 BorderBrush="{DynamicResource ThemeDivider}" BorderThickness="0,0,0,1">
-            <StackPanel Orientation="Horizontal">
-                <TextBlock Text="搜索" Style="{StaticResource MutedText}" VerticalAlignment="Center" />
-                <TextBox x:Name="FindBox" Width="300" Margin="8,0,0,0" Padding="6,4"
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBox x:Name="FindBox" Width="280" Style="{StaticResource SearchTextBox}"
+                         Tag="在文档中查找…"
                          TextChanged="FindBox_TextChanged" KeyDown="FindBox_KeyDown" />
                 <TextBlock x:Name="FindLabel" Text="0/0" Style="{StaticResource MutedText}"
-                           VerticalAlignment="Center" Margin="10,0" MinWidth="52" />
-                <Button Content="上一个" Style="{StaticResource GhostButton}" Padding="10,4"
-                        Click="FindPrev_Click" />
-                <Button Content="下一个" Style="{StaticResource GhostButton}" Padding="10,4"
-                        Margin="6,0,0,0" Click="FindNext_Click" />
-                <Button Content="关闭" Style="{StaticResource GhostButton}" Padding="10,4"
-                        Margin="6,0,0,0" Click="FindClose_Click" />
+                           VerticalAlignment="Center" Margin="10,0,6,0" MinWidth="42" TextAlignment="Center" />
+                <Button Style="{StaticResource FlatIconButton}" Click="FindPrev_Click"
+                        ToolTip="上一个 (Shift+Enter)" AutomationProperties.Name="上一个">
+                    <Path Style="{StaticResource StatusIconPath}" Data="M4,10 L8,6 L12,10" />
+                </Button>
+                <Button Style="{StaticResource FlatIconButton}" Margin="2,0,0,0" Click="FindNext_Click"
+                        ToolTip="下一个 (Enter)" AutomationProperties.Name="下一个">
+                    <Path Style="{StaticResource StatusIconPath}" Data="M4,6 L8,10 L12,6" />
+                </Button>
+                <Button Style="{StaticResource FlatIconButton}" Margin="4,0,0,0" Click="FindClose_Click"
+                        ToolTip="关闭 (Esc)" AutomationProperties.Name="关闭搜索">
+                    <Path Style="{StaticResource StatusIconPath}" Data="M4.5,4.5 L11.5,11.5 M11.5,4.5 L4.5,11.5" />
+                </Button>
             </StackPanel>
         </Border>
 
-        <!-- ══════════ 主体：侧栏 + 正文 ══════════ -->
+        <!-- ══════════ 主体：侧栏 + 正文（2 列零间隙布局，侧栏收起时正文严格从 x=0 开始） ══════════ -->
         <Grid Grid.Row="3">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="TocColumn" Width="260" MinWidth="0" MaxWidth="420" />
-                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
             <Border x:Name="TocPanel" Grid.Column="0" Background="{DynamicResource ThemeNavBg}"
                     BorderBrush="{DynamicResource ThemeDivider}" BorderThickness="0,0,1,0">
                 <DockPanel>
-                    <!-- 页签头：大纲 / 文件 / 笔记 -->
-                    <StackPanel DockPanel.Dock="Top" Margin="8,8,8,4">
-                        <DockPanel Margin="4,0,2,6">
-                            <TextBlock x:Name="TocTitle" Text="大纲" Style="{StaticResource SectionText}"
-                                       VerticalAlignment="Center" />
-                            <TextBlock x:Name="TocCount" Grid.Column="1" Text="" Style="{StaticResource MutedText}"
-                                       HorizontalAlignment="Right" VerticalAlignment="Center" />
-                        </DockPanel>
-
-                        <StackPanel Orientation="Horizontal">
+                    <!-- 单行图标页签头：大纲 / 文件 / 笔记 图标 + 同行右侧精简上下文（计数或目录名） -->
+                    <DockPanel DockPanel.Dock="Top" Margin="8,7,8,6">
+                        <TextBlock x:Name="TocCount" DockPanel.Dock="Right" Text=""
+                                   Style="{StaticResource MutedText}" FontSize="11"
+                                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                                   MaxWidth="110" VerticalAlignment="Center" Margin="6,0,2,0" />
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <RadioButton x:Name="TabToc" Style="{StaticResource SidebarTabButton}"
-                                         Content="大纲" GroupName="sidebar"
-                                         Checked="SidebarTab_Checked" />
+                                         GroupName="sidebar" Checked="SidebarTab_Checked"
+                                         ToolTip="大纲" AutomationProperties.Name="大纲">
+                                <Path Style="{StaticResource StatusIconPath}"
+                                      Data="M3,4.2 H13 M3,8 H10.5 M3,11.8 H12" />
+                            </RadioButton>
                             <RadioButton x:Name="TabFiles" Style="{StaticResource SidebarTabButton}"
-                                         Content="文件" GroupName="sidebar" Margin="4,0,0,0"
-                                         Checked="SidebarTab_Checked" />
+                                         GroupName="sidebar" Margin="3,0,0,0" Checked="SidebarTab_Checked"
+                                         ToolTip="文件" AutomationProperties.Name="文件">
+                                <Path Style="{StaticResource StatusIconPath}"
+                                      Data="M2.2,4.4 A1,1 0 0 1 3.2,3.4 H6.1 L7.4,4.9 H12.8 A1,1 0 0 1 13.8,5.9 V11.6 A1,1 0 0 1 12.8,12.6 H3.2 A1,1 0 0 1 2.2,11.6 Z" />
+                            </RadioButton>
                             <RadioButton x:Name="TabNotes" Style="{StaticResource SidebarTabButton}"
-                                         Content="笔记" GroupName="sidebar" Margin="4,0,0,0"
-                                         Checked="SidebarTab_Checked" />
-                            <TextBlock x:Name="NoteCount" Text="" Style="{StaticResource MutedText}"
-                                       VerticalAlignment="Center" Margin="8,0,0,0" />
+                                         GroupName="sidebar" Margin="3,0,0,0" Checked="SidebarTab_Checked"
+                                         ToolTip="笔记（书签与批注）" AutomationProperties.Name="笔记">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Style="{StaticResource StatusIconPath}"
+                                          Data="M4.2,2.6 H11.8 A0.8,0.8 0 0 1 12.6,3.4 V13.4 L8,10.6 L3.4,13.4 V3.4 A0.8,0.8 0 0 1 4.2,2.6 Z" />
+                                    <TextBlock x:Name="NoteCount" Text="" FontSize="10.5"
+                                               Margin="3,0,0,0" VerticalAlignment="Center"
+                                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                               Visibility="Collapsed" />
+                                </StackPanel>
+                            </RadioButton>
                         </StackPanel>
-                    </StackPanel>
+                    </DockPanel>
 
                     <!-- 三种面板叠在一起，用可见性切换 -->
                     <Grid Margin="6,0,6,8">
 
                         <!-- 大纲 -->
                         <DockPanel x:Name="TocBody">
-                            <Grid DockPanel.Dock="Top" Margin="1,0,1,6">
-                                <TextBox x:Name="TocFilterBox" Padding="6,4" FontSize="12"
-                                         TextChanged="TocFilter_TextChanged"
-                                         KeyDown="TocFilter_KeyDown"
-                                         ToolTip="敲几个字过滤标题，回车跳到第一条，Esc 清空" />
-                                <TextBlock Text="过滤标题…" Margin="8,0,0,0" IsHitTestVisible="False"
-                                           VerticalAlignment="Center" FontSize="12"
-                                           Foreground="{DynamicResource ThemeTextMuted}">
-                                    <TextBlock.Style>
-                                        <Style TargetType="TextBlock">
-                                            <Setter Property="Visibility" Value="Collapsed" />
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding Text, ElementName=TocFilterBox}"
-                                                             Value="">
-                                                    <Setter Property="Visibility" Value="Visible" />
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </TextBlock.Style>
-                                </TextBlock>
-                            </Grid>
+                            <TextBox x:Name="TocFilterBox" DockPanel.Dock="Top" Margin="1,0,1,6"
+                                     Style="{StaticResource SearchTextBox}" Tag="过滤标题…"
+                                     TextChanged="TocFilter_TextChanged"
+                                     KeyDown="TocFilter_KeyDown"
+                                     ToolTip="敲几个字过滤标题，回车跳到第一条，Esc 清空" />
 
                             <ListBox x:Name="TocList"
                                      SelectionChanged="TocList_SelectionChanged"
@@ -429,44 +448,46 @@
                             </ListBox>
                         </DockPanel>
 
-                        <!-- 文件树 + 本地全文检索 -->
+                        <!-- 文件树 + 本地全文检索：搜索框与图标操作同行并排，节省空间 -->
                         <DockPanel x:Name="FolderPanel" Visibility="Collapsed">
-                            <StackPanel DockPanel.Dock="Top" Margin="0,0,0,6">
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-                                    <Button x:Name="PickFolderButton" Content="选择文件夹"
-                                            Style="{StaticResource GhostButton}" Padding="10,4" FontSize="11.5"
-                                            Click="PickFolder_Click"
-                                            ToolTip="把一个文件夹当书库，双击里面的文档就能读" />
-                                    <Button x:Name="ReloadFolderButton" Content="刷新"
-                                            Style="{StaticResource GhostButton}" Padding="10,4" FontSize="11.5"
-                                            Margin="6,0,0,0" Click="ReloadFolder_Click" />
-                                </StackPanel>
+                            <Grid DockPanel.Dock="Top" Margin="1,0,1,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
 
-                                <Grid Margin="1,0">
-                                    <TextBox x:Name="FolderSearchBox" Padding="6,4" FontSize="12"
-                                             TextChanged="FolderSearch_TextChanged"
-                                             KeyDown="FolderSearch_KeyDown"
-                                             ToolTip="搜索当前文件夹内所有 .md 文档正文，回车打开首条，Esc 清空" />
-                                    <TextBlock Text="搜文件夹全文…" Margin="8,0,0,0" IsHitTestVisible="False"
-                                               VerticalAlignment="Center" FontSize="12"
-                                               Foreground="{DynamicResource ThemeTextMuted}">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding Text, ElementName=FolderSearchBox}" Value="">
-                                                        <Setter Property="Visibility" Value="Visible" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
-                                </Grid>
+                                <TextBox x:Name="FolderSearchBox" Grid.Column="0"
+                                         Style="{StaticResource SearchTextBox}" Tag="搜文件夹全文…"
+                                         TextChanged="FolderSearch_TextChanged"
+                                         KeyDown="FolderSearch_KeyDown"
+                                         ToolTip="搜索当前文件夹内所有 .md 文档正文，回车打开首条，Esc 清空" />
+
+                                <Button x:Name="PickFolderButton" Grid.Column="1"
+                                        Style="{StaticResource FlatIconButton}" Margin="4,0,0,0"
+                                        Click="PickFolder_Click"
+                                        ToolTip="选择文件夹" AutomationProperties.Name="选择文件夹">
+                                    <Path Style="{StaticResource StatusIconPath}"
+                                          Data="M2,4.4 A1,1 0 0 1 3,3.4 H6.1 L7.5,5 H13 A1,1 0 0 1 14,6 V11.8 A1,1 0 0 1 13,12.8 H3 A1,1 0 0 1 2,11.8 Z" />
+                                </Button>
+                                <Button x:Name="ReloadFolderButton" Grid.Column="2"
+                                        Style="{StaticResource FlatIconButton}" Margin="2,0,0,0"
+                                        Click="ReloadFolder_Click"
+                                        ToolTip="刷新文件树" AutomationProperties.Name="刷新">
+                                    <Path Style="{StaticResource StatusIconPath}"
+                                          Data="M12.8,5.2 A5,5 0 1 0 13.2,9.5 M13.2,2.8 V6.2 H9.8" />
+                                </Button>
+                            </Grid>
+
+                            <StackPanel x:Name="FolderEmptyHint" DockPanel.Dock="Top" Visibility="Collapsed"
+                                        Margin="6,18,6,0" HorizontalAlignment="Stretch">
+                                <TextBlock Style="{StaticResource MutedText}" TextWrapping="Wrap"
+                                           TextAlignment="Center" LineHeight="19"
+                                           Text="尚未选择书库文件夹。点击上方文件夹图标，或直接把文件夹拖入窗口，即可浏览其中的 .md 和 .epub。" />
+                                <Button Content="选择文件夹" Style="{StaticResource GhostButton}"
+                                        Padding="12,5" FontSize="12" Margin="0,12,0,0"
+                                        HorizontalAlignment="Center" Click="PickFolder_Click" />
                             </StackPanel>
-
-                            <TextBlock x:Name="FolderEmptyHint" DockPanel.Dock="Top" Visibility="Collapsed"
-                                       Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="2,10,2,0"
-                                       Text="还没有选文件夹。点上面的「选择文件夹」，之后这里会列出所有的 .md 和 .epub，双击打开。" />
 
                             <ListBox x:Name="FolderSearchList" Visibility="Collapsed"
                                      BorderThickness="0" Background="Transparent"
@@ -507,8 +528,16 @@
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
 
-                            <TextBlock Grid.Row="0" Text="书签" Style="{StaticResource LabelText}" Margin="2,0,2,2" />
-                            <TextBlock Grid.Row="1" x:Name="BookmarkEmpty" Text="按 Ctrl+Shift+B 可在当前位置添加书签"
+                            <DockPanel Grid.Row="0" Margin="2,0,0,2">
+                                <Button DockPanel.Dock="Right" Width="22" Height="22"
+                                        Style="{StaticResource FlatIconButton}" Click="Bookmark_Click"
+                                        ToolTip="添加书签 (Ctrl+Shift+B)" AutomationProperties.Name="添加书签">
+                                    <Path Style="{StaticResource StatusIconPath}"
+                                          Data="M8,3.8 V12.2 M3.8,8 H12.2" />
+                                </Button>
+                                <TextBlock Text="书签" Style="{StaticResource LabelText}" VerticalAlignment="Center" />
+                            </DockPanel>
+                            <TextBlock Grid.Row="1" x:Name="BookmarkEmpty" Text="点右侧 + 或按 Ctrl+Shift+B 添加"
                                        Style="{StaticResource MutedText}" FontSize="11" Margin="2,0,2,4" />
                             <ListBox Grid.Row="2" x:Name="BookmarkList" ItemTemplate="{StaticResource NoteRowTemplate}"
                                      BorderThickness="0" Background="Transparent"
@@ -520,7 +549,7 @@
 
                             <TextBlock Grid.Row="4" Text="标注" Style="{StaticResource LabelText}" Margin="2,0,2,2" />
                             <TextBlock Grid.Row="5" x:Name="AnnotationEmpty"
-                                       Text="选中正文文字即可高亮或写批注（点右侧 ✕ 或按 Delete 删除）"
+                                       Text="选中正文文字即可高亮或写批注"
                                        Style="{StaticResource MutedText}" FontSize="11" Margin="2,0,2,4" />
                             <ListBox Grid.Row="6" x:Name="AnnotationList" ItemTemplate="{StaticResource NoteRowTemplate}"
                                      BorderThickness="0" Background="Transparent"
@@ -532,10 +561,13 @@
                 </DockPanel>
             </Border>
 
-            <GridSplitter x:Name="TocSplitter" Grid.Column="1" Width="3" HorizontalAlignment="Stretch"
-                          Background="Transparent" ResizeBehavior="PreviousAndNext" DragCompleted="TocSplitter_DragCompleted" />
+            <!-- 拖拽条叠在侧栏右边缘（不占独立列），侧栏收起时一并折叠，杜绝 3px 左侧白边错位 -->
+            <GridSplitter x:Name="TocSplitter" Grid.Column="0" HorizontalAlignment="Right"
+                          VerticalAlignment="Stretch" Width="4" Panel.ZIndex="5"
+                          Background="Transparent" ResizeDirection="Columns"
+                          ResizeBehavior="CurrentAndNext" DragCompleted="TocSplitter_DragCompleted" />
 
-            <Grid x:Name="ContentGrid" Grid.Column="2" Background="{DynamicResource ThemeCardBg}">
+            <Grid x:Name="ContentGrid" Grid.Column="1" Background="{DynamicResource ThemeCardBg}">
                 <wv2:WebView2 x:Name="View" />
 
                 <!-- 欢迎 / 起始页（没打开文件时显示） -->
@@ -577,12 +609,24 @@
                                         <TextBlock Text="打开文件" Style="{StaticResource BtnLabel}" Margin="7,0,0,0" />
                                     </StackPanel>
                                 </Button>
-                                <Button Content="新建文档" Style="{StaticResource GhostButton}" Padding="16,7"
+                                <Button Style="{StaticResource GhostButton}" Padding="15,7"
                                         Margin="10,0,0,0" Click="MenuNewDoc_Click"
-                                        ToolTip="新建空白 Markdown 草稿 (Ctrl+N)" />
-                                <Button Content="看样例" Style="{StaticResource GhostButton}" Padding="16,7"
+                                        ToolTip="新建空白 Markdown 草稿 (Ctrl+N)">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Style="{StaticResource IconPath}" Width="14" Height="14"
+                                              Data="M8,3 V13 M3,8 H13" />
+                                        <TextBlock Text="新建文档" Style="{StaticResource BtnLabel}" Margin="6,0,0,0" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource GhostButton}" Padding="15,7"
                                         Margin="10,0,0,0" Click="Demo_Click"
-                                        ToolTip="打开一份功能齐全的示例文档" />
+                                        ToolTip="打开一份功能齐全的示例文档">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Style="{StaticResource IconPath}" Width="14" Height="14"
+                                              Data="M3,2.5 H10.5 L13,5 V13.5 H3 Z M5.5,7.5 H10.5 M5.5,10.2 H9" />
+                                        <TextBlock Text="看样例" Style="{StaticResource BtnLabel}" Margin="6,0,0,0" />
+                                    </StackPanel>
+                                </Button>
                             </StackPanel>
 
                             <!-- 最近打开 -->
@@ -604,39 +648,26 @@
                                 </StackPanel>
                             </Border>
 
-                            <WrapPanel HorizontalAlignment="Center" Margin="0,24,0,0" MaxWidth="600">
+                            <WrapPanel HorizontalAlignment="Center" Margin="0,24,0,0" MaxWidth="540">
                                 <Border Style="{StaticResource KeyBadge}">
                                     <TextBlock Text="Ctrl+O 打开" Style="{StaticResource MutedText}" />
+                                </Border>
+                                <Border Style="{StaticResource KeyBadge}">
+                                    <TextBlock Text="Ctrl+N 新建" Style="{StaticResource MutedText}" />
                                 </Border>
                                 <Border Style="{StaticResource KeyBadge}">
                                     <TextBlock Text="Ctrl+F 搜索" Style="{StaticResource MutedText}" />
                                 </Border>
                                 <Border Style="{StaticResource KeyBadge}">
-                                    <TextBlock Text="F11 无干扰" Style="{StaticResource MutedText}" />
+                                    <TextBlock Text="Ctrl+T 侧栏" Style="{StaticResource MutedText}" />
                                 </Border>
                                 <Border Style="{StaticResource KeyBadge}">
                                     <TextBlock Text="Ctrl+滚轮 缩放" Style="{StaticResource MutedText}" />
                                 </Border>
                                 <Border Style="{StaticResource KeyBadge}">
-                                    <TextBlock Text="Ctrl+Shift+R 朗读" Style="{StaticResource MutedText}" />
-                                </Border>
-                                <Border Style="{StaticResource KeyBadge}">
-                                    <TextBlock Text="Ctrl+Shift+B 书签" Style="{StaticResource MutedText}" />
-                                </Border>
-                                <Border Style="{StaticResource KeyBadge}">
-                                    <TextBlock Text="Ctrl+Shift+E 外部编辑" Style="{StaticResource MutedText}" />
-                                </Border>
-                                <Border Style="{StaticResource KeyBadge}">
-                                    <TextBlock Text="Ctrl+Shift+S 导出长图" Style="{StaticResource MutedText}" />
-                                </Border>
-                                <Border Style="{StaticResource KeyBadge}">
-                                    <TextBlock Text="Ctrl+T 目录" Style="{StaticResource MutedText}" />
+                                    <TextBlock Text="F11 无干扰" Style="{StaticResource MutedText}" />
                                 </Border>
                             </WrapPanel>
-
-                            <TextBlock Margin="0,16,0,0" Style="{StaticResource MutedText}" TextWrapping="Wrap"
-                                       TextAlignment="Center"
-                                       Text="想双击就用本程序打开？在设置里点一次「关联 .md」，再在系统的「打开方式」里勾一次「始终使用」。" />
                         </StackPanel>
                     </ScrollViewer>
                 </Border>
@@ -696,10 +727,13 @@
                             </Border.Effect>
                             <StackPanel>
                                 <DockPanel>
-                                    <Button x:Name="ToastClose" DockPanel.Dock="Right" Content="✕"
-                                            Style="{StaticResource IconButton}" Width="22" Height="22"
-                                            Padding="0" FontSize="11" Margin="10,0,0,0"
-                                            VerticalAlignment="Top" ToolTip="关掉" Click="ToastClose_Click" />
+                                    <Button x:Name="ToastClose" DockPanel.Dock="Right"
+                                            Style="{StaticResource FlatIconButton}" Width="22" Height="22"
+                                            Padding="0" Margin="10,0,0,0"
+                                            VerticalAlignment="Top" ToolTip="关闭" Click="ToastClose_Click">
+                                        <Path Style="{StaticResource StatusIconPath}"
+                                              Data="M5,5 L11,11 M11,5 L5,11" />
+                                    </Button>
                                     <TextBlock x:Name="ToastTitle" FontSize="12.5" FontWeight="SemiBold"
                                                Foreground="{DynamicResource ThemeTextPrimary}"
                                                TextWrapping="Wrap" VerticalAlignment="Center" />
@@ -729,37 +763,48 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <!-- 左边：模式 + 路径。路径占 *，窗口窄的时候自己截断，不会顶到右边图标 -->
+                <!-- 左边：可点击的模式切换 + 路径（悬停可看完整路径） -->
                 <Grid Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="EditStatus" Style="{StaticResource MutedText}"
-                               VerticalAlignment="Center" Margin="0,0,10,0" />
+                    <Button x:Name="ModeStatusButton" Style="{StaticResource StatusLinkButton}"
+                            Margin="-4,0,6,0" Click="ModeStatusButton_Click"
+                            ToolTip="点击切换阅读 / 分屏 / 即时渲染 (Ctrl+Shift+M)">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock x:Name="EditStatus" FontSize="11.5"
+                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                       VerticalAlignment="Center" />
+                            <Path Width="7" Height="5" Stretch="Uniform" Margin="4,1,0,0"
+                                  VerticalAlignment="Center"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                  Data="M1,1 L4,4 L7,1" />
+                        </StackPanel>
+                    </Button>
                     <TextBlock x:Name="StatusPath" Grid.Column="1" Style="{StaticResource MutedText}"
-                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                               FontSize="11.5" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                               ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                               VerticalAlignment="Center" />
                 </Grid>
 
-                <!-- 右边：提示 / 统计 + 一组同样大小、同样描边的图标 -->
+                <!-- 右边：精简统计 + 分隔线 + 图标组（用小绿点表达自动刷新，去掉冗余长文案） -->
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock x:Name="SpeakHint" Text="● 朗读中" FontSize="11.5"
                                Foreground="{DynamicResource ThemeAccent}" VerticalAlignment="Center"
                                Margin="0,0,10,0" Visibility="Collapsed" />
-                    <TextBlock x:Name="ReloadHint" Text="已重新载入" Foreground="{DynamicResource ThemeSuccess}"
-                               FontSize="11.5" VerticalAlignment="Center" Margin="0,0,10,0"
+                    <TextBlock x:Name="ReloadHint" Text="已重载" Foreground="{DynamicResource ThemeSuccess}"
+                               FontSize="11.5" VerticalAlignment="Center" Margin="0,0,8,0"
                                Visibility="Collapsed" />
-                    <TextBlock x:Name="AutoWatchHint" Text="● 自动刷新" FontSize="11.5"
-                               Foreground="{DynamicResource ThemeTextMuted}" VerticalAlignment="Center"
-                               Margin="0,0,10,0" Visibility="Collapsed"
-                               ToolTip="这个文件被别的程序改动后会自动重新渲染" />
-                    <TextBlock x:Name="AssocLabel" Text="未关联" Style="{StaticResource MutedText}"
-                               VerticalAlignment="Center" Margin="0,0,10,0" />
-                    <TextBlock x:Name="StatusRight" Style="{StaticResource MutedText}"
-                               VerticalAlignment="Center" Margin="0,0,4,0"
-                               MaxWidth="300" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                    <TextBlock x:Name="StatusRight" Style="{StaticResource MutedText}" FontSize="11.5"
+                               VerticalAlignment="Center" Margin="0,0,2,0"
+                               MaxWidth="280" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
 
-                    <!-- 侧栏 / 宽屏：ToggleButton，不再套原生复选框，勾选时只让图标变成强调色 -->
+                    <Border Width="1" Height="12" Margin="6,0,4,0" VerticalAlignment="Center"
+                            Background="{DynamicResource ThemeDivider}" />
+
+                    <!-- 侧栏 / 宽屏：ToggleButton，勾选时仅图标高亮，无多余焦点边框 -->
                     <ToggleButton x:Name="TocToggle" Style="{StaticResource StatusIconToggle}" IsChecked="True"
                                   Click="TocToggle_Click" ToolTip="显示 / 隐藏侧栏 (Ctrl+T)"
                                   AutomationProperties.Name="侧栏">
@@ -779,12 +824,20 @@
                               Data="M12.8,5.2 A5,5 0 1 0 13.2,9.5 M13.2,2.8 V6.2 H9.8" />
                     </Button>
 
-                    <!-- 保存指示常驻：有未保存改动时亮起、可点；已保存时灰色、不可点 -->
+                    <!-- 保存指示常驻：有未保存改动或新建草稿时亮起、可点；已保存时灰色、不可点 -->
                     <Button x:Name="SaveButton" Style="{StaticResource StatusIconButton}"
                             Click="Save_Click" ToolTip="已保存 (Ctrl+S)" IsEnabled="False"
                             AutomationProperties.Name="保存">
                         <Path x:Name="SaveIcon" Style="{StaticResource StatusIconPath}"
                               Data="M3.2,2.5 H10.3 L12.8,5 V13.5 H3.2 Z M5.6,2.5 V6.2 H10.3 V2.5 M5.6,9.8 H10.4 V13.5 H5.6 Z" />
+                    </Button>
+
+                    <!-- 新建草稿或有未保存改动时出现：一键放弃改动 / 关闭草稿 -->
+                    <Button x:Name="DiscardButton" Style="{StaticResource StatusIconButton}"
+                            Click="Discard_Click" Visibility="Collapsed"
+                            ToolTip="放弃未保存的改动" AutomationProperties.Name="放弃改动">
+                        <Path Style="{StaticResource StatusIconPath}"
+                              Data="M4.2,4.2 L11.8,11.8 M11.8,4.2 L4.2,11.8" />
                     </Button>
                 </StackPanel>
             </Grid>
@@ -800,16 +853,12 @@
                     <DropShadowEffect BlurRadius="18" ShadowDepth="3" Opacity="0.22" Color="#000000" />
                 </Border.Effect>
                 <DockPanel>
-                    <Grid DockPanel.Dock="Top" Margin="2,0,2,7">
-                        <TextBox x:Name="RecentFilter" Padding="7,5" FontSize="12.5"
-                                 TextChanged="RecentFilter_TextChanged"
-                                 KeyDown="RecentFilter_KeyDown"
-                                 ToolTip="输入文件名或路径片段来过滤">
-                        </TextBox>
-                        <TextBlock x:Name="RecentFilterHint" Text="过滤…" IsHitTestVisible="False"
-                                   Foreground="{DynamicResource ThemeTextMuted}" FontSize="12.5"
-                                   Margin="10,0,0,0" VerticalAlignment="Center" />
-                    </Grid>
+                    <TextBox x:Name="RecentFilter" DockPanel.Dock="Top" Margin="2,0,2,7"
+                             Style="{StaticResource SearchTextBox}" Tag="过滤文件名或路径…"
+                             FontSize="12.5" Height="30"
+                             TextChanged="RecentFilter_TextChanged"
+                             KeyDown="RecentFilter_KeyDown"
+                             ToolTip="输入文件名或路径片段来过滤" />
 
                     <Border DockPanel.Dock="Bottom" Margin="2,6,2,0" Padding="0,6,0,0"
                             BorderBrush="{DynamicResource ThemeDivider}" BorderThickness="0,1,0,0">
@@ -817,9 +866,13 @@
                             <TextBlock x:Name="RecentEmpty" Text="还没有打开过文件"
                                        Style="{StaticResource MutedText}" VerticalAlignment="Center"
                                        Visibility="Collapsed" />
-                            <Button Content="清空列表" DockPanel.Dock="Right" HorizontalAlignment="Right"
-                                    Style="{StaticResource GhostButton}" Padding="8,3" FontSize="11.5"
-                                    Click="RecentClear_Click" />
+                            <Button DockPanel.Dock="Right" HorizontalAlignment="Right"
+                                    Style="{StaticResource FlatIconButton}" Width="24" Height="24"
+                                    Click="RecentClear_Click" ToolTip="清空最近打开列表"
+                                    AutomationProperties.Name="清空列表">
+                                <Path Style="{StaticResource StatusIconPath}"
+                                      Data="M3.5,4.5 H12.5 M6,4.5 V3.2 H10 V4.5 M4.8,4.5 L5.3,12.8 H10.7 L11.2,4.5 M6.8,7 V10.5 M9.2,7 V10.5" />
+                            </Button>
                             <TextBlock Text="↑↓ 选择 · Enter 打开 · Del 移除" Style="{StaticResource MutedText}"
                                        FontSize="11" VerticalAlignment="Center" Margin="2,0,0,0" />
                         </DockPanel>

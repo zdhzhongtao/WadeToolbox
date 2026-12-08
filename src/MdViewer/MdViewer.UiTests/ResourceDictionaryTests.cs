@@ -25,8 +25,13 @@ namespace MdViewer.UiTests
                     var app = new MdViewer.App();
                     app.InitializeComponent();
 
-                    hasPrimary = app.TryFindResource("PrimaryButton") != null;
-                    hasStatusIcon = app.TryFindResource("StatusIconToggle") != null;
+                    hasPrimary = app.TryFindResource("PrimaryButton") != null
+                        && app.TryFindResource("DangerButton") != null
+                        && app.TryFindResource("DangerGhostButton") != null;
+                    hasStatusIcon = app.TryFindResource("StatusIconToggle") != null
+                        && app.TryFindResource("FlatIconButton") != null
+                        && app.TryFindResource("SearchTextBox") != null
+                        && app.TryFindResource("StatusLinkButton") != null;
                     hasThemedControls = app.TryFindResource(typeof(System.Windows.Controls.ComboBox)) != null
                         && app.TryFindResource(typeof(System.Windows.Controls.ComboBoxItem)) != null
                         && app.TryFindResource(typeof(System.Windows.Controls.CheckBox)) != null
@@ -36,6 +41,8 @@ namespace MdViewer.UiTests
                     loaded = window.FindName("StatusPath") != null
                         && window.FindName("TocToggle") != null
                         && window.FindName("SaveButton") != null
+                        && window.FindName("DiscardButton") != null
+                        && window.FindName("ModeStatusButton") != null
                         && window.FindName("FolderSearchBox") != null
                         && window.FindName("FolderSearchList") != null
                         && window.FindName("WindowOuterBorder") != null;

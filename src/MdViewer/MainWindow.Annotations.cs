@@ -304,9 +304,11 @@ namespace MdViewer
             AnnotationList.ItemsSource = annotations;
             BookmarkEmpty.Visibility = bookmarks.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             AnnotationEmpty.Visibility = annotations.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            NoteCount.Text = (bookmarks.Count + annotations.Count) == 0
-                ? string.Empty
-                : (bookmarks.Count + annotations.Count).ToString();
+            int totalNotes = bookmarks.Count + annotations.Count;
+            NoteCount.Text = totalNotes == 0 ? string.Empty : totalNotes.ToString();
+            NoteCount.Visibility = totalNotes == 0 ? Visibility.Collapsed : Visibility.Visible;
+            if (TabNotes != null && TabNotes.IsChecked == true)
+                UpdateSidebarContextLabel("notes");
         }
 
         private void BookmarkList_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)

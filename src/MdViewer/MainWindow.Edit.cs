@@ -74,7 +74,8 @@ namespace MdViewer
             _currentMode = ModeSplit;
             _currentText = "# 未命名文档\n\n";
             _draftId = ImageStore.NewDraftId();
-            _editDirty = true;
+            // 刚建好空白模板时不标脏：误点新建后直接点 × 可以无打扰关闭；一旦开始输入即标脏。
+            _editDirty = false;
 
             _doc = MarkdownRenderer.Render(_currentText, true);
             WelcomePanel.Visibility = Visibility.Collapsed;
@@ -157,8 +158,22 @@ namespace MdViewer
             if (SaveAsMenuItem != null) SaveAsMenuItem.IsEnabled = open;
             if (InsertImageMenuItem != null) InsertImageMenuItem.IsEnabled = editing && open;
 
-            string state = _editDirty ? "有未保存改动" : editing ? "编辑中" : "只读";
-            EditStatus.Text = label + " · " + state;
+            bool canDiscard = open && (_editDirty || _session.IsUntitled);
+            if (DiscardMenuItem != null)
+            {
+                DiscardMenuItem.IsEnabled = canDiscard;
+                DiscardMenuItem.Header = _session.IsUntitled ? "放弃并关闭草稿" : "放弃未保存改动";
+            }
+            if (DiscardButton != null)
+            {
+                DiscardButton.Visibility = canDiscard ? Visibility.Visible : Visibility.Collapsed;
+                DiscardButton.ToolTip = _session.IsUntitled
+                    ? "放弃并关闭当前草稿 (Ctrl+W)"
+                    : "放弃未保存的改动并恢复原文";
+            }
+
+            // 精简模式状态：去掉“阅读 · 只读”的重复字样，只在有未保存改动时额外提示
+            EditStatus.Text = _editDirty ? label + " · 未保存" : label;
             UpdateWindowTitle();
             UpdateModeMenuChecks();
             RefreshTabBar();
@@ -282,7 +297,7 @@ namespace MdViewer
             catch (Exception ex)
             {
                 Log.Error("读取图片失败", ex);
-                MessageBox.Show("这张图片读不出来：" + ex.Message, "插入图片失败");
+                AppDialog.Error(this, "这张图片读不出来：" + ex.Message, "插入图片失败");
             }
         }
 
@@ -427,7 +442,7 @@ namespace MdViewer
                 catch (Exception ex)
                 {
                     Log.Error("保存文档失败：" + target, ex);
-                    MessageBox.Show("保存没成功：" + ex.Message + "\n\n文件还在，可以先复制一份内容再试。", "保存失败");
+                    AppDialog.Error(this, "保存没成功：" + ex.Message + "\n\n文件还在，可以先复制一份内容再试。", "保存失败");
                     return false;
                 }
                 finally
@@ -454,17 +469,77 @@ namespace MdViewer
             return text;
         }
 
+        private void Discard_Click(object sender, RoutedEventArgs e)
+        {
+            _ = DiscardCurrentChangesAsync();
+        }
+
+        /// <summary>主动放弃当前草稿（新建文档直接关闭，已有文档恢复为磁盘原文）。</summary>
+        private async Task DiscardCurrentChangesAsync()
+        {
+            if (!_session.HasDocument) return;
+
+            if (_session.IsUntitled)
+            {
+                if (_editDirty)
+                {
+                    bool confirmed = AppDialog.Confirm(
+                        this,
+                        "新建草稿包含未保存的内容，放弃后将直接关闭且无法恢复。",
+                        "放弃新建草稿？",
+                        confirmText: "放弃并关闭",
+                        cancelText: "继续编辑",
+                        icon: AppDialogIcon.Warning,
+                        isDanger: true);
+                    if (!confirmed) return;
+                }
+
+                DiscardDraft();
+                await CloseUntitledToFallbackAsync();
+                return;
+            }
+
+            if (!_editDirty) return;
+
+            string docName = string.IsNullOrEmpty(_currentPath) ? "当前文档" : Path.GetFileName(_currentPath);
+            bool ok = AppDialog.Confirm(
+                this,
+                "确定要放弃对「" + docName + "」所做的全部未保存修改，并恢复为磁盘上的内容吗？",
+                "放弃未保存的改动？",
+                confirmText: "放弃改动",
+                cancelText: "继续编辑",
+                icon: AppDialogIcon.Warning,
+                isDanger: true);
+            if (!ok) return;
+
+            DiscardDraft();
+            _currentMode = ModeRead;
+            _editRenderAllowed = true;
+            try { Render(); }
+            finally { _editRenderAllowed = false; }
+            UpdateEditChrome();
+            StatusRight.Text = "已放弃未保存改动";
+        }
+
         /// <summary>切文档 / 关标签 / 重新读取前问一句，别悄悄丢改动。</summary>
         private async Task<bool> ConfirmDiscardChangesAsync()
         {
             if (!_editDirty) return true;
 
-            var answer = MessageBox.Show(
-                "这篇文档有未保存的改动。\n\n是 = 保存后继续\n否 = 丢弃改动\n取消 = 回去继续编辑",
-                "还有改动没保存", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
+            string docName = _session.IsUntitled
+                ? "未命名文档"
+                : (string.IsNullOrEmpty(_currentPath) ? "当前文档" : Path.GetFileName(_currentPath));
 
-            if (answer == MessageBoxResult.Cancel) return false;
-            if (answer == MessageBoxResult.Yes) return await SaveAsync(false);
+            var answer = AppDialog.ConfirmSave(
+                this,
+                "保存对文档的更改？",
+                "「" + docName + "」还有未保存的改动。如果直接继续，这些修改将会丢失。",
+                saveText: "保存",
+                discardText: "不保存",
+                cancelText: "取消");
+
+            if (answer == AppDialogResult.Cancel) return false;
+            if (answer == AppDialogResult.Primary) return await SaveAsync(false);
 
             DiscardDraft();
             return true;

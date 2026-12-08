@@ -67,6 +67,16 @@ namespace MdViewer
 
         private void OpenModeMenu()
         {
+            OpenModeMenuAt(ModeMenuItem, PlacementMode.Bottom);
+        }
+
+        private void ModeStatusButton_Click(object sender, RoutedEventArgs e)
+        {
+            OpenModeMenuAt(ModeStatusButton, PlacementMode.Top);
+        }
+
+        private void OpenModeMenuAt(UIElement target, PlacementMode placement)
+        {
             if (!CanSwitchMode(out string reason))
             {
                 StatusRight.Text = reason;
@@ -74,9 +84,8 @@ namespace MdViewer
             }
 
             var menu = BuildModeMenu();
-            // 锚到顶部可见的「模式」菜单项；不要再锚隐藏的旧工具栏按钮，Collapsed 元素没有布局尺寸。
-            menu.PlacementTarget = ModeMenuItem;
-            menu.Placement = PlacementMode.Bottom;
+            menu.PlacementTarget = target ?? (UIElement)ModeMenuItem;
+            menu.Placement = placement;
             menu.IsOpen = true;
         }
     }

@@ -31,20 +31,12 @@
 
     <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- 标题 -->
-        <Border Grid.Row="0" Background="{DynamicResource ThemeCardBg}" Padding="18,13"
-                BorderBrush="{DynamicResource ThemeDivider}" BorderThickness="0,0,0,1">
-            <TextBlock Text="设置" FontSize="15" FontWeight="SemiBold"
-                       Foreground="{DynamicResource ThemeTextPrimary}" />
-        </Border>
-
-        <!-- 内容 -->
-        <ScrollViewer x:Name="SettingsScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="16,14,16,20">
+        <!-- 内容（窗口标题栏已显示「设置」，不再重复占用一行内部大标题） -->
+        <ScrollViewer x:Name="SettingsScroll" Grid.Row="0" VerticalScrollBarVisibility="Auto" Padding="16,14,16,20">
             <StackPanel>
 
                 <!-- 外观 -->
@@ -55,9 +47,9 @@
                         <TextBlock Text="深浅模式" Style="{StaticResource LabelText}" Margin="0,0,0,7" />
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
                             <RadioButton x:Name="ThemeSystem" Content="跟随系统" GroupName="theme"
-                                         Checked="Theme_Changed" />
+                                         Margin="0,0,18,0" Checked="Theme_Changed" />
                             <RadioButton x:Name="ThemeLight" Content="浅色" GroupName="theme"
-                                         Checked="Theme_Changed" />
+                                         Margin="0,0,18,0" Checked="Theme_Changed" />
                             <RadioButton x:Name="ThemeDark" Content="深色" GroupName="theme"
                                          Checked="Theme_Changed" />
                         </StackPanel>
@@ -74,12 +66,12 @@
 
                         <TextBlock Text="正文字号" Style="{StaticResource LabelText}" Margin="0,0,0,7" />
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
-                            <Button Content="−" Style="{StaticResource GhostButton}" Padding="11,3" FontSize="14"
+                            <Button Content="−" Style="{StaticResource GhostButton}" Width="30" Height="28" Padding="0" FontSize="14"
                                     Click="FontSmaller_Click" />
                             <TextBlock x:Name="FontValue" Text="16" Width="46" TextAlignment="Center"
                                        FontSize="14" VerticalAlignment="Center"
                                        Foreground="{DynamicResource ThemeTextPrimary}" />
-                            <Button Content="+" Style="{StaticResource GhostButton}" Padding="11,3" FontSize="14"
+                            <Button Content="+" Style="{StaticResource GhostButton}" Width="30" Height="28" Padding="0" FontSize="14"
                                     Click="FontBigger_Click" />
                             <TextBlock Text="14 ~ 22 px，只影响正文，不改标题比例" Style="{StaticResource MutedText}"
                                        VerticalAlignment="Center" Margin="12,0,0,0" />
@@ -263,7 +255,7 @@
                                     Padding="14,6" Margin="8,0,0,0" Click="ClearHistory_Click"
                                     ToolTip="清空最近打开、阅读位置和上次打开的标签，不影响主题/字体/文件关联" />
                         </StackPanel>
-                        <TextBlock Text="恢复默认设置只动外观、阅读开关和更新配置；最近打开、阅读位置、窗口大小属于使用痕迹，会保留。历史现在单独存在 history.json，可用「清除历史记录」清空。重置前会自动备份一份 settings.json 到数据目录。"
+                        <TextBlock Text="恢复默认设置仅重置外观、阅读偏好与更新配置，保留历史记录与窗口尺寸，并在重置前自动备份原配置。"
                                    Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,10,0,0" />
                     </StackPanel>
                 </Border>
@@ -286,7 +278,7 @@
         </ScrollViewer>
 
         <!-- 底部 -->
-        <Border Grid.Row="2" Background="{DynamicResource ThemeCardBg}" Padding="16,10"
+        <Border Grid.Row="1" Background="{DynamicResource ThemeCardBg}" Padding="16,10"
                 BorderBrush="{DynamicResource ThemeDivider}" BorderThickness="0,1,0,0">
             <DockPanel>
                 <Button Content="完成" DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}"

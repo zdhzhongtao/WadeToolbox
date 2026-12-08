@@ -1,0 +1,48 @@
+<Solution>
+  <Folder Name="/01.MdViewer/">
+    <Project Path="src/MdViewer/MdViewer.csproj" />
+    <Project Path="src/MdViewer/MdViewer.Core/MdViewer.Core.csproj" />
+    <Project Path="src/MdViewer/MdViewer.Tests/MdViewer.Tests.csproj" />
+    <Project Path="src/MdViewer/MdViewer.UiTests/MdViewer.UiTests.csproj" />
+  </Folder>
+  <Folder Name="/02.MoneyCalc/">
+    <Project Path="src/MoneyCalc/MoneyCalc.csproj" />
+    <Project Path="src/MoneyCalc/MoneyCalc.Core/MoneyCalc.Core.csproj" />
+    <Project Path="src/MoneyCalc/MoneyCalc.Tests/MoneyCalc.Tests.csproj" />
+  </Folder>
+  <Folder Name="/03.SheetSplitter/">
+    <Project Path="src/SheetSplitter/SheetSplitter.csproj" />
+    <Project Path="src/SheetSplitter/SheetSplitter.Core/SheetSplitter.Core.csproj" />
+    <Project Path="src/SheetSplitter/SheetSplitter.Tests/SheetSplitter.Tests.csproj" />
+  </Folder>
+  <Folder Name="/04.TableDiff/">
+    <Project Path="src/TableDiff/TableDiff.csproj" />
+    <Project Path="src/TableDiff/TableDiff.Core/TableDiff.Core.csproj" />
+    <Project Path="src/TableDiff/TableDiff.Tests/TableDiff.Tests.csproj" />
+  </Folder>
+  <Folder Name="/05.WorkEnc/">
+    <Project Path="src/WorkEnc/WorkEncourager.csproj" />
+    <Project Path="src/WorkEnc/WorkEnc.Core/WorkEnc.Core.csproj" />
+    <Project Path="src/WorkEnc/WorkEnc.Tests/WorkEnc.Tests.csproj" />
+  </Folder>
+  <Folder Name="/SolutionItems/">
+    <File Path=".gitignore" />
+    <File Path="README.md" />
+  </Folder>
+  <Folder Name="/SolutionItems/Docs/">
+    <File Path="docs/共享约定.md" />
+    <File Path="docs/库结构说明.md" />
+  </Folder>
+  <Folder Name="/SolutionItems/Web/">
+    <File Path="web/package.json" />
+    <File Path="web/README.md" />
+  </Folder>
+  <Folder Name="/SolutionItems/Workflows/">
+    <File Path=".github/workflows/ci-mdviewer.yml" />
+    <File Path=".github/workflows/ci-moneycalc.yml" />
+    <File Path=".github/workflows/ci-sheetsplitter.yml" />
+    <File Path=".github/workflows/ci-tablediff.yml" />
+    <File Path=".github/workflows/ci-workenc.yml" />
+    <File Path=".github/workflows/web-pages.yml" />
+  </Folder>
+</Solution>

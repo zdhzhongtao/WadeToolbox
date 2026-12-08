@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Markdown 阅读器 · 使用文档</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 32px 20px 64px; font: 14px/1.75 "Microsoft YaHei UI", "Segoe UI", sans-serif;
+         background: #F8FAFC; color: #1E293B; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #0F172A; color: #E2E8F0; }
+    .sub { color: #94A3B8; }
+    h2 { border-bottom-color: #334155; }
+    code { background: rgba(96,165,250,.14); border-color: #334155; }
+    th, td { border-color: #334155; }
+    th { background: #1E293B; }
+    .tip { background: rgba(34,197,94,.12); }
+  }
+  html[data-mode="dark"] body { background: #0F172A; color: #E2E8F0; }
+  html[data-mode="dark"] .sub { color: #94A3B8; }
+  html[data-mode="dark"] h2 { border-bottom-color: #334155; }
+  html[data-mode="dark"] code { background: rgba(96,165,250,.14); border-color: #334155; }
+  html[data-mode="dark"] th, html[data-mode="dark"] td { border-color: #334155; }
+  html[data-mode="dark"] th { background: #1E293B; }
+  html[data-mode="dark"] .tip { background: rgba(34,197,94,.12); }
+  main { max-width: 900px; margin: 0 auto; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .sub { color: #64748B; margin: 0 0 28px; }
+  h2 { font-size: 18px; margin: 32px 0 10px; padding-bottom: 6px; border-bottom: 1px solid #E2E8F0; }
+  p, li { margin: 6px 0; }
+  ul { padding-left: 22px; }
+  code { background: rgba(37,99,235,.08); border: 1px solid #E2E8F0; border-radius: 4px;
+         padding: 1px 5px; font-family: Consolas, "Cascadia Mono", monospace; }
+  table { width: 100%; border-collapse: collapse; margin: 10px 0; }
+  th, td { border: 1px solid #E2E8F0; padding: 7px 10px; text-align: left; vertical-align: top; }
+  th { background: #F1F5F9; }
+  .tip { border-left: 3px solid #16A34A; background: rgba(22,163,74,.08); padding: 8px 12px; margin: 12px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Markdown 阅读器 · 使用文档</h1>
+  <p class="sub">一份本地 Markdown 阅读 / 编辑器。所有数据都在你自己的电脑上，不上传、不统计。</p>
+
+  <h2>一、先打开或新建一篇文档</h2>
+  <ul>
+    <li>菜单 <b>文件 → 新建</b>（<code>Ctrl+N</code>）直接创建空白草稿进入编辑；<b>文件 → 打开…</b>，或直接把 .md / .epub 文件或文件夹拖进窗口。</li>
+    <li><b>文件 → 最近打开</b> 找回之前看过的文档；<b>上一份 / 下一份</b> 在打开历史里前后翻。</li>
+    <li>左侧「文件」页签支持把整个文件夹当书库浏览，并在顶部搜索框内对全目录 Markdown 文档做全文检索。</li>
+    <li>窗口顶部的菜单栏和最小化 / 最大化 / 关闭在同一行；拖动标题文字区域可以移动窗口。</li>
+  </ul>
+
+  <h2>二、三种模式</h2>
+  <ul>
+    <li><b>阅读</b>：只看渲染结果，目录、标注、朗读、导出都能用。</li>
+    <li><b>分屏</b>：左边改源码，右边预览跟着变（约 400 毫秒防抖）。</li>
+    <li><b>即时渲染</b>：单屏 Typora 式直接编辑，点正文就能改，Markdown 标记会即时变成排版；不需要按 <code>Esc</code> 结束。</li>
+  </ul>
+  <p>从顶部 <b>模式</b> 菜单里点选即可直达，当前项前面有绿色圆点。<code>Ctrl+Shift+M</code> 也会打开同一个菜单。底部状态栏左侧同时显示「模式 · 状态」。</p>
+
+  <h2>三、编辑与保存</h2>
+  <ul>
+    <li><b>文件 → 保存</b> 或 <code>Ctrl+S</code> 写回磁盘；<b>另存为…</b> 可以换路径（阅读态也支持另存一份）。</li>
+    <li>底部状态栏右下角的磁盘图标：<b>点亮</b>表示有未保存改动、可以点；<b>变灰</b>表示已经保存或只读，点不动。</li>
+    <li>保存不会在文档旁边留下 <code>.md.bak</code>；只有配置和缓存文件会保留备份。</li>
+    <li><b>编辑 → 插入图片</b>，或直接粘贴 / 拖入图片。分屏保存在草稿里，保存时搬到文档旁边的 <code>&lt;文档名&gt;.assets/</code>；即时渲染会直接写进这个附件目录，粘贴后马上能看见。</li>
+    <li><b>编辑 → 用外部程序编辑</b> 会用系统默认程序打开原文件；编辑期间程序不会被自动刷新打断，保存后才同步。</li>
+    <li>有未保存改动时切标签 / 关窗口，会先问你要保存、丢弃还是取消。</li>
+  </ul>
+
+  <h2>四、视图与排版</h2>
+  <ul>
+    <li><b>视图 → 侧栏</b> 显示 / 隐藏左侧目录；<b>宽屏</b> 让正文铺满窗口，宽表格改成左右滚动。</li>
+    <li>支持 GFM / Obsidian 风格的 <code>[!NOTE]</code> / <code>[!TIP]</code> / <code>[!IMPORTANT]</code> / <code>[!WARNING]</code> / <code>[!CAUTION]</code> 提示块；代码块支持右上角一键切换自动换行与复制。</li>
+    <li>点击图片或 Mermaid 图表可进入灯箱缩放和平移，Mermaid 图表支持在灯箱中一键保存或复制 SVG。</li>
+    <li>字号增大 / 减小 / 重置，范围 14～22；状态栏实时显示中英混排字数与预计阅读时长。</li>
+    <li><b>无干扰</b> 进入全屏专注模式；<b>重新读取</b> 从磁盘重新载入当前文档。</li>
+    <li>底部状态栏右侧有四个同样大小的图标：侧栏、宽屏、刷新、保存。侧栏 / 宽屏点亮时是强调色。</li>
+  </ul>
+
+  <h2>五、导出与复制</h2>
+  <ul>
+    <li><b>编辑 → 复制为富文本</b>（<code>Ctrl+Shift+C</code>）：带排版直接粘贴到 Word、飞书、微信公众号或邮件。</li>
+    <li><b>导出 PDF</b>：打印到 PDF，可自选保存位置。</li>
+    <li><b>导出长图（PNG）</b>：把整篇正文拼成一张长图。</li>
+    <li><b>导出 HTML</b>：快照当前页面（公式、图表、代码高亮一起带走）。</li>
+  </ul>
+
+  <h2>六、工具箱</h2>
+  <p><b>工具 → 打开 Web 工具箱</b> 会在浏览器里打开一个纯前端的本地页面，包含 JSON 格式化、编码 / 解码、哈希、时间戳、正则、二维码 / 条形码、颜色等常用小工具。离线可用，数据不上传。</p>
+  <div class="tip">工具箱是随程序一起打包的单文件 HTML，首次打开会释放到 <code>%LOCALAPPDATA%\MdViewer\web\</code>。</div>
+
+  <h2>七、快捷键</h2>
+  <table>
+    <thead><tr><th>按键</th><th>作用</th><th>按键</th><th>作用</th></tr></thead>
+    <tbody>
+      <tr><td><code>Ctrl+N</code></td><td>新建空白文档</td><td><code>Ctrl+W</code></td><td>关闭当前标签</td></tr>
+      <tr><td><code>Ctrl+O</code></td><td>打开文档</td><td><code>Ctrl+E</code></td><td>最近打开（非 IR）</td></tr>
+      <tr><td><code>Ctrl+Tab / Shift+Tab</code></td><td>切换相邻标签</td><td><code>Ctrl+1 ~ 9</code></td><td>切换到第 N 个标签</td></tr>
+      <tr><td><code>Ctrl+F</code></td><td>查找</td><td><code>Ctrl+S</code></td><td>保存</td></tr>
+      <tr><td><code>Ctrl+Shift+C</code></td><td>复制为富文本</td><td><code>Ctrl+Shift+S</code></td><td>导出长图</td></tr>
+      <tr><td><code>Ctrl+P</code></td><td>导出 PDF</td><td><code>Ctrl+T</code></td><td>侧栏</td></tr>
+      <tr><td><code>Ctrl+Shift+W</code></td><td>宽屏</td><td><code>Ctrl+Shift+M</code></td><td>模式菜单</td></tr>
+      <tr><td><code>Ctrl+Shift+E</code></td><td>外部程序编辑</td><td><code>Ctrl+Shift+D</code></td><td>切换明暗主题</td></tr>
+      <tr><td><code>Ctrl+,</code></td><td>设置</td><td><code>Ctrl+Shift+R</code></td><td>朗读</td></tr>
+      <tr><td><code>Ctrl+Shift+B</code></td><td>加书签</td><td><code>F5</code></td><td>重新读取</td></tr>
+      <tr><td><code>Ctrl+加号 / 减号 / 0</code></td><td>字号增大 / 减小 / 重置</td><td><code>F11</code></td><td>无干扰模式</td></tr>
+      <tr><td><code>Alt+← / →</code></td><td>上一份 / 下一份</td><td><code>Esc</code></td><td>关灯箱 / 搜索条 / 退出无干扰</td></tr>
+    </tbody>
+  </table>
+
+  <h2>八、其他</h2>
+  <ul>
+    <li><b>工具 → 主题…</b> 选主题；设置里可以跟随 Windows 自动切明暗、定时换肤。</li>
+    <li>设置 → 阅读里可以开关自动刷新、记忆阅读位置、启动时恢复上次文档，以及调整朗读语速（0.8～2.0×）。</li>
+    <li><b>工具 → 关联 .md 文件</b> 让资源管理器双击 .md 时直接用本程序打开；再点一次取消关联。</li>
+    <li>标注、书签、目录、阅读位置都存在本地配置里，换文档不会丢。</li>
+  </ul>
+</main>
+</body>
+</html>

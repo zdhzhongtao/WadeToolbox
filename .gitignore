@@ -1,0 +1,44 @@
+# ===== 构建产物 =====
+[Bb]in/
+[Oo]bj/
+publish/
+out/
+dist/
+# Vditor 离线资源放在 vendor/vditor/dist/，这个是源码依赖不是构建产物，必须入库
+!src/MdViewer/MdViewer.Core/Assets/vendor/vditor/dist/
+!src/MdViewer/MdViewer.Core/Assets/vendor/vditor/dist/**
+*.dll
+*.pdb
+*.exe
+
+# ===== IDE =====
+.vs/
+.idea/
+*.user
+*.suo
+*.trx
+
+# ===== 本地配置与运行数据（每个人环境不同，绝不入库）=====
+settings.json
+history.json
+*.log
+data/
+local/
+
+# ===== 系统文件 =====
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# ===== 网页工具箱 (web/) =====
+node_modules/
+.vite/
+web/dist/
+# 单文件打包产物：web/ 下这份是给人下载的，不进库；
+# src/MdViewer/Assets/toolbox.html 是同一份内容，那个必须提交（编译要嵌进 exe）
+web/release/
+
+# ===== WorkBuddy 项目数据 =====
+.workbuddy/
+*.tmp
+*.bak

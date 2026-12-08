@@ -1,0 +1,857 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Threading;
+using MdViewer.Core;
+
+namespace MdViewer
+{
+    /// <summary>设置窗口。改动即时生效、即时落盘，没有「取消」这个概念。</summary>
+    public partial class SettingsWindow : Window
+    {
+        public const string SectionUpdate = "update";
+
+        private bool _loading = true;
+        private string _requestedSection;
+        private UpdateResult _pendingUpdate;
+        private CancellationTokenSource _updateCts;
+
+        public SettingsWindow()
+        {
+            InitializeComponent();
+            SourceInitialized += (s, e) => DwmHelper.ApplyDarkTitleBar(this, App.IsDarkTheme);
+            Loaded += SettingsWindow_Loaded;
+            Closing += SettingsWindow_Closing;
+        }
+
+        private void SettingsWindow_Closing(object sender, System.ComponentModel.CancelEventArgs e)
+        {
+            try
+            {
+                if (_updateCts != null)
+                {
+                    _updateCts.Cancel();
+                    _updateCts.Dispose();
+                    _updateCts = null;
+                }
+                if (_saveTimer != null)
+                {
+                    bool pending = _saveTimer.IsEnabled;
+                    _saveTimer.Stop();
+                    if (pending) App.SaveSettings();
+                }
+                if (!_loading)
+                {
+                    CommitFonts();
+                    DimBox_LostFocus(this, new RoutedEventArgs());
+                    EditorBox_LostFocus(this, new RoutedEventArgs());
+                    RepoBox_LostFocus(this, new RoutedEventArgs());
+                }
+            }
+            catch (Exception ex) { Log.Error("关闭设置窗口时提交变更失败", ex); }
+        }
+
+        /// <summary>主窗口要求打开后直接滚到某一块（比如点「有新版本」徽章）。</summary>
+        public void RequestSection(string section)
+        {
+            _requestedSection = section;
+        }
+
+        /// <summary>自检截图用：滚到底部，把「重置」「关于」两块拍进去。</summary>
+        public void ScrollToBottom()
+        {
+            SettingsScroll.ScrollToEnd();
+        }
+
+        /// <summary>设置里没有需要整页重渲染的项，全部靠 CSS 变量即时生效。</summary>
+        public bool NeedsRerender
+        {
+            get { return false; }
+        }
+
+        private void SettingsWindow_Loaded(object sender, RoutedEventArgs e)
+        {
+            LoadValues();
+            _loading = false;
+
+            if (string.Equals(_requestedSection, SectionUpdate, StringComparison.Ordinal))
+                SectionUpdateCard.BringIntoView();
+        }
+
+        private void LoadValues()
+        {
+            string theme = (App.Settings.Theme ?? "system").ToLowerInvariant();
+            if (theme == "dark") ThemeDark.IsChecked = true;
+            else if (theme == "light") ThemeLight.IsChecked = true;
+            else ThemeSystem.IsChecked = true;
+
+            // 两个下拉各装一组主题：浅色槽位只列浅色，深色槽位只列深色，避免选出「深底配深字」
+            LightThemeBox.ItemsSource = MarkdownThemes.OfMode(false);
+            LightThemeBox.SelectedItem = MarkdownThemes.Resolve(App.Settings.LightThemeId) ?? MarkdownThemes.DefaultLight;
+
+            DarkThemeBox.ItemsSource = MarkdownThemes.OfMode(true);
+            DarkThemeBox.SelectedItem = MarkdownThemes.Resolve(App.Settings.DarkThemeId) ?? MarkdownThemes.DefaultDark;
+
+            FontValue.Text = App.Settings.FontSize.ToString();
+            LoadFontBoxes();
+            WidthSlider.Value = App.Settings.MaxContentWidth;
+            WidthValue.Text = ((int)WidthSlider.Value) + " px";
+
+            AutoReloadBox.IsChecked = App.Settings.AutoReload;
+            RememberScrollBox.IsChecked = App.Settings.RememberScroll;
+            TocVisibleBox.IsChecked = App.Settings.TocVisible;
+            RestoreLastDocumentBox.IsChecked = App.Settings.RestoreLastDocument;
+
+            var rates = new[] { "0.8", "1.0", "1.2", "1.5", "2.0" };
+            ReadRateBox.ItemsSource = rates;
+            string currentRate = App.Settings.ReadRate.ToString("0.0",
+                System.Globalization.CultureInfo.InvariantCulture);
+            ReadRateBox.SelectedItem = Array.IndexOf(rates, currentRate) >= 0 ? currentRate : "1.0";
+
+            AutoDimBox.IsChecked = App.Settings.AutoDim;
+            DimFromBox.Text = string.IsNullOrWhiteSpace(App.Settings.AutoDimFrom) ? "19:00" : App.Settings.AutoDimFrom;
+            DimToBox.Text = string.IsNullOrWhiteSpace(App.Settings.AutoDimTo) ? "07:00" : App.Settings.AutoDimTo;
+            EditorBox.Text = App.Settings.ExternalEditor ?? string.Empty;
+
+            CheckOnStartBox.IsChecked = App.Settings.CheckUpdateOnStart;
+            RepoBox.Text = App.Settings.UpdateRepo;
+
+            VersionText.Text = App.VersionText;
+            AboutText.Text = "Markdown 阅读器 " + App.VersionText + "\n"
+                + ".md / .epub 本地阅读，纯离线，不发送任何数据。\n"
+                + "数据目录：" + App.DataDir;
+
+            RefreshAssoc();
+            UpdateStatus.Text = string.IsNullOrWhiteSpace(App.Settings.LastUpdateCheck)
+                ? "还没检查过。"
+                : "上次检查：" + DescribeLastCheck(App.Settings.LastUpdateCheck);
+        }
+
+        private static string DescribeLastCheck(string iso)
+        {
+            DateTimeOffset time;
+            if (!DateTimeOffset.TryParse(iso, out time)) return "未知时间";
+            TimeSpan span = DateTimeOffset.Now - time;
+            if (span.TotalMinutes < 2) return "刚刚";
+            if (span.TotalHours < 1) return (int)span.TotalMinutes + " 分钟前";
+            if (span.TotalDays < 1) return (int)span.TotalHours + " 小时前";
+            return time.LocalDateTime.ToString("yyyy-MM-dd HH:mm");
+        }
+
+        private void RefreshAssoc()
+        {
+            bool associated = FileAssoc.IsAssociated(Environment.ProcessPath ?? string.Empty);
+            AssocStatus.Text = associated
+                ? "已经关联：双击 .md 会用本程序打开。"
+                : "还没有关联：双击 .md 会交给 Windows 默认程序。";
+            AssocButton.IsEnabled = !associated;
+            UnassocButton.IsEnabled = associated;
+        }
+
+        // ───────────────────────── 外观 ─────────────────────────
+
+        private void Theme_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_loading) return;
+
+            if (ThemeDark.IsChecked == true) App.Settings.Theme = "dark";
+            else if (ThemeLight.IsChecked == true) App.Settings.Theme = "light";
+            else App.Settings.Theme = "system";
+
+            // 用户手动切换深浅模式时清除定时护眼的临时深色覆盖，立即按用户选择生效
+            App.DarkOverride = null;
+            App.ApplyTheme(Theme.ForMarkdownTheme(App.EffectiveMarkdownTheme));
+            DwmHelper.ApplyDarkTitleBar(this, App.IsDarkTheme);
+            App.SaveSettings();
+            NotifyOwner();
+        }
+
+        private void ThemeBox_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (_loading) return;
+
+            var light = LightThemeBox.SelectedItem as MarkdownTheme;
+            var dark = DarkThemeBox.SelectedItem as MarkdownTheme;
+
+            bool changed = false;
+            if (light != null && !string.Equals(light.Id, App.Settings.LightThemeId, StringComparison.OrdinalIgnoreCase))
+            {
+                App.Settings.LightThemeId = light.Id;
+                changed = true;
+            }
+            if (dark != null && !string.Equals(dark.Id, App.Settings.DarkThemeId, StringComparison.OrdinalIgnoreCase))
+            {
+                App.Settings.DarkThemeId = dark.Id;
+                changed = true;
+            }
+            if (!changed) return;
+
+            App.ApplyTheme(Theme.ForMarkdownTheme(App.EffectiveMarkdownTheme));
+            DwmHelper.ApplyDarkTitleBar(this, App.IsDarkTheme);
+            App.SaveSettings();
+            NotifyOwner();
+        }
+
+        private void FontSmaller_Click(object sender, RoutedEventArgs e)
+        {
+            SetFontSize(App.Settings.FontSize - 1);
+        }
+
+        private void FontBigger_Click(object sender, RoutedEventArgs e)
+        {
+            SetFontSize(App.Settings.FontSize + 1);
+        }
+
+        private void SetFontSize(int size)
+        {
+            if (size < 14) size = 14;
+            if (size > 22) size = 22;
+            if (size == App.Settings.FontSize) return;
+
+            App.Settings.FontSize = size;
+            FontValue.Text = size.ToString();
+            App.SaveSettings();
+            NotifyOwner();
+        }
+
+        private DispatcherTimer _saveTimer;
+
+        private void WidthSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (WidthValue == null) return;
+            WidthValue.Text = ((int)e.NewValue) + " px";
+            if (_loading) return;
+
+            App.Settings.MaxContentWidth = (int)e.NewValue;
+            // 正在拖这个滑杆说明用户想看宽度效果；宽屏开着的话先关掉，否则屏幕上一点变化都没有
+            App.Settings.WideMode = false;
+            NotifyOwner();
+
+            // 拖动时 ValueChanged 会触发上百次；每次都整份序列化 + 写 tmp + 复制 .bak 太浪费
+            ScheduleSave();
+        }
+
+        private void ScheduleSave()
+        {
+            if (_saveTimer == null)
+            {
+                _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+                _saveTimer.Tick += (sender, args) =>
+                {
+                    _saveTimer.Stop();
+                    App.SaveSettings();
+                };
+            }
+            _saveTimer.Stop();
+            _saveTimer.Start();
+        }
+
+        private void ReadRate_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (_loading) return;
+
+            string text = ReadRateBox.SelectedItem as string;
+            double rate;
+            if (!double.TryParse(text, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out rate)) return;
+            if (rate < 0.5) rate = 0.5;
+            if (rate > 2.5) rate = 2.5;
+            App.Settings.ReadRate = rate;
+            App.SaveSettings();
+        }
+
+        private void Option_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_loading) return;
+
+            App.Settings.AutoReload = AutoReloadBox.IsChecked == true;
+            App.Settings.RememberScroll = RememberScrollBox.IsChecked == true;
+            App.Settings.RestoreLastDocument = RestoreLastDocumentBox.IsChecked == true;
+
+            // 目录开关有两份状态：Settings.TocVisible 和主窗口的 TocToggle。
+            // 不同步的话，设置里勾了「默认显示目录」也会被主窗口的旧值覆盖。
+            bool tocChanged = App.Settings.TocVisible != (TocVisibleBox.IsChecked == true);
+            App.Settings.TocVisible = TocVisibleBox.IsChecked == true;
+            App.Settings.CheckUpdateOnStart = CheckOnStartBox.IsChecked == true;
+
+            bool dimChanged = App.Settings.AutoDim != (AutoDimBox.IsChecked == true);
+            App.Settings.AutoDim = AutoDimBox.IsChecked == true;
+
+            App.SaveSettings();
+            if (tocChanged)
+            {
+                var main = Owner as MainWindow;
+                if (main != null) main.SyncTocVisibility(App.Settings.TocVisible);
+            }
+            NotifyOwner();
+
+            // 定时换肤是主窗口的活儿：开关一变就让它重算一次，不用等下一个整分
+            if (dimChanged)
+            {
+                var owner = Owner as MainWindow;
+                if (owner != null) owner.RefreshAutoDim();
+            }
+        }
+
+        // ───────────────────────── 字体 ─────────────────────────
+
+        private void LoadFontBoxes()
+        {
+            var names = new System.Collections.Generic.List<string>();
+            names.Add(string.Empty);   // 第一项留空 = 跟随主题
+            try
+            {
+                foreach (var family in System.Windows.Media.Fonts.SystemFontFamilies)
+                {
+                    string name = family.Source;
+                    if (!string.IsNullOrWhiteSpace(name)) names.Add(name);
+                }
+            }
+            catch (Exception)
+            {
+                // 枚举字体失败就让用户自己敲
+            }
+            names.Sort(StringComparer.OrdinalIgnoreCase);
+
+            FontBodyBox.ItemsSource = names;
+            FontCodeBox.ItemsSource = names;
+            FontHeadingBox.ItemsSource = names;
+
+            FontBodyBox.Text = App.Settings.FontBody ?? string.Empty;
+            FontCodeBox.Text = App.Settings.FontCode ?? string.Empty;
+            FontHeadingBox.Text = App.Settings.FontHeading ?? string.Empty;
+        }
+
+        private void FontBox_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (_loading) return;
+            // WPF 可编辑 ComboBox 在 SelectionChanged 时 Text 尚未更新，直接同步 AddedItems[0]
+            var box = sender as ComboBox;
+            if (box != null && e.AddedItems != null && e.AddedItems.Count > 0)
+            {
+                box.Text = (e.AddedItems[0] as string) ?? string.Empty;
+            }
+            CommitFonts();
+        }
+
+        private void FontBox_LostFocus(object sender, RoutedEventArgs e)
+        {
+            if (_loading) return;
+            CommitFonts();
+        }
+
+        private void FontReset_Click(object sender, RoutedEventArgs e)
+        {
+            FontBodyBox.Text = string.Empty;
+            FontCodeBox.Text = string.Empty;
+            FontHeadingBox.Text = string.Empty;
+            CommitFonts();
+        }
+
+        /// <summary>三个框一起提交，避免每改一个就重建一遍整页。</summary>
+        private void CommitFonts()
+        {
+            string body = (FontBodyBox.Text ?? string.Empty).Trim();
+            string code = (FontCodeBox.Text ?? string.Empty).Trim();
+            string heading = (FontHeadingBox.Text ?? string.Empty).Trim();
+
+            if (body == (App.Settings.FontBody ?? string.Empty)
+                && code == (App.Settings.FontCode ?? string.Empty)
+                && heading == (App.Settings.FontHeading ?? string.Empty))
+                return;
+
+            App.Settings.FontBody = body;
+            App.Settings.FontCode = code;
+            App.Settings.FontHeading = heading;
+            App.SaveSettings();
+            NotifyOwner();
+        }
+
+        // ───────────────────────── 定时换肤 / 外部编辑器 ─────────────────────────
+
+        private void DimBox_LostFocus(object sender, RoutedEventArgs e)
+        {
+            if (_loading) return;
+
+            string from = NormalizeClock(DimFromBox.Text, "19:00");
+            string to = NormalizeClock(DimToBox.Text, "07:00");
+
+            DimFromBox.Text = from;
+            DimToBox.Text = to;
+
+            if (from == App.Settings.AutoDimFrom && to == App.Settings.AutoDimTo) return;
+
+            App.Settings.AutoDimFrom = from;
+            App.Settings.AutoDimTo = to;
+            App.SaveSettings();
+
+            var owner = Owner as MainWindow;
+            if (owner != null) owner.RefreshAutoDim();
+        }
+
+        /// <summary>用户可能敲 "7"、"7:5"、"0700"，一律收敛成 HH:mm；实在认不出就回默认值。</summary>
+        private static string NormalizeClock(string raw, string fallback)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return fallback;
+
+            string text = raw.Trim().Replace('：', ':');
+
+            int hour, minute = 0;
+            string[] parts = text.Split(':');
+            if (parts.Length >= 2)
+            {
+                if (!int.TryParse(parts[0], out hour)) return fallback;
+                if (!int.TryParse(parts[1], out minute)) return fallback;
+            }
+            else if (text.Length <= 2)
+            {
+                if (!int.TryParse(text, out hour)) return fallback;
+            }
+            else if (text.Length == 4 && int.TryParse(text.Substring(0, 2), out hour)
+                     && int.TryParse(text.Substring(2, 2), out minute))
+            {
+                // "0700" 这种
+            }
+            else
+            {
+                return fallback;
+            }
+
+            if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return fallback;
+            return hour.ToString("00") + ":" + minute.ToString("00");
+        }
+
+        private void EditorBox_LostFocus(object sender, RoutedEventArgs e)
+        {
+            if (_loading) return;
+
+            string path = (EditorBox.Text ?? string.Empty).Trim().Trim('"');
+            if (path == (App.Settings.ExternalEditor ?? string.Empty)) return;
+
+            App.Settings.ExternalEditor = path;
+            App.SaveSettings();
+        }
+
+        private void BrowseEditor_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "选一个用来编辑 Markdown 的程序",
+                Filter = "程序|*.exe|所有文件|*.*",
+                CheckFileExists = true
+            };
+
+            string current = (EditorBox.Text ?? string.Empty).Trim().Trim('"');
+            try
+            {
+                if (File.Exists(current)) dialog.InitialDirectory = Path.GetDirectoryName(current);
+            }
+            catch (Exception)
+            {
+                // 路径不合法就不预设目录
+            }
+
+            if (dialog.ShowDialog(this) != true) return;
+            EditorBox.Text = dialog.FileName;
+            EditorBox_LostFocus(EditorBox, new RoutedEventArgs());
+        }
+
+        private void NotifyOwner()
+        {
+            var owner = Owner as MainWindow;
+            if (owner != null) owner.ApplySettingsPreview();
+        }
+
+        // ───────────────────────── 文件关联 ─────────────────────────
+
+        private void Assoc_Click(object sender, RoutedEventArgs e)
+        {
+            string exe = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(exe))
+            {
+                MessageBox.Show("拿不到本程序路径，关联失败。", "关联 .md 文件");
+                return;
+            }
+
+            try
+            {
+                var plan = FileAssoc.Register(exe);
+                App.Settings.AssocHinted = true;
+                App.SaveSettings();
+                RefreshAssoc();
+
+                string extra = plan.SkippedDefaults.Count > 0
+                    ? "\n\n这些扩展名被别的程序占着，只登记成「可选用本程序打开」：\n· " + string.Join("\n· ", plan.SkippedDefaults)
+                    : string.Empty;
+
+                MessageBox.Show("已注册到当前用户（HKCU），不需要管理员。\n\n"
+                    + FileAssociation.UserHint + extra, "关联 .md 文件");
+            }
+            catch (Exception ex)
+            {
+                Log.Error("写注册表失败", ex);
+                MessageBox.Show("关联失败：" + ex.Message, "出错了");
+            }
+        }
+
+        private void Unassoc_Click(object sender, RoutedEventArgs e)
+        {
+            var answer = MessageBox.Show(
+                "只删除本程序自己写的注册表键（MdViewer.md 与扩展名指向），不动其他程序的 ProgId。继续？",
+                "取消关联", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (answer != MessageBoxResult.Yes) return;
+
+            try
+            {
+                FileAssoc.Unregister();
+                RefreshAssoc();
+                MessageBox.Show("已经取消关联。", "取消关联");
+            }
+            catch (Exception ex)
+            {
+                Log.Error("取消关联失败", ex);
+                MessageBox.Show("取消关联失败：" + ex.Message, "出错了");
+            }
+        }
+
+        // ───────────────────────── 更新 ─────────────────────────
+
+        private void RepoBox_LostFocus(object sender, RoutedEventArgs e)
+        {
+            string repo = (RepoBox.Text ?? string.Empty).Trim().Trim('/');
+            if (string.IsNullOrWhiteSpace(repo)) return;
+            if (repo.IndexOf('/') <= 0)
+            {
+                UpdateStatus.Text = "仓库格式应该是 owner/repo，比如 zhangsan/WadeToolbox。";
+                return;
+            }
+
+            App.Settings.UpdateRepo = repo;
+            App.SaveSettings();
+        }
+
+        private CancellationToken ResetUpdateToken()
+        {
+            if (_updateCts != null)
+            {
+                try { _updateCts.Cancel(); _updateCts.Dispose(); } catch (Exception) { }
+            }
+            _updateCts = new CancellationTokenSource();
+            return _updateCts.Token;
+        }
+
+        private async void CheckUpdate_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                RepoBox_LostFocus(sender, new RoutedEventArgs());
+
+                CheckButton.IsEnabled = false;
+                InstallButton.Visibility = Visibility.Collapsed;
+                SkipButton.Visibility = Visibility.Collapsed;
+                UpdateNotes.Visibility = Visibility.Collapsed;
+                DownloadBar.Visibility = Visibility.Collapsed;
+                UpdateStatus.Text = "正在检查…";
+
+                CancellationToken token = ResetUpdateToken();
+                UpdateResult result = await UpdateChecker.CheckAsync(
+                    App.Settings.UpdateRepo, App.VersionText, token);
+                if (!IsLoaded || token.IsCancellationRequested) return;
+
+                CheckButton.IsEnabled = true;
+                App.Settings.LastUpdateCheck = DateTimeOffset.Now.ToString("o");
+                App.SaveSettings();
+
+                if (!string.IsNullOrEmpty(result.Error))
+                {
+                    UpdateStatus.Text = result.Error;
+                    return;
+                }
+
+                if (!result.HasUpdate)
+                {
+                    UpdateStatus.Text = "已经是最新版本（" + App.VersionText + "）。";
+                    (Owner as MainWindow)?.HideUpdateBadge();
+                    return;
+                }
+
+                string date = result.PublishedAt.HasValue
+                    ? "　发布于 " + result.PublishedAt.Value.LocalDateTime.ToString("yyyy-MM-dd")
+                    : string.Empty;
+                UpdateStatus.Text = "发现新版本 " + result.Latest + "（当前 " + App.VersionText + "）" + date;
+
+                if (!string.IsNullOrWhiteSpace(result.Notes))
+                {
+                    string notes = result.Notes.Trim();
+                    if (notes.Length > 800) notes = notes.Substring(0, 800) + "…";
+                    UpdateNotes.Text = notes;
+                    UpdateNotes.Visibility = Visibility.Visible;
+                }
+
+                if (!result.CanDownload)
+                {
+                    UpdateStatus.Text += "\n这个 Release 里没有 .exe 附件，只能去页面手动下载。";
+                    if (!string.IsNullOrEmpty(result.PageUrl))
+                        Process.Start(new ProcessStartInfo(result.PageUrl) { UseShellExecute = true });
+                    return;
+                }
+
+                _pendingUpdate = result;
+                InstallButton.Visibility = Visibility.Visible;
+                SkipButton.Visibility = Visibility.Visible;
+            }
+            catch (Exception ex)
+            {
+                Log.Error("检查更新异常", ex);
+                if (IsLoaded)
+                {
+                    CheckButton.IsEnabled = true;
+                    UpdateStatus.Text = "检查更新失败：" + ex.Message;
+                }
+            }
+        }
+
+        private void SkipUpdate_Click(object sender, RoutedEventArgs e)
+        {
+            if (_pendingUpdate == null) return;
+            App.Settings.SkippedVersion = _pendingUpdate.Latest;
+            App.SaveSettings();
+            (Owner as MainWindow)?.HideUpdateBadge();
+            UpdateStatus.Text = "已跳过 " + _pendingUpdate.Latest + "，下次检查不会再提示这个版本。";
+            InstallButton.Visibility = Visibility.Collapsed;
+            SkipButton.Visibility = Visibility.Collapsed;
+        }
+
+        private async void InstallUpdate_Click(object sender, RoutedEventArgs e)
+        {
+            if (_pendingUpdate == null) return;
+
+            try
+            {
+                string dir = Path.Combine(App.DataDir, "update");
+                string staged;
+                try
+                {
+                    Directory.CreateDirectory(dir);
+                    staged = Path.Combine(dir, _pendingUpdate.AssetName);
+                }
+                catch (Exception ex)
+                {
+                    UpdateStatus.Text = "建不了下载目录：" + ex.Message;
+                    return;
+                }
+
+                CheckButton.IsEnabled = false;
+                InstallButton.IsEnabled = false;
+                SkipButton.IsEnabled = false;
+                DownloadBar.Value = 0;
+                DownloadBar.Visibility = Visibility.Visible;
+                UpdateStatus.Text = "正在下载 " + _pendingUpdate.AssetName + "…";
+
+                CancellationToken token = ResetUpdateToken();
+                var progress = new Progress<double>(value =>
+                {
+                    if (!IsLoaded) return;
+                    DownloadBar.Value = value;
+                    UpdateStatus.Text = "正在下载… " + (int)Math.Round(value * 100) + "%";
+                });
+
+                string error = await UpdateChecker.DownloadAsync(
+                    _pendingUpdate.AssetUrl, staged, progress, token);
+                if (!IsLoaded || token.IsCancellationRequested) return;
+
+                CheckButton.IsEnabled = true;
+                InstallButton.IsEnabled = true;
+                SkipButton.IsEnabled = true;
+                DownloadBar.Visibility = Visibility.Collapsed;
+
+                if (error != null)
+                {
+                    UpdateStatus.Text = error;
+                    return;
+                }
+
+                ReplaceSelf(staged);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("安装更新异常", ex);
+                if (IsLoaded)
+                {
+                    CheckButton.IsEnabled = true;
+                    InstallButton.IsEnabled = true;
+                    SkipButton.IsEnabled = true;
+                    DownloadBar.Visibility = Visibility.Collapsed;
+                    UpdateStatus.Text = "下载更新失败：" + ex.Message;
+                }
+            }
+        }
+
+        /// <summary>
+        /// 把下载好的新 exe 换上去。运行中的 exe 允许重命名（同卷），
+        /// 所以顺序是：复制成 .new → 老的改名 .old → 新的就位 → 重启自己。
+        /// </summary>
+        private void ReplaceSelf(string staged)
+        {
+            string target = Environment.ProcessPath;
+            if (string.IsNullOrEmpty(target))
+            {
+                UpdateStatus.Text = "拿不到本程序路径，请手动把下载的文件替换过去：\n" + staged;
+                return;
+            }
+
+            var confirm = MessageBox.Show(
+                "新版本已下载好。\n\n会关闭本程序、替换文件，然后自动重新打开。继续吗？",
+                "安装更新", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (confirm != MessageBoxResult.Yes) return;
+
+            string incoming = target + ".new";
+            string backup = target + ".old";
+
+            try
+            {
+                File.Copy(staged, incoming, true);
+
+                if (File.Exists(backup))
+                {
+                    try { File.Delete(backup); }
+                    catch (Exception) { backup = target + "." + DateTime.Now.Ticks + ".old"; }
+                }
+
+                File.Move(target, backup);
+
+                try
+                {
+                    File.Move(incoming, target);
+                }
+                catch
+                {
+                    // 新文件没能就位：把旧文件改回去，别让安装目录里没有 exe
+                    try { File.Move(backup, target); } catch (Exception) { }
+                    throw;
+                }
+
+                // 等旧进程释放单实例 Mutex 后再启动新版本；立刻 Start 会被单实例逻辑直接退掉。
+                Process.Start(new ProcessStartInfo("cmd.exe")
+                {
+                    Arguments = "/c timeout /t 2 /nobreak >nul & start \"\" \"" + target + "\"",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                });
+                Application.Current.Shutdown();
+            }
+            catch (Exception ex)
+            {
+                Log.Error("替换程序文件失败", ex);
+                UpdateStatus.Text = "替换失败：" + ex.Message +
+                    "\n\n可以手动把下面这个文件复制过去覆盖（需要先关掉本程序）：\n" + staged;
+                try { if (File.Exists(incoming)) File.Delete(incoming); } catch (Exception) { }
+            }
+        }
+
+        // ───────────────────────── 重置 ─────────────────────────
+
+        private void ClearHistory_Click(object sender, RoutedEventArgs e)
+        {
+            var confirm = MessageBox.Show(
+                "会清空：最近打开、每篇文档的阅读位置、上次打开的标签。\n\n主题、字体、文件关联、书库目录都不受影响。继续？",
+                "清除历史记录", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (confirm != MessageBoxResult.Yes) return;
+
+            App.ClearHistory();
+
+            var owner = Owner as MainWindow;
+            if (owner != null)
+            {
+                owner.ApplyHistoryCleared();
+                owner.ShowToast("已清除历史记录", "最近打开、阅读位置、标签已清空", App.DataDir);
+            }
+        }
+        /// <summary>
+        /// 恢复默认设置。改的是本窗口背后那一个 App.Settings 实例（整体替换），
+        /// 所以重置完必须重新 LoadValues，否则界面上还是旧值。
+        /// </summary>
+        private void ResetSettings_Click(object sender, RoutedEventArgs e)
+        {
+            var answer = MessageBox.Show(
+                "会把外观、阅读、更新相关的设置恢复成默认值。\n\n"
+                + "保留：最近打开、每篇的阅读位置、窗口大小。\n"
+                + "重置前会把当前设置备份到数据目录。\n\n继续吗？",
+                "恢复默认设置", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (answer != MessageBoxResult.Yes) return;
+
+            string backup = App.ResetSettings();
+
+            _loading = true;
+            LoadValues();
+            _loading = false;
+            NotifyOwner();
+
+            // 更新结果、待装的那一版都是重置前那次检查的残留，一并清掉
+            _pendingUpdate = null;
+            InstallButton.Visibility = Visibility.Collapsed;
+            SkipButton.Visibility = Visibility.Collapsed;
+            UpdateNotes.Visibility = Visibility.Collapsed;
+
+            var owner = Owner as MainWindow;
+            if (owner != null)
+                owner.ShowToast("已恢复默认设置",
+                    backup == null ? "当前设置已重置" : "重置前的设置备份在 " + Path.GetFileName(backup),
+                    App.DataDir);
+        }
+
+        // ───────────────────────── 关于 / 杂项 ─────────────────────────
+
+        private void OpenDataDir_Click(object sender, RoutedEventArgs e)
+        {
+            OpenPath(App.DataDir);
+        }
+
+        private void OpenLog_Click(object sender, RoutedEventArgs e)
+        {
+            OpenPath(Log.FilePath);
+        }
+
+        private void OpenPath(string path)
+        {
+            try
+            {
+                if (File.Exists(path))
+                    Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + path + "\"") { UseShellExecute = true });
+                else
+                    Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                Log.Error("打开路径失败：" + path, ex);
+            }
+        }
+
+        private void Close_Click(object sender, RoutedEventArgs e)
+        {
+            Close();
+        }
+
+        private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape)
+            {
+                // 如果当前有 ComboBox 下拉展开，让 Esc 先关下拉框，别直接关掉整个设置窗
+                if (LightThemeBox.IsDropDownOpen || DarkThemeBox.IsDropDownOpen
+                    || FontBodyBox.IsDropDownOpen || FontCodeBox.IsDropDownOpen
+                    || FontHeadingBox.IsDropDownOpen || ReadRateBox.IsDropDownOpen)
+                {
+                    return;
+                }
+                Close();
+                e.Handled = true;
+            }
+        }
+    }
+}

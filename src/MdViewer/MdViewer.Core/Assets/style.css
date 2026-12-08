@@ -1,0 +1,1061 @@
+/* MdViewer 正文排版样式。
+ *
+ * 结构分三层：
+ *   1. 基础变量 —— 字体 / 行高 / 圆角，与主题无关
+ *   2. 排版骨架 —— 所有主题共用一套（字号阶梯、间距、代码块、表格……）
+ *   3. @media print —— 无论当前哪套主题，打印/导出 PDF 一律强制浅色
+ *
+ * 主题颜色变量在 Assets/themes.json，由 MarkdownTheme.cs 生成 CSS 后注入页面；
+ * 加一套主题只改 themes.json，不再手抄 CSS 块。禁止任何远程引用。
+ */
+
+/* ══════════════════════ 1. 主题包 ══════════════════════
+ * 主题颜色变量由 MdViewer.Core/MarkdownTheme.cs 从 Assets/themes.json 生成，
+ * BuildPage 会把它作为第二个 <style> 注入页面；这里只留与主题无关的基础变量。
+ * 加主题只改 themes.json，不再手抄 CSS 块。
+ */
+
+:root {
+    --font-body: "Microsoft YaHei UI", "Microsoft YaHei", -apple-system, "Segoe UI", sans-serif;
+    --font-code: Consolas, "Cascadia Mono", "Cascadia Code", monospace;
+    /* --font-heading 故意不在这里定义：标题用 var(--font-heading, var(--font-body)) 继承 body。 */
+    --line-height: 1.72;
+    --radius: 8px;
+}
+
+/* ══════════════════════ 2. 排版骨架 ══════════════════════ */
+
+/* 滚动条：跟 WPF 侧保持同一套观感（细、圆角、悬停加深） */
+::-webkit-scrollbar {
+    width: 11px;
+    height: 11px;
+}
+
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+    background: var(--scroll-thumb);
+    border-radius: 6px;
+    border: 3px solid transparent;
+    background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: var(--fg-muted);
+    border-width: 2px;
+    background-clip: padding-box;
+}
+
+::-webkit-scrollbar-corner {
+    background: transparent;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--fg);
+}
+
+body {
+    font-family: var(--font-body);
+    /* 正文字号由宿主通过 Ctrl+加/减 改写 --md-font-size（14~22px） */
+    font-size: var(--md-font-size, 16px);
+    line-height: var(--line-height, 1.72);
+    padding: 32px 40px 120px;
+    /* --content-width 为 none 时表示不限制宽度 */
+    max-width: var(--content-width, 880px);
+    margin: 0 auto;
+    word-wrap: break-word;
+    -webkit-font-smoothing: antialiased;
+}
+
+/* 宽屏模式（工具栏「宽屏」）：宿主把 --content-width 发成 none，这里再把左右留白收窄，
+   屏幕才算真的用满 —— 40px 的边距在窄栏里好看，铺满时就纯属浪费了 */
+body.wide {
+    padding-left: 20px;
+    padding-right: 20px;
+}
+
+::selection { background: var(--selection); color: var(--fg); }
+
+/* 顶部阅读进度条（3px，不挡内容） */
+#readbar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 3px;
+    background: transparent;
+    z-index: 90;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity .25s ease;
+}
+
+#readbar.on { opacity: 1; }
+
+#readbar > i {
+    display: block;
+    height: 100%;
+    width: 0;
+    background: var(--accent);
+    border-radius: 0 2px 2px 0;
+    transition: width .12s linear;
+}
+
+h1, h2, h3, h4, h5, h6 {
+    line-height: 1.35;
+    margin: 1.8em 0 0.7em;
+    font-weight: 600;
+    color: var(--fg);
+    /* 标题字体默认跟随正文；设置里可以单独指定（衬线标题 + 无衬线正文是常见组合） */
+    font-family: var(--font-heading, var(--font-body));
+    scroll-margin-top: 20px;
+}
+
+/* 标题用 em 跟随正文字号缩放，16px 正文时正好 26 / 22 / 18px */
+h1 { font-size: 1.625em; padding-bottom: 10px; border-bottom: 1px solid var(--line); margin-top: 0.6em; }
+h2 { font-size: 1.375em; padding-bottom: 6px; border-bottom: 1px solid var(--line-soft); }
+h3 { font-size: 1.125em; }
+h4 { font-size: 1em; color: var(--fg-soft); }
+h5, h6 { font-size: 0.94em; color: var(--fg-muted); }
+
+p { margin: 1em 0; }
+
+a { color: var(--accent); text-decoration: none; }
+a:hover { color: var(--accent-hover); text-decoration: underline; }
+
+strong { font-weight: 600; }
+del { color: var(--fg-muted); }
+
+hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }
+
+ul, ol { padding-inline-start: 1.6em; margin: 1em 0; }
+li { margin: 0.3em 0; }
+li > ul, li > ol { margin: 0.3em 0; }
+
+/* 任务列表 */
+li.task-list-item { list-style: none; margin-inline-start: -1.4em; }
+.task-box {
+    display: inline-block;
+    min-width: 1.1em;
+    margin-inline-end: 8px;
+    color: var(--accent);
+    font-family: "Segoe UI Symbol", "Microsoft YaHei UI", sans-serif;
+    user-select: none;
+}
+.task-box.done { color: var(--accent); }
+.task-box.todo { color: var(--fg-muted); }
+li.task-list-item > del { color: var(--fg-muted); }
+
+/* 引用 */
+blockquote {
+    margin: 1.2em 0;
+    padding: 10px 16px;
+    border-inline-start: 4px solid var(--accent);
+    background: var(--quote-bg);
+    border-radius: 0 var(--radius, 8px) var(--radius, 8px) 0;
+    color: var(--fg-soft);
+}
+blockquote > :first-child { margin-top: 0; }
+blockquote > :last-child { margin-bottom: 0; }
+
+/* GFM / Obsidian 风格 Callouts（[!NOTE] / [!TIP] / [!IMPORTANT] / [!WARNING] / [!CAUTION]） */
+blockquote.md-alert {
+    padding: 12px 16px;
+    border-inline-start-width: 4px;
+    border-radius: var(--radius, 8px);
+    color: var(--fg);
+}
+.md-alert-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin: 0 0 6px !important;
+    font-weight: 600;
+    font-size: 0.94em;
+    line-height: 1.4;
+}
+.md-alert-icon { display: inline-flex; align-items: center; flex-shrink: 0; }
+blockquote.md-alert-note { border-inline-start-color: #2563EB; background: rgba(37, 99, 235, .07); }
+blockquote.md-alert-note .md-alert-title { color: #1D4ED8; }
+blockquote.md-alert-tip { border-inline-start-color: #16A34A; background: rgba(22, 163, 74, .07); }
+blockquote.md-alert-tip .md-alert-title { color: #15803D; }
+blockquote.md-alert-important { border-inline-start-color: #7C3AED; background: rgba(124, 58, 237, .07); }
+blockquote.md-alert-important .md-alert-title { color: #6D28D9; }
+blockquote.md-alert-warning { border-inline-start-color: #D97706; background: rgba(217, 119, 6, .08); }
+blockquote.md-alert-warning .md-alert-title { color: #B45309; }
+blockquote.md-alert-caution { border-inline-start-color: #DC2626; background: rgba(220, 38, 38, .08); }
+blockquote.md-alert-caution .md-alert-title { color: #B91C1C; }
+
+html[data-mode="dark"] blockquote.md-alert-note { background: rgba(59, 130, 246, .13); }
+html[data-mode="dark"] blockquote.md-alert-note .md-alert-title { color: #60A5FA; }
+html[data-mode="dark"] blockquote.md-alert-tip { background: rgba(34, 197, 94, .13); }
+html[data-mode="dark"] blockquote.md-alert-tip .md-alert-title { color: #4ADE80; }
+html[data-mode="dark"] blockquote.md-alert-important { background: rgba(167, 139, 250, .14); }
+html[data-mode="dark"] blockquote.md-alert-important .md-alert-title { color: #C4B5FD; }
+html[data-mode="dark"] blockquote.md-alert-warning { background: rgba(245, 158, 11, .14); }
+html[data-mode="dark"] blockquote.md-alert-warning .md-alert-title { color: #FBBF24; }
+html[data-mode="dark"] blockquote.md-alert-caution { background: rgba(248, 113, 113, .14); }
+html[data-mode="dark"] blockquote.md-alert-caution .md-alert-title { color: #F87171; }
+
+/* 折叠块 <details> 美化 */
+details {
+    margin: 1.1em 0;
+    padding: 10px 14px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--radius, 8px);
+}
+details > summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--fg);
+    user-select: none;
+}
+details[open] > summary { margin-bottom: 8px; }
+
+/* 行内代码 */
+code {
+    font-family: var(--font-code);
+    font-size: 0.9em;
+    background: var(--code-bg);
+    color: var(--code-fg);
+    padding: 2px 6px;
+    border-radius: calc(var(--radius, 8px) * .7);
+    border: 1px solid var(--line-soft);
+}
+
+/* 代码块：按钮/语言标签放在 .code-block 顶栏里，不跟着 pre 横向滚动，也不压代码 */
+.code-block {
+    position: relative;
+    margin: 1.2em 0;
+}
+.code-block > pre {
+    margin: 0;
+    padding: 36px 16px 14px 16px;
+}
+.code-block.wrapped > pre code {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+pre {
+    position: relative;
+    background: var(--code-bg);
+    border: 1px solid var(--line);
+    border-radius: var(--radius, 8px);
+    padding: 14px 16px;
+    overflow-x: auto;
+    line-height: 1.6;
+}
+pre code {
+    background: transparent;
+    border: 0;
+    padding: 0;
+    /* 跟着正文字号缩放：之前写死 13.5px，正文调到 22px 时代码还是小字 */
+    font-size: 0.84em;
+    white-space: pre;
+}
+
+.code-toolbar {
+    position: absolute;
+    top: 0;
+    right: 8px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    z-index: 2;
+}
+
+.code-lang {
+    font-size: 12px;
+    color: var(--fg-muted);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-top: 0;
+    border-radius: 0 0 calc(var(--radius, 8px) * .7) calc(var(--radius, 8px) * .7);
+    padding: 1px 8px;
+    user-select: none;
+    pointer-events: none;
+    line-height: 1.5;
+}
+.code-lang::after { content: attr(data-lang); }
+
+.copy-btn,
+.wrap-btn {
+    font-size: 12px;
+    color: var(--fg-soft);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-top: 0;
+    border-radius: 0 0 calc(var(--radius, 8px) * .7) calc(var(--radius, 8px) * .7);
+    padding: 1px 8px;
+    cursor: pointer;
+    font-family: var(--font-body);
+    line-height: 1.5;
+}
+/* 文字放在伪元素里：页内搜索不会命中"复制/换行" */
+.copy-btn::before { content: "复制"; }
+.copy-btn.done::before { content: "已复制"; }
+.wrap-btn::before { content: "换行"; }
+.wrap-btn.on { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.copy-btn:hover,
+.wrap-btn:hover { color: var(--accent); border-color: var(--accent); }
+
+/* 表格
+ *
+ * 结构：.table-wrap（外层壳） > table
+ * 只保留正文那一个滚动条：表格不再自己横向/纵向滚。列多的表靠单元格换行
+ * 收进正文宽度，行数多的表就跟着正文一起往下滚。列数特别多的表由
+ * app.js 加 .table-compact 收一点字号和留白，不出嵌套滚动条。
+ */
+.table-wrap { overflow: visible; }
+.table-wrap { margin: 1.2em 0; }
+body.wide .table-wrap { overflow-x: auto; overflow-y: visible; }
+body.wide .table-wrap table { width: max-content; min-width: 100%; }
+table {
+    border-collapse: collapse;
+    width: 100%;
+    font-size: 0.91em;
+}
+th, td {
+    border: 1px solid var(--line);
+    padding: 8px 12px;
+    text-align: start;
+    vertical-align: top;
+    /* 不设最小宽度 + 长串可断行：宽表撑满正文宽度，宽屏模式下允许横向滚 */
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+body.wide th,
+body.wide td {
+    overflow-wrap: break-word;
+}
+thead th {
+    background: var(--table-head);
+    font-weight: 600;
+}
+tbody tr:nth-child(even) { background: var(--table-zebra); }
+
+/* 列多的表（app.js 里 ≥8 列会加 table-compact）：内边距和字号各收一点，
+   让更多内容能塞进一屏，表格本身仍然不滚 */
+.table-compact th,
+.table-compact td { padding: 6px 8px; }
+.table-compact table { font-size: 0.86em; }
+
+/* 图片：独立成段的图片居中，行内小图/徽章保持行内排布 */
+img {
+    max-width: 100%;
+    height: auto;
+    border-radius: var(--radius, 8px);
+    vertical-align: middle;
+}
+p > img:only-child,
+figure > img {
+    display: block;
+    margin: 1.2em auto;
+}
+img.img-failed {
+    display: inline-block;
+    min-width: 180px;
+    min-height: 60px;
+    border: 1px dashed var(--line);
+    color: var(--fg-muted);
+    font-size: 13px;
+    text-align: center;
+    padding: 18px 12px;
+}
+
+/* 深色下给独立大图加轻微边框，不影响透明小图标与灯箱 */
+html[data-mode="dark"] p > img:only-child:not(.img-failed):not(.lightbox-img) {
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, .10);
+}
+
+/* 脚注 */
+.footnotes { font-size: 0.85em; color: var(--fg-soft); border-top: 1px solid var(--line); margin-top: 2.4em; }
+.footnotes hr { display: none; }
+
+/* 搜索命中高亮（Find API 自带高亮，这里给本地匹配用） */
+mark { background: var(--mark); color: inherit; padding: 0 2px; border-radius: 3px; }
+
+/* ───────────── EPUB ───────────── */
+
+section.epub-chapter + section.epub-chapter {
+    margin-top: 3em;
+    padding-top: 2em;
+    border-top: 1px solid var(--line);
+}
+
+section.epub-chapter > :first-child { margin-top: 0; }
+
+.epub-chapter-title {
+    font-size: 1.25em;
+    border-bottom: 0;
+    padding-bottom: 0;
+    color: var(--fg-soft);
+    font-weight: 600;
+    margin-bottom: 1em;
+}
+
+/* 书里的图片经常是整页封面，别给它加圆角留白 */
+section.epub-chapter img { border-radius: calc(var(--radius, 8px) * .5); }
+
+/* ───────────── front matter 信息卡 ─────────────
+ *
+ * YAML 头不再被当成正文渲染成一堆 --- 和表格，而是变成文档顶部的一张卡片。
+ * 读文档的人要的是「谁写的、什么时候、什么标签」，不是 YAML 本身。
+ */
+.frontmatter {
+    margin: 0 0 2.2em;
+    padding: 14px 18px;
+    background: var(--card);
+    border: 1px solid var(--line-soft);
+    border-inline-start: 3px solid var(--accent);
+    border-radius: var(--radius, 8px);
+}
+
+.fm-title {
+    font-family: var(--font-heading, var(--font-body));
+    font-size: 1.32em;
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--fg);
+    margin-bottom: 8px;
+}
+
+.fm-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 6px;
+    font-size: 0.86em;
+    color: var(--fg-muted);
+}
+
+.fm-key::after { content: " "; }
+.fm-val { color: var(--fg-soft); margin-right: 10px; }
+.fm-sep { color: var(--line); }
+
+.fm-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 11px;
+}
+
+.fm-tag {
+    font-size: 0.76em;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    letter-spacing: .2px;
+}
+
+/* ───────────── 数学公式 ───────────── */
+
+.math-display {
+    display: block;
+    margin: 1.3em 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    text-align: center;
+}
+
+.katex-display { margin: 0; }
+.katex { font-size: 1.05em; }
+/* 公式里的字重别被正文继承走样 */
+.katex .mord, .katex .mbin, .katex .mrel { color: inherit; }
+
+/* ───────────── Mermaid 图表 ───────────── */
+
+.mermaid {
+    margin: 1.4em 0;
+    text-align: center;
+    overflow-x: auto;
+    padding: 8px 0;
+}
+
+.mermaid svg { max-width: none; height: auto; cursor: zoom-in; }
+
+/* 库没加载出来时把源码还回去，至少能看 */
+pre.mermaid-failed {
+    border-style: dashed;
+    color: var(--fg-muted);
+}
+
+/* ───────────── 代码高亮（highlight.js 的 class → 主题变量） ───────────── */
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-built_in,
+.hljs-type,
+.hljs-doctag,
+.hljs-selector-pseudo { color: var(--tok-keyword); }
+
+.hljs-string,
+.hljs-regexp,
+.hljs-attr,
+.hljs-template-tag,
+.hljs-addition,
+.hljs-selector-attr { color: var(--tok-string); }
+
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-link,
+.hljs-attribute { color: var(--tok-number); }
+
+.hljs-comment,
+.hljs-quote { color: var(--tok-comment); font-style: italic; }
+
+.hljs-title,
+.hljs-title.function_,
+.hljs-title.class_,
+.hljs-section,
+.hljs-name,
+.hljs-selector-id,
+.hljs-selector-class { color: var(--tok-func); }
+
+.hljs-meta,
+.hljs-meta .hljs-keyword { color: var(--fg-muted); }
+
+.hljs-variable,
+.hljs-template-variable,
+.hljs-params,
+.hljs-property,
+.hljs-subst { color: inherit; }
+
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: 600; }
+
+/* 保留老分词器的 class，旧缓存页还能正常上色 */
+.tok-kw { color: var(--tok-keyword); }
+.tok-str { color: var(--tok-string); }
+.tok-num { color: var(--tok-number); }
+.tok-com { color: var(--tok-comment); font-style: italic; }
+.tok-fn { color: var(--tok-func); }
+
+/* ───────────── 表格：表头排序 ─────────────
+ *
+ * 长表不再单独滚、表头也不做吸顶：一篇文档里有很多张表时，
+ * 每张表的吸顶表头会叠在一起挡正文。表格跟着整页一起滚，只留一个滚动条。
+ */
+
+th.sortable {
+    cursor: pointer;
+    user-select: none;
+    position: relative;
+}
+
+th.sortable:hover { background: var(--accent-soft); }
+
+th[data-sort="asc"]::after {
+    content: "▲";
+    font-size: 8px;
+    margin-left: 5px;
+    color: var(--accent);
+    vertical-align: 1px;
+}
+
+th[data-sort="desc"]::after {
+    content: "▼";
+    font-size: 8px;
+    margin-left: 5px;
+    color: var(--accent);
+    vertical-align: 1px;
+}
+
+/* ───────────── 图片点击放大 ───────────── */
+
+img.zoomable { cursor: zoom-in; }
+
+.lightbox {
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, .88);
+    cursor: grab;
+    backdrop-filter: blur(2px);
+}
+
+.lightbox.on { display: flex; }
+.lightbox.dragging { cursor: grabbing; }
+
+.lightbox-img {
+    max-width: 92vw;
+    max-height: 88vh;
+    margin: 0;
+    border-radius: 4px;
+    box-shadow: 0 12px 48px rgba(0, 0, 0, .5);
+    transform-origin: center center;
+    user-select: none;
+    transition: transform .06s linear;
+}
+.lightbox-svg-stage {
+    max-width: 92vw;
+    max-height: 86vh;
+    padding: 20px;
+    background: var(--bg);
+    border-radius: 8px;
+    box-shadow: 0 12px 48px rgba(0, 0, 0, .5);
+    transform-origin: center center;
+    user-select: none;
+    transition: transform .06s linear;
+}
+.lightbox-svg-stage svg { max-width: 86vw; max-height: 80vh; height: auto; display: block; }
+.lightbox.dragging .lightbox-img,
+.lightbox.dragging .lightbox-svg-stage { transition: none; }
+
+.lightbox-actions {
+    position: absolute;
+    top: 16px;
+    right: 20px;
+    display: flex;
+    gap: 8px;
+    z-index: 2;
+}
+.lightbox-btn {
+    font: inherit;
+    font-size: 12.5px;
+    color: rgba(255, 255, 255, .92);
+    background: rgba(15, 23, 42, .72);
+    border: 1px solid rgba(255, 255, 255, .22);
+    border-radius: 6px;
+    padding: 5px 12px;
+    cursor: pointer;
+}
+.lightbox-btn:hover { background: rgba(37, 99, 235, .85); border-color: transparent; }
+
+.lightbox-hint {
+    position: absolute;
+    bottom: 18px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 12px;
+    color: rgba(255, 255, 255, .62);
+    background: rgba(0, 0, 0, .45);
+    padding: 5px 14px;
+    border-radius: 999px;
+    pointer-events: none;
+    white-space: nowrap;
+}
+
+/* ───────────── 标注 / 批注 ───────────── */
+
+mark.annot {
+    background: var(--mark);
+    color: inherit;
+    padding: 0 1px;
+    border-radius: 2px;
+    box-decoration-break: clone;
+}
+
+mark.annot-note {
+    background: transparent;
+    border-bottom: 2px solid var(--accent);
+    border-radius: 0;
+    cursor: help;
+}
+
+mark.annot-note::after {
+    content: "✎";
+    font-size: 0.72em;
+    color: var(--accent);
+    vertical-align: super;
+    margin-left: 1px;
+}
+
+/* 选中文字后浮出来的小工具条 */
+.bubble {
+    position: fixed;
+    z-index: 150;
+    display: none;
+    gap: 2px;
+    padding: 3px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, .2);
+}
+
+.bubble.on { display: flex; }
+
+.bubble button {
+    font: inherit;
+    font-size: 12px;
+    line-height: 1.6;
+    padding: 4px 11px;
+    background: transparent;
+    color: var(--fg-soft);
+    border: 0;
+    border-radius: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.bubble button:hover {
+    background: var(--accent-soft);
+    color: var(--accent);
+}
+
+/* ───────────── 朗读 ───────────── */
+
+.tts-active {
+    background: var(--accent-soft);
+    border-radius: 3px;
+    box-shadow: inset 3px 0 0 var(--accent);
+}
+
+/* ───────────── 无干扰模式 ─────────────
+ * 宿主藏起工具栏/状态栏后，页面顶部和两侧再收一点，视口才真的全是字。
+ */
+body.zen {
+    padding-top: 18px;
+    padding-bottom: 60px;
+    padding-left: 28px;
+    padding-right: 28px;
+}
+
+body.zen.wide {
+    padding-left: 12px;
+    padding-right: 12px;
+}
+
+/* 导出 PNG 时先藏掉临时 UI */
+body.capturing #readbar,
+body.capturing .bubble { display: none !important; }
+
+/* ───────────── 双向文本（阿拉伯语 / 希伯来语等） ─────────────
+ * 每个块自己判断方向，中英混排和 RTL 段落都不会整篇按 LTR 排。
+ */
+p, li, h1, h2, h3, h4, h5, h6, td, th, blockquote, .markdown-body {
+    unicode-bidi: plaintext;
+}
+
+/* ───────────── 分屏编辑（Phase 1） ─────────────
+ * 左边源码钉在视口里，右边正文照旧走整页滚动 —— 阅读进度条、章节回报、
+ * 标注定位全都还能用。配色只拿主题变量，不另起一套。
+ */
+body.mode-split {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+}
+
+body.mode-split .editor-split {
+    display: flex;
+    align-items: flex-start;
+    min-height: 100vh;
+}
+
+body.mode-split .source-pane {
+    position: sticky;
+    top: 0;
+    flex: 0 0 var(--split-ratio, 50%);
+    height: 100vh;
+    background: var(--card);
+    border-right: 1px solid var(--line);
+}
+
+body.mode-split #source {
+    display: block;
+    width: 100%;
+    height: 100%;
+    padding: 16px;
+    margin: 0;
+    border: 0;
+    outline: 0;
+    resize: none;
+    overflow: auto;
+    background: transparent;
+    color: var(--fg);
+    font-family: var(--font-code);
+    font-size: max(13px, calc(var(--md-font-size, 16px) - 2px));
+    line-height: 1.7;
+    tab-size: 4;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+}
+
+body.mode-split #source::selection {
+    background: var(--accent-soft);
+}
+
+body.mode-split #split-grip {
+    position: absolute;
+    top: 0;
+    right: -4px;
+    width: 8px;
+    height: 100%;
+    cursor: col-resize;
+    z-index: 20;
+}
+
+body.mode-split #split-grip:hover {
+    background: var(--accent-soft);
+}
+
+body.mode-split .markdown-body {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: none;
+    margin: 0;
+    padding: 32px 24px 120px;
+}
+
+/* ───────────── 即时渲染（IR） ─────────────
+ * 正文由 Vditor 接管；这里只保留提示条、隐藏源码镜像和 Vditor 加载失败时的源码兜底。
+ */
+body.mode-ir .ir-tip {
+    position: sticky;
+    top: 0;
+    z-index: 12;
+    margin: -8px 0 14px;
+    padding: 6px 10px;
+    border: 1px solid transparent;
+    border-radius: var(--radius, 6px);
+    color: var(--fg-muted, #667085);
+    background: var(--bg);
+    font-size: 12px;
+    line-height: 1.5;
+    pointer-events: none;
+}
+
+/* 隐藏的源码镜像：只在脚本里读写，不显示、不占位 */
+body.mode-ir #source.ir-source {
+    position: absolute;
+    left: -9999px;
+    top: 0;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+}
+
+/* Vditor 加载失败（8 秒超时 / 脚本 404）时把源码框显示出来，仍然可以编辑保存 */
+body.mode-ir #source.ir-fallback-source {
+    display: block;
+    width: 100%;
+    min-height: 60vh;
+    margin: 12px 0 0;
+    padding: 14px 16px;
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--accent, #2563eb);
+    border-radius: var(--radius, 8px);
+    outline: none;
+    resize: vertical;
+    background: var(--card, #fff);
+    color: var(--fg, #1f2328);
+    font-family: var(--font-code, Consolas, monospace);
+    font-size: 13px;
+    line-height: 1.6;
+}
+
+/* ───────────── 焦点环 / 响应式 / 减少动效 ───────────── */
+:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+@media (max-width: 720px) {
+    body { padding: 20px 18px 80px; }
+    body.mode-ir .editor-ir { padding: 18px 18px 80px; }
+    body.mode-split .markdown-body { padding: 20px 16px 80px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+}
+
+/* 渲染降级（Markdig 嵌套过深时） */
+.render-error {
+    margin: 1em 0;
+    padding: 10px 12px;
+    border-inline-start: 3px solid var(--accent);
+    background: var(--quote-bg);
+    color: var(--fg-soft);
+    font-size: 0.92em;
+}
+pre.plain-fallback { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* 导出 HTML 时由 app.js 挂上（隐藏只在阅读器里有意义的外壳） */
+body.for-export #readbar,
+body.for-export .code-toolbar,
+body.for-export .copy-btn,
+body.for-export .wrap-btn,
+body.for-export .code-lang,
+body.for-export .bubble { display: none !important; }
+body.for-export .code-block > pre { padding: 14px 16px; }
+
+/* ───────────── Vditor IR（Typora 式直接编辑） ─────────────
+ * IR 模式正文由 Vditor 接管：直接编辑渲染后的文字，不再切换成源码输入框。
+ * 归零 body 留白，由 .editor-ir 单独控制内边距，消除双层 padding。
+ */
+body.mode-ir {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+}
+body.mode-ir .editor-ir {
+    max-width: var(--content-width, 880px);
+    margin: 0 auto;
+    padding: 24px 36px 120px;
+}
+body.mode-ir.wide .editor-ir {
+    max-width: none;
+    padding-left: 20px;
+    padding-right: 20px;
+}
+/* Vditor 4 自带一套 CSS 变量，直接映射到当前主题最省事。
+   --border-color 设透明后，编辑器外框和 IR 块之间的分隔线一起消失。 */
+body.mode-ir #vditor.vditor {
+    --border-color: transparent !important;
+    --second-color: var(--fg-muted, #888) !important;
+    --ir-heading-color: var(--accent) !important;
+    --ir-bi-color: var(--accent) !important;
+    --ir-link-color: var(--accent) !important;
+    --ir-title-color: var(--fg-muted, #888) !important;
+    --textarea-background-color: var(--bg) !important;
+    --textarea-text-color: var(--fg) !important;
+    --blockquote-border-color: var(--accent) !important;
+    --blockquote-text-color: var(--fg-soft, var(--fg)) !important;
+    --heading-border-color: var(--line) !important;
+    width: 100%;
+    border: 0 !important;
+    box-shadow: none !important;
+    background: transparent;
+}
+body.mode-ir .vditor-ir__node,
+body.mode-ir .vditor-ir__node--expand {
+    border: 0 !important;
+    box-shadow: none !important;
+}
+body.mode-ir .vditor-toolbar,
+body.mode-ir .vditor-counter,
+body.mode-ir .vditor-resize,
+body.mode-ir .vditor-devtools {
+    display: none !important;
+}
+body.mode-ir .vditor-ir {
+    min-height: 60vh;
+    background: transparent;
+}
+body.mode-ir .vditor-reset {
+    border: 0 !important;
+    outline: 0 !important;
+    box-shadow: none !important;
+    background: var(--bg) !important;
+    color: var(--fg) !important;
+    caret-color: var(--accent) !important;
+    font-family: var(--font-body, inherit) !important;
+    font-size: var(--md-font-size, 16px) !important;
+    line-height: var(--line-height, 1.72) !important;
+    padding: 0 !important;
+}
+body.mode-ir .vditor-reset h1,
+body.mode-ir .vditor-reset h2,
+body.mode-ir .vditor-reset h3,
+body.mode-ir .vditor-reset h4,
+body.mode-ir .vditor-reset h5,
+body.mode-ir .vditor-reset h6 {
+    color: var(--fg) !important;
+    font-family: var(--font-heading, var(--font-body)) !important;
+}
+body.mode-ir .vditor-reset a { color: var(--accent) !important; }
+body.mode-ir .vditor-reset blockquote {
+    background: var(--quote-bg, transparent) !important;
+    border-inline-start-color: var(--accent) !important;
+    color: var(--fg-soft, var(--fg)) !important;
+}
+body.mode-ir .vditor-reset code {
+    background: var(--code-bg, var(--card)) !important;
+    color: var(--code-fg, var(--fg)) !important;
+    font-family: var(--font-code, Consolas, monospace) !important;
+}
+body.mode-ir .vditor-reset pre {
+    background: var(--code-bg, var(--card)) !important;
+    border-color: var(--line) !important;
+    padding: 14px 16px !important;
+}
+body.mode-ir .vditor-reset table {
+    display: table !important;
+    width: 100% !important;
+    table-layout: auto;
+    border-color: var(--line) !important;
+}
+body.mode-ir .vditor-reset th,
+body.mode-ir .vditor-reset td {
+    border-color: var(--line) !important;
+}
+body.mode-ir .vditor-reset img { max-width: 100%; }
+body.mode-ir .vditor-ir__marker,
+body.mode-ir .vditor-ir__marker--heading,
+body.mode-ir .vditor-ir__marker--bold,
+body.mode-ir .vditor-ir__marker--italic {
+    color: var(--fg-muted, var(--fg-soft, var(--fg))) !important;
+    opacity: .55;
+}
+body.mode-ir .vditor-reset ::selection { background: var(--accent-soft, rgba(37, 99, 235, .18)); }
+
+/* ══════════════════════ 3. 打印 / 导出 PDF（必须置于文件末尾压过所有模式规则） ══════════════════════ */
+@media print {
+    html,
+    html[data-theme] {
+        color-scheme: light;
+        --line-height: 1.7;
+        --radius: 6px;
+    }
+
+    html, body { background: #FFFFFF; color: #1F2328; }
+    body,
+    body.wide,
+    body.zen,
+    body.zen.wide,
+    body.mode-split,
+    body.mode-ir {
+        padding: 0 !important;
+        max-width: none !important;
+        margin: 0 !important;
+    }
+    body.mode-split .markdown-body,
+    body.mode-ir .editor-ir {
+        padding: 0 !important;
+        max-width: none !important;
+    }
+
+    #readbar, .code-toolbar, .copy-btn, .wrap-btn, .code-lang, .bubble,
+    .lightbox, .lightbox-hint, .source-pane, #split-grip, .ir-tip,
+    #source.ir-source, #source.ir-fallback-source,
+    .vditor-ir__marker, .vditor-toolbar, .vditor-counter { display: none !important; }
+
+    th.sortable::after { content: none !important; }
+    .table-wrap { overflow: visible !important; }
+    body.wide .table-wrap table { width: 100% !important; }
+    a { color: var(--fg); }
+    a[href^="http"]::after { content: " (" attr(href) ")"; font-size: 11px; color: #6E7781; overflow-wrap: anywhere; }
+    th, td { min-width: 0; padding: 5px 7px; }
+    table { font-size: 0.78em; }
+    thead { display: table-header-group; }
+    tr { break-inside: avoid; page-break-inside: avoid; }
+    pre { overflow: visible !important; white-space: pre-wrap !important; padding: 14px 16px !important; }
+    pre code { white-space: pre-wrap !important; overflow-wrap: anywhere; word-break: break-word; }
+    .mermaid { overflow: visible; }
+    .mermaid svg { max-width: 100% !important; }
+    blockquote, img { break-inside: avoid; page-break-inside: avoid; }
+    h1, h2, h3 { break-after: avoid; page-break-after: avoid; }
+}

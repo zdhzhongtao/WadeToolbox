@@ -1,0 +1,207 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+import { JSDOM } from 'jsdom';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const appJs = fs.readFileSync(path.join(here, '..', 'MdViewer.Core', 'Assets', 'app.js'), 'utf8');
+const themesJson = JSON.parse(
+  fs.readFileSync(path.join(here, '..', 'MdViewer.Core', 'Assets', 'themes.json'), 'utf8')
+);
+
+function makePage(bodyClass, bodyHtml, extraAttrs = '', preInit = null) {
+  const dom = new JSDOM(
+    `<!doctype html><html data-theme="github-light" data-mode="light"><head><title>测试</title></head><body class="${bodyClass}" ${extraAttrs}>${bodyHtml}</body></html>`,
+    { url: 'https://md.local/view.html', runScripts: 'outside-only', pretendToBeVisual: true }
+  );
+  const w = dom.window;
+  w.__msgs = [];
+  w.__hostListeners = [];
+  w.chrome = {
+    webview: {
+      postMessage: (m) => w.__msgs.push(m),
+      addEventListener: (ev, fn) => {
+        if (ev === 'message') w.__hostListeners.push(fn);
+      },
+      removeEventListener: () => {}
+    }
+  };
+  if (preInit) preInit(w);
+  w.eval(appJs);
+  w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
+  return dom;
+}
+
+function sendHostMessage(window, data) {
+  for (const fn of window.__hostListeners) fn({ data });
+}
+
+function messages(window, kind) {
+  return window.__msgs.filter((m) => m.kind === kind);
+}
+
+test('分屏输入会发 sourceChanged 给宿主', () => {
+  const dom = makePage(
+    'mode-split',
+    '<div class="markdown-body"><h1 id="a">A</h1><p>正文</p></div>' +
+      '<textarea id="source"># A</textarea>'
+  );
+  const w = dom.window;
+  const box = w.document.getElementById('source');
+  box.value = '# A\n\n新内容';
+  box.dispatchEvent(new w.Event('input', { bubbles: true }));
+
+  const sent = messages(w, 'sourceChanged');
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].payload, /新内容/);
+  assert.equal(w.__mdviewer.getSource(), '# A\n\n新内容');
+});
+
+test('即时渲染加载不到 Vditor 时显示源码兜底且允许继续编辑', () => {
+  const dom = makePage(
+    'mode-ir',
+    '<div class="editor-ir"><div class="ir-tip">加载中</div><div id="vditor"></div>' +
+      '<textarea id="source" class="ir-source"># 兜底</textarea></div>'
+  );
+  const w = dom.window;
+  assert.equal(w.document.body.classList.contains('ir-failed'), true);
+  const box = w.document.getElementById('source');
+  assert.equal(box.classList.contains('ir-fallback-source'), true);
+  assert.match(w.document.querySelector('.ir-tip').textContent, /源码/);
+
+  box.value = '# 兜底修改';
+  box.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.equal(messages(w, 'sourceChanged').length, 1);
+});
+
+test('Vditor IR 传入 linkBase 且 setTheme 传递三参数代码高亮主题', () => {
+  let capturedOptions = null;
+  let themeCall = null;
+  let storedValue = '# 标题\n\n![图](a.png)';
+
+  const dom = makePage(
+    'mode-ir',
+    '<div class="editor-ir"><div class="ir-tip"></div><div id="vditor"></div>' +
+      '<textarea id="source" class="ir-source"># 标题\n\n![图](a.png)</textarea></div>',
+    'data-vendor-base="https://mdviewer.tmp/vendor/" data-doc-origin="https://md1.local"',
+    (w) => {
+      w.Vditor = function (id, options) {
+        capturedOptions = options;
+        this.getValue = () => storedValue;
+        this.setValue = (v) => { storedValue = v; };
+        this.insertValue = (v) => { storedValue += v; };
+        this.setTheme = (a, b, c) => { themeCall = [a, b, c]; };
+        if (options.after) options.after();
+      };
+    }
+  );
+  const w = dom.window;
+  assert.ok(capturedOptions, 'Vditor 应该被初始化');
+  assert.equal(capturedOptions.preview.markdown.linkBase, 'https://md1.local');
+  assert.equal(messages(w, 'ready').length >= 1, true);
+
+  sendHostMessage(w, { kind: 'theme', payload: { id: 'github-dark', mode: 'dark' } });
+  assert.deepEqual(themeCall, ['dark', 'dark', 'github-dark']);
+
+  sendHostMessage(w, { kind: 'replaceAssetLinks', payload: { 'a.png': 'doc.assets/a.png' } });
+  assert.match(storedValue, /doc\.assets\/a\.png/);
+});
+
+test('导出 HTML 去掉脚本和编辑器 DOM，且保留 CSP file: 与清除朗读高亮', () => {
+  const dom = makePage(
+    'read',
+    '<div class="markdown-body"><h1 id="a">标题</h1><p class="tts-active">正文</p>' +
+      '<div class="code-block"><div class="code-toolbar"><button class="copy-btn">复制</button></div><pre><code>x = 1</code></pre></div>' +
+      '<script>window.bad = 1</script></div>'
+  );
+  const w = dom.window;
+  const html = w.__mdviewer.exportHtml(null);
+  assert.match(html, /标题/);
+  assert.doesNotMatch(html, /<script/i);
+  assert.doesNotMatch(html, /window\.bad/);
+  assert.doesNotMatch(html, /tts-active/);
+  assert.doesNotMatch(html, /code-toolbar/);
+  assert.match(html, /img-src[^"]*file:/i);
+});
+
+test('IR 模式下导出 HTML 保留 .vditor-ir__preview 预览块', () => {
+  const dom = makePage(
+    'mode-ir',
+    '<div class="editor-ir"><div id="vditor"><div class="vditor-ir"><div class="vditor-reset">' +
+      '<p>公式前</p><div class="vditor-ir__preview"><span class="katex">E=mc^2</span></div>' +
+      '</div></div></div><textarea id="source" class="ir-source"></textarea></div>'
+  );
+  const html = dom.window.__mdviewer.exportHtml(null);
+  assert.match(html, /E=mc\^2/);
+});
+
+test('applyFonts 传 null 时清空自定义 CSS 字体变量', () => {
+  const dom = makePage('read', '<div class="markdown-body"><p>内容</p></div>');
+  const w = dom.window;
+  sendHostMessage(w, { kind: 'fonts', payload: { body: '"Georgia", serif', code: null, heading: null } });
+  assert.equal(w.document.body.style.getPropertyValue('--font-body'), '"Georgia", serif');
+
+  sendHostMessage(w, { kind: 'fonts', payload: { body: null, code: null, heading: null } });
+  assert.equal(w.document.body.style.getPropertyValue('--font-body'), '');
+});
+
+test('代码块工具栏包含复制和自动换行按钮且可切换', () => {
+  const dom = makePage(
+    'read',
+    '<div class="markdown-body"><pre><code class="language-js">const a = 1;</code></pre></div>'
+  );
+  const w = dom.window;
+  const block = w.document.querySelector('.code-block');
+  const wrapBtn = w.document.querySelector('.wrap-btn');
+  const copyBtn = w.document.querySelector('.copy-btn');
+  assert.ok(block && wrapBtn && copyBtn);
+  assert.equal(block.classList.contains('wrapped'), false);
+
+  wrapBtn.click();
+  assert.equal(block.classList.contains('wrapped'), true);
+  wrapBtn.click();
+  assert.equal(block.classList.contains('wrapped'), false);
+});
+
+test('copyRichHtml 剥离工具栏并返回带内联样式的纯净正文 HTML', () => {
+  const dom = makePage(
+    'read',
+    '<div class="markdown-body"><h1>文章标题</h1><blockquote><p>引用内容</p></blockquote>' +
+      '<pre><code>let x = 1;</code></pre></div>'
+  );
+  const html = dom.window.__mdviewer.copyRichHtml();
+  assert.match(html, /文章标题/);
+  assert.match(html, /引用内容/);
+  assert.doesNotMatch(html, /copy-btn/);
+  assert.doesNotMatch(html, /wrap-btn/);
+});
+
+test('快捷键忽略 AltGr(Ctrl+Alt) 并支持 Ctrl+N / Ctrl+W / Ctrl+Tab', () => {
+  const dom = makePage('read', '<div class="markdown-body"><p>内容</p></div>');
+  const w = dom.window;
+
+  // AltGr 组合键（ctrlKey + altKey）不应触发应用快捷键
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'n', ctrlKey: true, altKey: true, bubbles: true }));
+  assert.equal(messages(w, 'shortcut').length, 0);
+
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'n', ctrlKey: true, bubbles: true }));
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true }));
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true, bubbles: true }));
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true, shiftKey: true, bubbles: true }));
+
+  const actions = messages(w, 'shortcut').map((m) => m.payload);
+  assert.deepEqual(actions, ['newDoc', 'closeTab', 'nextTab', 'prevTab']);
+});
+
+test('themes.json 所有 20 套主题变量完整且 monochrome 圆角带单位', () => {
+  assert.equal(themesJson.length, 20);
+  const mono = themesJson.find((t) => t.id === 'monochrome');
+  assert.ok(mono);
+  assert.equal(mono.vars['--radius'], '0px');
+
+  const newsprint = themesJson.find((t) => t.id === 'newsprint');
+  assert.ok(newsprint);
+  assert.match(newsprint.vars['--font-body'] || '', /Georgia|serif/i);
+});

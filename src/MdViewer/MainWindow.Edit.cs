@@ -1,0 +1,490 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text.Json;
+using System.Threading.Tasks;
+using System.Windows;
+using MdViewer.Core;
+using Microsoft.Win32;
+
+namespace MdViewer
+{
+    /// <summary>
+    /// 编辑能力：三态切换、分屏预览、单屏即时渲染、图片落盘、保存 / 另存为 / 草稿搬迁。
+    /// 只处理宿主这一侧；页面脚本在 app.js，纯逻辑在 MdViewer.Core.ImageStore。
+    /// </summary>
+    public partial class MainWindow
+    {
+        private const string ModeRead = "read";
+        private const string ModeSplit = "split";
+        private const string ModeIr = "ir";
+
+        /// <summary>当前模式。阅读态是默认值，打开文档不会自动进入编辑。</summary>
+        private string _currentMode { get { return _session.Mode; } set { _session.Mode = value; } }
+
+        /// <summary>这一轮编辑用的草稿编号；保存 / 放弃时整目录搬走或删掉。</summary>
+        private string _draftId { get { return _session.DraftId; } set { _session.DraftId = value; } }
+
+        /// <summary>有改动还没写回磁盘。编辑期间所有自动刷新都靠它挡住。</summary>
+        private bool _editDirty { get { return _session.EditDirty; } set { _session.EditDirty = value; } }
+
+        /// <summary>源码改动防抖 400ms；只有预览会更新，页面不重建。</summary>
+        private readonly System.Windows.Threading.DispatcherTimer _sourceTimer =
+            new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+
+        /// <summary>
+        /// 只有模式切换 / 保存这类用户自己发起的动作才允许重建页面。
+        /// 其它任何 Render() 在编辑态都必须跳过 —— 重渲染会直接吞掉光标。
+        /// </summary>
+        private bool _editRenderAllowed
+        {
+            get { return _session.EditRenderAllowed; }
+            set { _session.EditRenderAllowed = value; }
+        }
+
+        /// <summary>模式切换期间再点一次菜单/快捷键时直接忽略，避免两个 Render 交错。</summary>
+        private bool _switchingMode;
+
+        /// <summary>保存重入保护：连按 Ctrl+S 时避免并发写盘。</summary>
+        private bool _saving;
+
+        /// <summary>预览版本号：保存或新一轮预览开始时递增，丢掉迟到的旧渲染结果。</summary>
+        private int _previewVersion;
+
+        /// <summary>新建空白 Markdown 草稿（Ctrl+N），直接进入分屏编辑，按 Ctrl+S 时选保存位置。</summary>
+        private async Task NewDocumentAsync()
+        {
+            if (!await ConfirmDiscardChangesAsync()) return;
+            StopWatching();
+            StopSpeak(true);
+            UnmapCurrentHosts();
+            ImageStore.CleanupDraft(_draftId);
+
+            await EnsureWebViewAsync();
+            if (!_web.IsReady)
+            {
+                StatusRight.Text = "WebView2 不可用，无法新建编辑草稿";
+                return;
+            }
+
+            _session.ResetForWelcome();
+            _session.IsUntitled = true;
+            _currentKind = KindMarkdown;
+            _currentMode = ModeSplit;
+            _currentText = "# 未命名文档\n\n";
+            _draftId = ImageStore.NewDraftId();
+            _editDirty = true;
+
+            _doc = MarkdownRenderer.Render(_currentText, true);
+            WelcomePanel.Visibility = Visibility.Collapsed;
+            FallbackPanel.Visibility = Visibility.Collapsed;
+            View.Visibility = Visibility.Visible;
+
+            _editRenderAllowed = true;
+            try { Render(_doc); }
+            finally { _editRenderAllowed = false; }
+
+            FillToc();
+            UpdateWindowTitle();
+            UpdateStatus();
+            UpdateEditChrome();
+            RefreshTabBar();
+        }
+
+        // ───────────────────────── 模式 ─────────────────────────
+        // 入口和下拉菜单在 MainWindow.ModeMenu.cs；这里只负责切换本身。
+        // SwitchModeAsync 的滚动恢复 / 草稿 / 图片搬迁逻辑保持原样。
+
+        private async Task SwitchModeAsync(string next)
+        {
+            if (_switchingMode) return;
+            _switchingMode = true;
+            try
+            {
+                // 离开编辑态前先把页面里的字收回来，不然切到别的模式再切回来就没了
+                if (_currentMode == ModeSplit || _currentMode == ModeIr) await CaptureSourceTextAsync();
+
+                // 复用现有滚动通道：CaptureScrollAsync 会打上 _restorePending，
+                // 新页面 ready 时 RestoreScrollIfPending 把位置放回去。
+                await CaptureScrollAsync();
+
+                _currentMode = next;
+                if ((next == ModeSplit || next == ModeIr) && string.IsNullOrEmpty(_draftId))
+                    _draftId = ImageStore.NewDraftId();
+
+                _editRenderAllowed = true;
+                try { Render(); }
+                finally { _editRenderAllowed = false; }
+                UpdateEditChrome();
+                SyncWatchForEdit();
+
+                // 状态栏不再写长句模式说明：模式在按钮和「模式」菜单里看，保存状态在右下角图标上看。
+                // 但不能直接清空 —— Render() 刚填好的「标题 / 字符 / 字数」会一起被抹掉，
+                // 切到编辑态后统计就一直是空的，直到第一次编辑才回来。这里先清临时消息再补回统计。
+                StatusRight.Text = string.Empty;
+                UpdateStatus();
+            }
+            finally
+            {
+                _switchingMode = false;
+            }
+        }
+
+        /// <summary>状态栏和按钮跟着模式 / 保存状态走。</summary>
+        private void UpdateEditChrome()
+        {
+            if (EditStatus == null) return;
+
+            string label = _currentMode == ModeSplit ? "分屏"
+                : _currentMode == ModeIr ? "即时渲染" : "阅读";
+
+            // 保存图标常驻：有未保存改动才亮起、可点；已经保存（或只读）就是灰色，
+            // 点不动，tooltip 里直接说清楚当前没有要保存的东西。
+            bool editing = _currentMode == ModeSplit || _currentMode == ModeIr;
+            bool open = _session.HasDocument && _currentKind != KindEpub;
+            bool canSave = open && (_editDirty || _session.IsUntitled);
+            SaveButton.IsEnabled = canSave;
+            SaveButton.Visibility = Visibility.Visible;
+            SaveButton.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty,
+                canSave ? "ThemeAccent" : "ThemeTextSecondary");
+            SaveButton.ToolTip = !open
+                ? (_currentKind == KindEpub ? "EPUB 只读，不能保存" : "还没有打开文档")
+                : canSave ? "有未保存改动，点此保存 (Ctrl+S)"
+                : "已保存，没有未保存改动 (Ctrl+S)";
+
+            if (SaveMenuItem != null) SaveMenuItem.IsEnabled = canSave;
+            if (SaveAsMenuItem != null) SaveAsMenuItem.IsEnabled = open;
+            if (InsertImageMenuItem != null) InsertImageMenuItem.IsEnabled = editing && open;
+
+            string state = _editDirty ? "有未保存改动" : editing ? "编辑中" : "只读";
+            EditStatus.Text = label + " · " + state;
+            UpdateWindowTitle();
+            UpdateModeMenuChecks();
+            RefreshTabBar();
+        }
+
+        /// <summary>编辑中（或有未保存改动时）不许自动刷新，否则光标会被重渲染吞掉。</summary>
+        private void SyncWatchForEdit()
+        {
+            if (_currentMode != ModeRead || _editDirty)
+            {
+                StopWatching();
+                _reloadTimer.Stop();
+            }
+            else
+            {
+                StartWatching();
+            }
+        }
+
+        private void QueueSourceRefresh()
+        {
+            _editDirty = true;
+            StopWatching();
+            _reloadTimer.Stop();
+            UpdateEditChrome();
+
+            _sourceTimer.Stop();
+            _sourceTimer.Start();
+        }
+
+        private async Task<string> ReadSourceTextAsync()
+        {
+            if (!_webReady || _web.Core == null) return null;
+            try
+            {
+                string raw = await _web.ExecuteScriptAsync(
+                    "window.__mdviewer ? window.__mdviewer.getSource() : ''");
+                if (raw == null) return null;
+                return JsonSerializer.Deserialize<string>(raw) ?? string.Empty;
+            }
+            catch (Exception ex)
+            {
+                Log.Error("读取源码失败", ex);
+                return null;
+            }
+        }
+
+        private async Task CaptureSourceTextAsync()
+        {
+            if (_currentMode == ModeRead || _currentKind != KindMarkdown) return;
+            string text = await ReadSourceTextAsync();
+            if (text == null) return;
+            if (!string.Equals(text, _currentText, StringComparison.Ordinal))
+            {
+                _currentText = text;
+                _editDirty = true;
+            }
+        }
+
+        /// <summary>
+        /// 防抖到期：只把正文换掉，不 Navigate、不重建页面。
+        /// Markdig 渲染放到后台线程；回来后校验版本，迟到的结果不覆盖新一轮。
+        /// </summary>
+        private async Task RefreshPreviewAsync()
+        {
+            if (_currentMode == ModeRead || _currentKind != KindMarkdown || !_session.HasDocument) return;
+
+            int version = ++_previewVersion;
+            string path = _currentPath;
+            string mode = _currentMode;
+            bool untitled = _session.IsUntitled;
+
+            string text = await ReadSourceTextAsync();
+            if (text == null || version != _previewVersion || mode != _currentMode) return;
+            if (!untitled && !NoteStore.SamePath(path, _currentPath)) return;
+
+            bool needLines = mode == ModeSplit;
+            RenderedMarkdown doc = await Task.Run(() => MarkdownRenderer.Render(text, needLines));
+            if (version != _previewVersion || mode != _currentMode) return;
+            if (!untitled && !NoteStore.SamePath(path, _currentPath)) return;
+
+            _currentText = text;
+            UpdateEditChrome();
+
+            _doc = doc;
+            string dir = string.IsNullOrEmpty(_currentPath) ? App.DataDir : (Path.GetDirectoryName(_currentPath) ?? App.DataDir);
+            string body = ImageStore.InlineDraftImages(doc.BodyHtml, _draftId);
+            if (!string.IsNullOrEmpty(_docHost))
+            {
+                body = ImageRewriter.Rewrite(body, dir, _docHost);
+                body = ImageRewriter.RewriteLinks(body, dir, _docHost);
+            }
+
+            FillToc();
+            UpdateStatus();
+            PostToPage("previewHtml", body);
+            if (_currentMode != ModeIr) PostAnnotationsToPage();
+        }
+
+        // ───────────────────────── 图片 ─────────────────────────
+
+        private void InsertImage_Click(object sender, RoutedEventArgs e)
+        {
+            if (_currentMode == ModeRead || !_session.HasDocument) return;
+
+            var dialog = new OpenFileDialog
+            {
+                Title = "插入图片",
+                Filter = "图片|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp|所有文件|*.*",
+                CheckFileExists = true,
+                Multiselect = false
+            };
+            if (dialog.ShowDialog(this) != true) return;
+
+            try
+            {
+                byte[] bytes = File.ReadAllBytes(dialog.FileName);
+                string ext = Path.GetExtension(dialog.FileName).TrimStart('.');
+                SavePastedImage(bytes, ext);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("读取图片失败", ex);
+                MessageBox.Show("这张图片读不出来：" + ex.Message, "插入图片失败");
+            }
+        }
+
+        /// <summary>页面粘贴 / 拖入的图片走这里；base64 解码后统一交给 ImageStore。</summary>
+        private void HandlePasteImage(string base64, string ext)
+        {
+            if (_currentMode == ModeRead || !_session.HasDocument) return;
+            if (string.IsNullOrWhiteSpace(base64))
+            {
+                StatusRight.Text = "图片内容是空的，没插进去";
+                return;
+            }
+
+            try
+            {
+                byte[] bytes = Convert.FromBase64String(base64);
+                SavePastedImage(bytes, ext);
+            }
+            catch (FormatException)
+            {
+                StatusRight.Text = "图片数据坏了，换一张再试";
+            }
+            catch (Exception ex)
+            {
+                Log.Error("保存粘贴图片失败", ex);
+                StatusRight.Text = "图片没存上：" + ex.Message;
+            }
+        }
+
+        private void SavePastedImage(byte[] bytes, string ext)
+        {
+            if (string.IsNullOrEmpty(_draftId)) _draftId = ImageStore.NewDraftId();
+
+            // 分屏：先落草稿，预览用 data URI 内联，保存时再搬到文档旁。
+            // IR：Vditor 直接按文档虚拟域名加载图片，草稿目录不在映射里；
+            //     直接写到目标文档的 <名>.assets/，粘贴后立刻能看见，保存时也不用再搬。
+            bool direct = _currentMode == ModeIr && !string.IsNullOrEmpty(_currentPath);
+            string relative = direct
+                ? ImageStore.SaveImage(bytes, ext, _currentPath, _draftId)
+                : ImageStore.SaveImage(bytes, ext, null, _draftId);
+            PostToPage("insertText", "![](" + relative + ")");
+            _editDirty = true;
+            UpdateEditChrome();
+            SyncWatchForEdit();
+        }
+
+        // ───────────────────────── 保存 / 另存为 ─────────────────────────
+
+        private void Save_Click(object sender, RoutedEventArgs e)
+        {
+            _ = SaveAsync(false);
+        }
+
+        private async Task<bool> SaveAsync(bool saveAs)
+        {
+            if (_saving) return false;
+            if (!_session.HasDocument || _currentKind == KindEpub) return false;
+            if (_session.IsUntitled) saveAs = true;
+            if (!_editDirty && !saveAs) return false;
+
+            _saving = true;
+            try
+            {
+                _previewVersion++;
+
+                string text = _currentMode == ModeRead ? _currentText : await ReadSourceTextAsync();
+                if (text == null)
+                {
+                    StatusRight.Text = "读不到当前源码，保存取消了";
+                    return false;
+                }
+
+                string oldPath = _currentPath;
+                string target = _currentPath;
+                if (saveAs)
+                {
+                    var dialog = new SaveFileDialog
+                    {
+                        Title = _session.IsUntitled ? "保存文档" : "另存为",
+                        Filter = "Markdown 文件|*.md|所有文件|*.*",
+                        FileName = string.IsNullOrEmpty(_currentPath) ? "未命名文档.md" : Path.GetFileName(_currentPath),
+                        AddExtension = true,
+                        OverwritePrompt = true
+                    };
+                    if (!string.IsNullOrWhiteSpace(App.Settings.LastDir) && Directory.Exists(App.Settings.LastDir))
+                        dialog.InitialDirectory = App.Settings.LastDir;
+                    if (dialog.ShowDialog(this) != true) return false;
+                    target = dialog.FileName;
+                }
+
+                StopWatching();
+                _reloadTimer.Stop();
+                _sourceTimer.Stop();
+
+                try
+                {
+                    Dictionary<string, string> promotedMap = null;
+                    if (!string.IsNullOrEmpty(_draftId))
+                    {
+                        promotedMap = ImageStore.PromoteDraftAssets(_draftId, target, cleanupSource: false);
+                        text = ReplaceAssetLinks(text, promotedMap);
+                    }
+
+                    AtomicFile.WriteAllText(target, text, false);
+                    ImageStore.CleanupDraft(_draftId);
+                    _draftId = ImageStore.NewDraftId();
+
+                    bool pathChanged = _session.IsUntitled || !NoteStore.SamePath(target, oldPath);
+                    _currentText = text;
+                    _editDirty = false;
+
+                    if (pathChanged)
+                    {
+                        await CaptureScrollAsync(true);
+                        if (!string.IsNullOrEmpty(oldPath)) SaveScrollPosition(oldPath, _liveRatio);
+                        _session.IsUntitled = false;
+                        App.Settings.LastDir = Path.GetDirectoryName(target) ?? string.Empty;
+
+                        double keepRatio = _restoreRatio;
+                        double keepY = _restoreY;
+                        _editRenderAllowed = true;
+                        try
+                        {
+                            await LoadDocumentAsync(target, true);
+                            _restoreRatio = keepRatio;
+                            _restoreY = keepY;
+                            _restorePending = true;
+                        }
+                        finally { _editRenderAllowed = false; }
+                    }
+                    else if (promotedMap != null && promotedMap.Count > 0)
+                    {
+                        PostObjectToPage("replaceAssetLinks", promotedMap);
+                    }
+
+                    UpdateWindowTitle();
+                    UpdateStatus();
+                    UpdateEditChrome();
+                    StatusRight.Text = (saveAs ? "已另存为 " : "已保存 ") + target;
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("保存文档失败：" + target, ex);
+                    MessageBox.Show("保存没成功：" + ex.Message + "\n\n文件还在，可以先复制一份内容再试。", "保存失败");
+                    return false;
+                }
+                finally
+                {
+                    SyncWatchForEdit();
+                }
+            }
+            finally
+            {
+                _saving = false;
+            }
+        }
+
+        /// <summary>把草稿里的 assets/ 前缀换成目标文档自己的 &lt;名&gt;.assets/。</summary>
+        private static string ReplaceAssetLinks(string text, Dictionary<string, string> map)
+        {
+            if (string.IsNullOrEmpty(text) || map == null || map.Count == 0) return text;
+            foreach (var pair in map)
+            {
+                text = text.Replace("](" + pair.Key + ")", "](" + pair.Value + ")")
+                           .Replace("src=\"" + pair.Key + "\"", "src=\"" + pair.Value + "\"")
+                           .Replace("src='" + pair.Key + "'", "src='" + pair.Value + "'");
+            }
+            return text;
+        }
+
+        /// <summary>切文档 / 关标签 / 重新读取前问一句，别悄悄丢改动。</summary>
+        private async Task<bool> ConfirmDiscardChangesAsync()
+        {
+            if (!_editDirty) return true;
+
+            var answer = MessageBox.Show(
+                "这篇文档有未保存的改动。\n\n是 = 保存后继续\n否 = 丢弃改动\n取消 = 回去继续编辑",
+                "还有改动没保存", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
+
+            if (answer == MessageBoxResult.Cancel) return false;
+            if (answer == MessageBoxResult.Yes) return await SaveAsync(false);
+
+            DiscardDraft();
+            return true;
+        }
+
+        private void DiscardDraft()
+        {
+            ImageStore.CleanupDraft(_draftId);
+            _draftId = null;
+            _editDirty = false;
+            UpdateEditChrome();
+
+            // 内存里的文字也要回到磁盘版本，不然预览还留着刚丢弃的内容
+            try
+            {
+                if (!string.IsNullOrEmpty(_currentPath) && File.Exists(_currentPath))
+                    _currentText = TextLoader.ReadAllText(_currentPath);
+            }
+            catch (Exception ex) { Log.Error("恢复磁盘内容失败", ex); }
+            SyncWatchForEdit();
+        }
+    }
+}

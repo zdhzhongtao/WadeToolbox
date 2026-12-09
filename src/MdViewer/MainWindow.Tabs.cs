@@ -28,6 +28,7 @@ namespace MdViewer
     public partial class MainWindow
     {
         private readonly List<TabEntry> _tabs = new List<TabEntry>();
+        private readonly Stack<string> _closedTabs = new Stack<string>();
         private bool _switchingTab;
 
         private TabEntry FindTab(string path)
@@ -106,11 +107,26 @@ namespace MdViewer
             bool prevActive = false;
             Border activeBorder = null;
 
+            // 同名文件自动用父目录名消歧（例如 docs/README 与 app/README）
+            var titleCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var t in _tabs)
+            {
+                string key = t.Title ?? string.Empty;
+                titleCounts[key] = titleCounts.TryGetValue(key, out int c) ? c + 1 : 1;
+            }
+
             for (int i = 0; i < _tabs.Count; i++)
             {
                 TabEntry tab = _tabs[i];
                 bool active = !hasUntitled && NoteStore.SamePath(tab.Path, _currentPath);
                 bool showDirtyDot = active && _editDirty;
+
+                string displayTitle = tab.Title;
+                if (titleCounts.TryGetValue(tab.Title ?? string.Empty, out int dup) && dup > 1)
+                {
+                    string parent = Path.GetFileName(Path.GetDirectoryName(tab.Path) ?? string.Empty);
+                    if (!string.IsNullOrWhiteSpace(parent)) displayTitle = parent + "/" + tab.Title;
+                }
 
                 if (i > 0 && !active && !prevActive)
                 {
@@ -119,11 +135,12 @@ namespace MdViewer
                 prevActive = active;
 
                 var border = CreateTabBorder(
-                    title: tab.Title,
+                    title: displayTitle,
                     toolTip: tab.Path,
                     active: active,
                     isFirst: i == 0,
                     showDirtyDot: showDirtyDot,
+                    isEpub: tab.IsEpub,
                     closeToolTip: "关闭这个标签 (Ctrl+W)",
                     onClose: () => CloseTab(tab.Path));
 
@@ -146,6 +163,7 @@ namespace MdViewer
                     active: true,
                     isFirst: _tabs.Count == 0,
                     showDirtyDot: _editDirty,
+                    isEpub: false,
                     closeToolTip: "关闭草稿 (Ctrl+W)",
                     onClose: () => _ = CloseCurrentTabAsync());
 
@@ -210,6 +228,7 @@ namespace MdViewer
             bool active,
             bool isFirst,
             bool showDirtyDot,
+            bool isEpub,
             string closeToolTip,
             Action onClose)
         {
@@ -230,6 +249,19 @@ namespace MdViewer
                 };
                 dot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "ThemeAccent");
                 panel.Children.Add(dot);
+            }
+            else if (isEpub)
+            {
+                var badge = new TextBlock
+                {
+                    Text = "EPUB",
+                    FontSize = 9.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Margin = new Thickness(0, 0, 5, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                badge.SetResourceReference(TextBlock.ForegroundProperty, "ThemeAccent");
+                panel.Children.Add(badge);
             }
 
             var label = new TextBlock
@@ -349,6 +381,22 @@ namespace MdViewer
                 catch (Exception ex) { Log.Error("打开资源管理器失败", ex); }
             };
             menu.Items.Add(reveal);
+
+            var copyPath = new MenuItem { Header = "复制完整路径" };
+            copyPath.Click += (s, e) =>
+            {
+                try { Clipboard.SetText(path); StatusRight.Text = "已复制路径"; }
+                catch (Exception) { }
+            };
+            menu.Items.Add(copyPath);
+
+            if (_closedTabs.Count > 0)
+            {
+                menu.Items.Add(new Separator());
+                var reopen = new MenuItem { Header = "重新打开刚关闭的标签", InputGestureText = "Ctrl+Shift+T" };
+                reopen.Click += (s, e) => _ = ReopenLastClosedTabAsync();
+                menu.Items.Add(reopen);
+            }
 
             return menu;
         }
@@ -478,6 +526,8 @@ namespace MdViewer
 
             int index = _tabs.IndexOf(tab);
             _tabs.Remove(tab);
+            if (!string.IsNullOrWhiteSpace(tab.Path) && File.Exists(tab.Path))
+                _closedTabs.Push(tab.Path);
             PersistTabs();
 
             if (_tabs.Count == 0)
@@ -518,6 +568,18 @@ namespace MdViewer
             RefreshTabBar();
 
             if (!keepingActive) await SwitchTabAsync(path, force: true);
+        }
+
+        private async Task ReopenLastClosedTabAsync()
+        {
+            while (_closedTabs.Count > 0)
+            {
+                string path = _closedTabs.Pop();
+                if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) continue;
+                await OpenFileAsync(path, true);
+                return;
+            }
+            StatusRight.Text = "没有可恢复的已关闭标签";
         }
 
         private static Brush Res(string key, Brush fallback)

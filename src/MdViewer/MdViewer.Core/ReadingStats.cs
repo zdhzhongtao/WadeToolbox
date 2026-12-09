@@ -6,7 +6,12 @@ namespace MdViewer.Core
     public sealed class ReadingStats
     {
         public int Characters { get; set; }
+        public int CjkChars { get; set; }
+        public int LatinWords { get; set; }
         public int Words { get; set; }
+        public int Lines { get; set; }
+        public int Paragraphs { get; set; }
+        public int CodeBlocks { get; set; }
         public int Minutes { get; set; }
 
         /// <summary>状态栏紧凑展示，例如「3,420 字 · 约 8 分钟」。</summary>
@@ -34,30 +39,69 @@ namespace MdViewer.Core
             int cjk = 0;
             int latinWords = 0;
             bool inLatin = false;
+            int lines = 1;
+            int paragraphs = 0;
+            int codeBlocks = 0;
+            bool inParagraph = false;
+            bool inFence = false;
 
-            for (int i = 0; i < text.Length; i++)
+            int lineStart = 0;
+            for (int i = 0; i <= text.Length; i++)
             {
-                char ch = text[i];
-                if (IsCjk(ch))
+                bool atEnd = i == text.Length;
+                char ch = atEnd ? '\n' : text[i];
+
+                if (!atEnd)
                 {
-                    cjk++;
-                    inLatin = false;
-                }
-                else if (char.IsLetterOrDigit(ch))
-                {
-                    if (!inLatin)
+                    if (IsCjk(ch))
                     {
-                        latinWords++;
-                        inLatin = true;
+                        cjk++;
+                        inLatin = false;
+                    }
+                    else if (char.IsLetterOrDigit(ch))
+                    {
+                        if (!inLatin)
+                        {
+                            latinWords++;
+                            inLatin = true;
+                        }
+                    }
+                    else if (ch == '\'' || ch == '-')
+                    {
+                        // 连字符或英文缩写内部不断词
+                    }
+                    else
+                    {
+                        inLatin = false;
                     }
                 }
-                else if (ch == '\'' || ch == '-')
+
+                if (ch == '\n' || atEnd)
                 {
-                    // 连字符或英文缩写内部不断词
-                }
-                else
-                {
-                    inLatin = false;
+                    if (!atEnd) lines++;
+                    int len = i - lineStart;
+                    if (len > 0 && text[i - 1] == '\r') len--;
+                    int trimStart = lineStart;
+                    while (trimStart < lineStart + len && (text[trimStart] == ' ' || text[trimStart] == '\t')) trimStart++;
+                    int trimmedLen = (lineStart + len) - trimStart;
+
+                    if (trimmedLen >= 3 && ((text[trimStart] == '`' && text[trimStart + 1] == '`' && text[trimStart + 2] == '`')
+                        || (text[trimStart] == '~' && text[trimStart + 1] == '~' && text[trimStart + 2] == '~')))
+                    {
+                        if (!inFence) codeBlocks++;
+                        inFence = !inFence;
+                        inParagraph = false;
+                    }
+                    else if (trimmedLen == 0)
+                    {
+                        inParagraph = false;
+                    }
+                    else if (!inFence && !inParagraph)
+                    {
+                        paragraphs++;
+                        inParagraph = true;
+                    }
+                    lineStart = i + 1;
                 }
             }
 
@@ -68,7 +112,12 @@ namespace MdViewer.Core
             return new ReadingStats
             {
                 Characters = text.Length,
+                CjkChars = cjk,
+                LatinWords = latinWords,
                 Words = totalWords,
+                Lines = lines,
+                Paragraphs = paragraphs,
+                CodeBlocks = codeBlocks,
                 Minutes = minutes
             };
         }

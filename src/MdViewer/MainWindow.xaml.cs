@@ -18,13 +18,18 @@ using Microsoft.Web.WebView2.Core;
 
 namespace MdViewer
 {
-    /// <summary>目录侧栏的一行（ListBox 数据源）。</summary>
+    /// <summary>目录侧栏的一行（ListBox 数据源，支持父子折叠）。</summary>
     public sealed class TocRow
     {
         public string Text { get; set; }
         public string Id { get; set; }
+        public int Level { get; set; }
         public double FontSize { get; set; }
         public Thickness Indent { get; set; }
+        public bool HasChildren { get; set; }
+        public bool IsCollapsed { get; set; }
+        public string ExpandGlyph { get; set; } = "▾";
+        public Visibility ExpandVisibility { get; set; } = Visibility.Hidden;
     }
 
     /// <summary>主题面板里的一行。</summary>
@@ -289,6 +294,7 @@ namespace MdViewer
             core.WebMessageReceived += Core_WebMessageReceived;
             core.NavigationStarting += Core_NavigationStarting;
             core.NewWindowRequested += Core_NewWindowRequested;
+            core.ContextMenuRequested += Core_ContextMenuRequested;
             _web.Map(CacheHost, App.CacheDir);
             core.Find.MatchCountChanged += (s, args) => UpdateFindLabel();
             core.Find.ActiveMatchIndexChanged += (s, args) => UpdateFindLabel();
@@ -369,6 +375,7 @@ namespace MdViewer
                             ratio >= 0 && ratio <= 1)
                         {
                             _liveRatio = ratio;
+                            UpdateProgressIndicator(ratio);
                         }
                     }
                     else if (kind == "pasteImage")
@@ -426,6 +433,22 @@ namespace MdViewer
                             ? ap.GetRawText()
                             : null;
                         HandleAnnotateRequest(payloadJson);
+                    }
+                    else if (kind == "editAnnot")
+                    {
+                        string payloadJson = json.RootElement.TryGetProperty("payload", out var ep)
+                            ? ep.GetRawText()
+                            : null;
+                        HandleEditAnnotRequest(payloadJson);
+                    }
+                    else if (kind == "toggleTask")
+                    {
+                        if (json.RootElement.TryGetProperty("payload", out var tp)
+                            && tp.TryGetProperty("index", out var idxProp)
+                            && idxProp.TryGetInt32(out int taskIdx))
+                        {
+                            _ = ToggleTaskInSourceAsync(taskIdx);
+                        }
                     }
                     else if (kind == "speakState")
                     {
@@ -769,7 +792,8 @@ namespace MdViewer
                 // 先读成功再切会话状态，避免文件被锁或权限报错时把当前正在编辑的文档清空。
                 text = await Task.Run(() => TextLoader.ReadAllText(full));
                 if (seq != _openSeq) return;
-                prepared = await Task.Run(() => MarkdownRenderer.Render(text, needSourceLines));
+                int tocLevel = App.Settings.TocMaxLevel;
+                prepared = await Task.Run(() => MarkdownRenderer.Render(text, needSourceLines, tocLevel));
             }
             catch (Exception ex)
             {
@@ -849,7 +873,7 @@ namespace MdViewer
                 return;
             }
 
-            _doc = prepared ?? MarkdownRenderer.Render(_currentText, _currentMode == ModeSplit);
+            _doc = prepared ?? MarkdownRenderer.Render(_currentText, _currentMode == ModeSplit, App.Settings.TocMaxLevel);
 
             if (_doc.Error != null)
                 Log.Error("Markdown 渲染降级：" + _doc.Error, null);
@@ -942,6 +966,10 @@ namespace MdViewer
                 FontCode = App.Settings.FontCode,
                 FontHeading = App.Settings.FontHeading,
                 ContentWidth = ContentWidthForHost,
+                LineHeight = App.Settings.LineHeight,
+                ParagraphSpacing = App.Settings.ParagraphSpacing,
+                CjkAutoSpace = App.Settings.CjkAutoSpace,
+                CodeLineNumbers = App.Settings.CodeLineNumbers,
                 ContentOrigin = contentOrigin,
                 BodyClass = App.Settings.WideMode ? "wide" : null,
                 IncludeMath = vendor && source != null && source.HasMath,
@@ -1007,24 +1035,41 @@ namespace MdViewer
 
         private void FillToc()
         {
+            _collapsedTocIds.Clear();
             var rows = new List<TocRow>();
             if (_doc != null && _doc.Toc != null)
             {
-                foreach (var item in _doc.Toc)
+                var items = _doc.Toc;
+                for (int i = 0; i < items.Count; i++)
                 {
+                    var item = items[i];
+                    bool hasChildren = i + 1 < items.Count && items[i + 1].Level > item.Level;
                     rows.Add(new TocRow
                     {
                         Text = item.Text,
                         Id = item.Id,
-                        FontSize = item.Level == 1 ? 14 : 13,
-                        Indent = new Thickness(Math.Min(3, Math.Max(0, item.Level - 1)) * 12, 0, 0, 0)
+                        Level = item.Level,
+                        FontSize = item.Level == 1 ? 13.5 : (item.Level == 2 ? 12.8 : 12.2),
+                        Indent = new Thickness(Math.Min(4, Math.Max(0, item.Level - 1)) * 12, 0, 0, 0),
+                        HasChildren = hasChildren,
+                        IsCollapsed = false,
+                        ExpandGlyph = "▾",
+                        ExpandVisibility = hasChildren ? Visibility.Visible : Visibility.Hidden
                     });
                 }
             }
 
             if (rows.Count == 0)
             {
-                rows.Add(new TocRow { Text = "本文没有标题", Id = null, FontSize = 13, Indent = new Thickness(0) });
+                rows.Add(new TocRow
+                {
+                    Text = "本文没有标题",
+                    Id = null,
+                    Level = 1,
+                    FontSize = 13,
+                    Indent = new Thickness(0),
+                    ExpandVisibility = Visibility.Collapsed
+                });
             }
 
             _tocRows = rows;
@@ -1096,7 +1141,7 @@ namespace MdViewer
 
         private void PostToPage(string kind, string payload)
         {
-            if (!_web.IsReady) return;
+            if (_web == null || !_web.IsReady) return;
             try
             {
                 string json = JsonSerializer.Serialize(new Message { kind = kind, payload = payload });
@@ -1110,7 +1155,7 @@ namespace MdViewer
 
         private void PostObjectToPage(string kind, object payload)
         {
-            if (!_web.IsReady) return;
+            if (_web == null || !_web.IsReady) return;
             try
             {
                 string json = JsonSerializer.Serialize(new ObjectMessage { kind = kind, payload = payload });
@@ -1263,6 +1308,7 @@ namespace MdViewer
             _restorePending = false;
             PostRestoreToPage();
             _liveRatio = _restoreRatio;
+            UpdateProgressIndicator(_liveRatio);
         }
 
         /// <summary>把某个文档的阅读比例存进 settings（同步，不碰页面）。</summary>
@@ -1330,6 +1376,7 @@ namespace MdViewer
             TocCount.Text = string.Empty;
             StatusPath.Text = "没有打开文件";
             StatusRight.Text = string.Empty;
+            UpdateProgressIndicator(0);
             Title = "Markdown 阅读器";
             UnmapCurrentHosts();
             ImageStore.CleanupDraft(_draftId);
@@ -1380,6 +1427,7 @@ namespace MdViewer
                 var stats = _doc != null && _doc.Stats != null ? _doc.Stats : ReadingStats.Analyze(_currentText);
                 StatusRight.Text = stats.Summary;
             }
+            UpdateProgressIndicator(_liveRatio);
         }
 
         private static int CountChinese(string text)
@@ -1438,14 +1486,17 @@ namespace MdViewer
             RefreshThemeMenu();
         }
 
-        /// <summary>重建主题面板：浅色一组、深色一组，当前那套打勾。</summary>
+        /// <summary>重建主题面板与「Aa 阅读外观」面板：浅色一组、深色一组，当前那套打勾。</summary>
         private void RefreshThemeMenu()
         {
-            if (ThemeListLight == null || ThemeListDark == null) return;
-
             string current = App.EffectiveMarkdownTheme.Id;
-            ThemeListLight.ItemsSource = BuildThemeRows(false, current);
-            ThemeListDark.ItemsSource = BuildThemeRows(true, current);
+            var lights = BuildThemeRows(false, current);
+            var darks = BuildThemeRows(true, current);
+
+            if (ThemeListLight != null) ThemeListLight.ItemsSource = lights;
+            if (ThemeListDark != null) ThemeListDark.ItemsSource = darks;
+            if (ApThemeListLight != null) ApThemeListLight.ItemsSource = lights;
+            if (ApThemeListDark != null) ApThemeListDark.ItemsSource = darks;
         }
 
         private static List<ThemeRow> BuildThemeRows(bool dark, string currentId)
@@ -1630,6 +1681,7 @@ namespace MdViewer
                 _sourceTimer.Stop();
                 if (_autoDimTimer != null) _autoDimTimer.Stop();
                 if (_toastTimer != null) _toastTimer.Stop();
+                if (_appearanceSaveTimer != null) _appearanceSaveTimer.Stop();
                 HideToast();
 
                 WebViewKeyboardHook.Uninstall();

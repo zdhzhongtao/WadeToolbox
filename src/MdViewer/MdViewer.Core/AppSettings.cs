@@ -26,7 +26,7 @@ namespace MdViewer.Core
         /// <summary>深色模式下用哪套正文主题。</summary>
         public string DarkThemeId { get; set; } = MarkdownThemes.DefaultDarkId;
 
-        /// <summary>正文字号 14~22。</summary>
+        /// <summary>正文字号 12~32。</summary>
         public int FontSize { get; set; } = 16;
 
         /// <summary>正文字体名（系统字体）。空 = 用主题内置的默认字体栈。</summary>
@@ -159,12 +159,29 @@ namespace MdViewer.Core
 
         /// <summary>分屏编辑左侧源码栏占比 0.2~0.8，默认对半。</summary>
         public double SplitRatio { get; set; } = 0.5;
+
+        // ───────────────────────── 0.7.0 新增 ─────────────────────────
+
+        /// <summary>正文行高 1.3~2.2，默认 1.72。</summary>
+        public double LineHeight { get; set; } = 1.72;
+
+        /// <summary>段落间距（em）0.5~2.0，默认 1.0。</summary>
+        public double ParagraphSpacing { get; set; } = 1.0;
+
+        /// <summary>中英混排自动留白（盘古之白 / CSS text-autospace）。</summary>
+        public bool CjkAutoSpace { get; set; }
+
+        /// <summary>代码块显示行号。</summary>
+        public bool CodeLineNumbers { get; set; }
+
+        /// <summary>大纲提取的最大标题层级 2~6，默认 4（H1~H4）。</summary>
+        public int TocMaxLevel { get; set; } = 4;
     }
 
     public static class SettingsStore
     {
-        /// <summary>4 = 加字体、定时换肤、侧栏页签、会话恢复、外部编辑器、朗读语速。</summary>
-        public const int CurrentVersion = 4;
+        /// <summary>5 = 加行高、段距、中英混排留白、代码块行号、大纲层级、放宽字号至 12~32。</summary>
+        public const int CurrentVersion = 5;
 
         public static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
         {
@@ -201,7 +218,7 @@ namespace MdViewer.Core
 
             int incomingVersion = settings.Version;
 
-            if (settings.FontSize < 14 || settings.FontSize > 22) settings.FontSize = 16;
+            if (settings.FontSize < 12 || settings.FontSize > 32) settings.FontSize = 16;
 
             if (double.IsNaN(settings.MaxContentWidth) || settings.MaxContentWidth < 640 || settings.MaxContentWidth > 1400)
                 settings.MaxContentWidth = 880;
@@ -293,6 +310,20 @@ namespace MdViewer.Core
             // 老配置里没有这个字段，读出来是 0；收敛成默认的对半分屏
             if (!IsFinite(settings.SplitRatio) || settings.SplitRatio < 0.2 || settings.SplitRatio > 0.8)
                 settings.SplitRatio = 0.5;
+
+            // ── 0.7.0 新增字段的收敛（老配置反序列化为 0 时回落到舒适默认值） ──
+            if (!IsFinite(settings.LineHeight) || settings.LineHeight < 1.3 || settings.LineHeight > 2.2)
+                settings.LineHeight = 1.72;
+            else
+                settings.LineHeight = Math.Round(settings.LineHeight, 2);
+
+            if (!IsFinite(settings.ParagraphSpacing) || settings.ParagraphSpacing < 0.5 || settings.ParagraphSpacing > 2.0)
+                settings.ParagraphSpacing = 1.0;
+            else
+                settings.ParagraphSpacing = Math.Round(settings.ParagraphSpacing, 2);
+
+            if (settings.TocMaxLevel < 2 || settings.TocMaxLevel > 6)
+                settings.TocMaxLevel = 4;
 
             if (settings.Version < CurrentVersion) settings.Version = CurrentVersion;
         }

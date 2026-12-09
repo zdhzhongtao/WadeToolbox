@@ -62,10 +62,22 @@ namespace MdViewer
             _requestedSection = section;
         }
 
-        /// <summary>自检截图用：滚到底部，把「重置」「关于」两块拍进去。</summary>
+        /// <summary>自检截图用：切到更新/重置页。</summary>
         public void ScrollToBottom()
         {
-            SettingsScroll.ScrollToEnd();
+            if (NavUpdate != null) NavUpdate.IsChecked = true;
+            SettingsScroll?.ScrollToEnd();
+        }
+
+        private void Nav_Checked(object sender, RoutedEventArgs e)
+        {
+            if (PageAppearance == null) return;
+            PageAppearance.Visibility = NavAppearance.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            PageReading.Visibility = NavReading.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            PageAssoc.Visibility = NavAssoc.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            PageUpdate.Visibility = NavUpdate.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            PageAbout.Visibility = NavAbout.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            SettingsScroll?.ScrollToTop();
         }
 
         /// <summary>设置里没有需要整页重渲染的项，全部靠 CSS 变量即时生效。</summary>
@@ -80,7 +92,9 @@ namespace MdViewer
             _loading = false;
 
             if (string.Equals(_requestedSection, SectionUpdate, StringComparison.Ordinal))
-                SectionUpdateCard.BringIntoView();
+            {
+                if (NavUpdate != null) NavUpdate.IsChecked = true;
+            }
         }
 
         private void LoadValues()
@@ -99,13 +113,25 @@ namespace MdViewer
 
             FontValue.Text = App.Settings.FontSize.ToString();
             LoadFontBoxes();
+            LoadSkinBox();
+            LineHeightSlider.Value = App.Settings.LineHeight;
+            LineHeightValue.Text = App.Settings.LineHeight.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+            ParaSpacingSlider.Value = App.Settings.ParagraphSpacing;
+            ParaSpacingValue.Text = App.Settings.ParagraphSpacing.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " em";
             WidthSlider.Value = App.Settings.MaxContentWidth;
             WidthValue.Text = ((int)WidthSlider.Value) + " px";
+            CjkAutoSpaceBox.IsChecked = App.Settings.CjkAutoSpace;
+            CodeLineNumbersBox.IsChecked = App.Settings.CodeLineNumbers;
 
             AutoReloadBox.IsChecked = App.Settings.AutoReload;
             RememberScrollBox.IsChecked = App.Settings.RememberScroll;
             TocVisibleBox.IsChecked = App.Settings.TocVisible;
             RestoreLastDocumentBox.IsChecked = App.Settings.RestoreLastDocument;
+
+            var tocLevels = new[] { "H1 ~ H2", "H1 ~ H3", "H1 ~ H4", "H1 ~ H5", "H1 ~ H6" };
+            TocMaxLevelBox.ItemsSource = tocLevels;
+            int levelIdx = Math.Max(0, Math.Min(4, App.Settings.TocMaxLevel - 2));
+            TocMaxLevelBox.SelectedIndex = levelIdx;
 
             var rates = new[] { "0.8", "1.0", "1.2", "1.5", "2.0" };
             ReadRateBox.ItemsSource = rates;
@@ -209,14 +235,110 @@ namespace MdViewer
 
         private void SetFontSize(int size)
         {
-            if (size < 14) size = 14;
-            if (size > 22) size = 22;
+            if (size < 12) size = 12;
+            if (size > 32) size = 32;
             if (size == App.Settings.FontSize) return;
 
             App.Settings.FontSize = size;
             FontValue.Text = size.ToString();
             App.SaveSettings();
             NotifyOwner();
+        }
+
+        private void LineHeightSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (LineHeightValue == null) return;
+            double val = Math.Round(e.NewValue, 2);
+            LineHeightValue.Text = val.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+            if (_loading) return;
+            App.Settings.LineHeight = val;
+            NotifyOwner();
+            ScheduleSave();
+        }
+
+        private void ParaSpacingSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (ParaSpacingValue == null) return;
+            double val = Math.Round(e.NewValue, 2);
+            ParaSpacingValue.Text = val.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " em";
+            if (_loading) return;
+            App.Settings.ParagraphSpacing = val;
+            NotifyOwner();
+            ScheduleSave();
+        }
+
+        private void TypographyOption_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_loading) return;
+            App.Settings.CjkAutoSpace = CjkAutoSpaceBox.IsChecked == true;
+            App.Settings.CodeLineNumbers = CodeLineNumbersBox.IsChecked == true;
+            App.SaveSettings();
+            NotifyOwner();
+        }
+
+        private void TocMaxLevel_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (_loading) return;
+            int level = TocMaxLevelBox.SelectedIndex + 2;
+            if (level < 2 || level > 6 || level == App.Settings.TocMaxLevel) return;
+            App.Settings.TocMaxLevel = level;
+            App.SaveSettings();
+        }
+
+        private void LoadSkinBox()
+        {
+            var items = new System.Collections.Generic.List<string> { "（不使用自定义皮肤）" };
+            try
+            {
+                if (Directory.Exists(App.ThemesDir))
+                {
+                    foreach (string file in Directory.GetFiles(App.ThemesDir, "*.css"))
+                    {
+                        string name = Path.GetFileName(file);
+                        if (!string.IsNullOrWhiteSpace(name)) items.Add(name);
+                    }
+                }
+            }
+            catch (Exception) { }
+
+            SkinFileBox.ItemsSource = items;
+            string current = App.Settings.SkinFile ?? string.Empty;
+            int idx = string.IsNullOrWhiteSpace(current)
+                ? 0
+                : items.FindIndex(x => string.Equals(x, current, StringComparison.OrdinalIgnoreCase));
+            SkinFileBox.SelectedIndex = idx >= 0 ? idx : 0;
+        }
+
+        private void SkinFileBox_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (_loading) return;
+            string next = SkinFileBox.SelectedIndex <= 0 ? string.Empty : (SkinFileBox.SelectedItem as string ?? string.Empty);
+            if (string.Equals(next, App.Settings.SkinFile ?? string.Empty, StringComparison.OrdinalIgnoreCase)) return;
+            App.Settings.SkinFile = next;
+            App.SaveSettings();
+        }
+
+        private void OpenSkinsDir_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                Directory.CreateDirectory(App.ThemesDir);
+                string sample = Path.Combine(App.ThemesDir, "custom-example.css.txt");
+                if (!File.Exists(sample))
+                {
+                    File.WriteAllText(sample,
+                        "/* 将本文件改名为 .css 后，在「设置 → 外观与排版 → 自定义 CSS 皮肤」里选中即可生效 */\n"
+                        + "body { letter-spacing: 0.01em; }\n"
+                        + "h1 { border-bottom-width: 2px; }\n",
+                        System.Text.Encoding.UTF8);
+                }
+                OpenPath(App.ThemesDir);
+                LoadSkinBox();
+            }
+            catch (Exception ex)
+            {
+                Log.Error("打开皮肤目录失败", ex);
+            }
         }
 
         private DispatcherTimer _saveTimer;
@@ -845,7 +967,8 @@ namespace MdViewer
                 // 如果当前有 ComboBox 下拉展开，让 Esc 先关下拉框，别直接关掉整个设置窗
                 if (LightThemeBox.IsDropDownOpen || DarkThemeBox.IsDropDownOpen
                     || FontBodyBox.IsDropDownOpen || FontCodeBox.IsDropDownOpen
-                    || FontHeadingBox.IsDropDownOpen || ReadRateBox.IsDropDownOpen)
+                    || FontHeadingBox.IsDropDownOpen || ReadRateBox.IsDropDownOpen
+                    || SkinFileBox.IsDropDownOpen || TocMaxLevelBox.IsDropDownOpen)
                 {
                     return;
                 }

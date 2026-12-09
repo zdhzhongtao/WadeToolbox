@@ -76,6 +76,18 @@ namespace MdViewer.Core
         /// <summary>正文栏最大宽度（px），控制每行字数。0 表示不限制。</summary>
         public int ContentWidth { get; set; } = 880;
 
+        /// <summary>正文行高（1.3~2.2；&lt;=0 表示沿用主题默认）。</summary>
+        public double LineHeight { get; set; }
+
+        /// <summary>段落间距 em（0.5~2.0；&lt;=0 表示沿用默认 1.0）。</summary>
+        public double ParagraphSpacing { get; set; }
+
+        /// <summary>中英混排自动留白（CSS text-autospace）。</summary>
+        public bool CjkAutoSpace { get; set; }
+
+        /// <summary>代码块显示行号。</summary>
+        public bool CodeLineNumbers { get; set; }
+
         /// <summary>
         /// 页面允许加载内容的来源（形如 https://md1.local）。给了就写 CSP：除此来源与 data: 之外一律不加载。
         /// 刻意不使用 &lt;base&gt;：用了以后 md 里的 #锚点 会被拼成跨文档跳转，页面内跳转就废了。
@@ -161,8 +173,8 @@ namespace MdViewer.Core
             @"<input\b[^>]*type\s*=\s*""checkbox""[^>]*>",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-        private static readonly Regex AlertBlockquote = new Regex(
-            @"<blockquote([^>]*)>\s*<p([^>]*)>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(?:<br\s*/?>\s*|\r?\n|</p>)",
+        private static readonly Regex AlertOpenRegex = new Regex(
+            @"<blockquote([^>]*)>\s*<p([^>]*)>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION|INFO|ABSTRACT|SUMMARY|TLDR|TODO|SUCCESS|CHECK|DONE|QUESTION|HELP|FAQ|FAILURE|FAIL|MISSING|DANGER|ERROR|BUG|EXAMPLE|QUOTE|CITE)\]([+-])?(?:[ \t]+([^\r\n<]+?))?(?:\s*<br\s*/?>\s*|\r?\n|</p>)",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static readonly Regex MultiBlankLines = new Regex(
@@ -187,11 +199,17 @@ namespace MdViewer.Core
             return Render(markdown, false);
         }
 
+        public static RenderedMarkdown Render(string markdown, bool includeSourceLines)
+        {
+            return Render(markdown, includeSourceLines, 3);
+        }
+
         /// <summary>
         /// 渲染 Markdown；<paramref name="includeSourceLines"/> 为 true 时给顶层块级元素注上
         /// <c>data-source-line</c>（0-based 源码行号），供分屏模式做精准行级双向滚动同步。
+        /// <paramref name="tocMaxLevel"/> 控制大纲提取的最大标题层级（默认 3，宿主可传 2~6）。
         /// </summary>
-        public static RenderedMarkdown Render(string markdown, bool includeSourceLines)
+        public static RenderedMarkdown Render(string markdown, bool includeSourceLines, int tocMaxLevel)
         {
             string input = markdown ?? string.Empty;
             FrontMatter frontMatter;
@@ -243,7 +261,7 @@ namespace MdViewer.Core
             string clean = NormalizeTaskLists(raw);
             clean = HtmlSanitizer.Clean(clean);
             clean = TransformAlerts(clean);
-            HeadingScan scan = HeadingAnchors.Process(clean);
+            HeadingScan scan = HeadingAnchors.Process(clean, tocMaxLevel);
 
             // 信息卡放在正文最前面。它不属于 Markdown 语法，但读文档的人需要它。
             string card = frontMatter.ToHtml();
@@ -258,48 +276,178 @@ namespace MdViewer.Core
             };
         }
 
-        /// <summary>将 GitHub / Obsidian 风格的提示块（&gt; [!NOTE] 等 5 类）渲染为带图标的语义 Callout。</summary>
+        /// <summary>
+        /// 将 GitHub / Obsidian 风格提示块（含 13 类语义、自定义标题与 +/- 可折叠块）渲染为带图标的语义 Callout。
+        /// </summary>
         public static string TransformAlerts(string html)
         {
             if (string.IsNullOrEmpty(html) || html.IndexOf("[!", StringComparison.Ordinal) < 0) return html;
-            return AlertBlockquote.Replace(html, match =>
+
+            var sb = new StringBuilder(html.Length + 256);
+            int cursor = 0;
+
+            while (cursor < html.Length)
             {
+                Match match = AlertOpenRegex.Match(html, cursor);
+                if (!match.Success)
+                {
+                    sb.Append(html, cursor, html.Length - cursor);
+                    break;
+                }
+
+                sb.Append(html, cursor, match.Index - cursor);
+
                 string bqAttrs = match.Groups[1].Value;
                 string pAttrs = match.Groups[2].Value;
-                string kind = match.Groups[3].Value.ToLowerInvariant();
+                string rawKind = match.Groups[3].Value.ToLowerInvariant();
+                string fold = match.Groups[4].Success ? match.Groups[4].Value : string.Empty;
+                string customTitle = match.Groups[5].Success ? match.Groups[5].Value.Trim() : string.Empty;
                 bool closedP = match.Value.EndsWith("</p>", StringComparison.OrdinalIgnoreCase);
 
-                string label;
-                string iconSvg;
-                switch (kind)
+                ResolveAlertMeta(rawKind, out string cssKind, out string defaultLabel, out string iconSvg);
+                string titleText = customTitle.Length > 0 ? customTitle : defaultLabel;
+
+                if (fold == "-" || fold == "+")
                 {
-                    case "tip":
-                        label = "提示";
-                        iconSvg = "<svg viewBox=\"0 0 16 16\" width=\"15\" height=\"15\" fill=\"currentColor\"><path d=\"M8 1.5a4.5 4.5 0 0 0-2.6 8.17c.38.28.6.72.6 1.19V12h4v-1.14c0-.47.22-.91.6-1.19A4.5 4.5 0 0 0 8 1.5zM6 13.5a1 1 0 0 0 1 1h2a1 1 0 0 0 1-1V13H6v.5z\"/></svg>";
-                        break;
-                    case "important":
-                        label = "重要";
-                        iconSvg = "<svg viewBox=\"0 0 16 16\" width=\"15\" height=\"15\" fill=\"currentColor\"><path d=\"M0 1.75C0 .784.784 0 1.75 0h12.5C15.216 0 16 .784 16 1.75v9.5A1.75 1.75 0 0 1 14.25 13H8.06l-2.573 2.573A1.458 1.458 0 0 1 3 14.543V13H1.75A1.75 1.75 0 0 1 0 11.25zM7.25 3.5v4h1.5v-4zm0 5.5v1.5h1.5V9z\"/></svg>";
-                        break;
-                    case "warning":
-                        label = "注意";
-                        iconSvg = "<svg viewBox=\"0 0 16 16\" width=\"15\" height=\"15\" fill=\"currentColor\"><path d=\"M6.457 1.047c.659-1.234 2.427-1.234 3.086 0l6.082 11.378A1.75 1.75 0 0 1 14.082 15H1.918a1.75 1.75 0 0 1-1.543-2.575zM7.25 5v4h1.5V5zm0 5.5V12h1.5v-1.5z\"/></svg>";
-                        break;
-                    case "caution":
-                        label = "警告";
-                        iconSvg = "<svg viewBox=\"0 0 16 16\" width=\"15\" height=\"15\" fill=\"currentColor\"><path d=\"M4.47.22A.75.75 0 0 1 5 0h6c.2 0 .39.08.53.22l4.25 4.25c.14.14.22.33.22.53v6a.75.75 0 0 1-.22.53l-4.25 4.25a.75.75 0 0 1-.53.22H5a.75.75 0 0 1-.53-.22L.22 11.53A.75.75 0 0 1 0 11V5c0-.2.08-.39.22-.53zM7.25 4v4.5h1.5V4zm0 6v1.5h1.5V10z\"/></svg>";
-                        break;
-                    default:
-                        label = "备注";
-                        iconSvg = "<svg viewBox=\"0 0 16 16\" width=\"15\" height=\"15\" fill=\"currentColor\"><path d=\"M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0zm-.75 4.5v1.5h1.5V4.5zm0 3V12h1.5V7.5z\"/></svg>";
-                        break;
+                    int closeStart, closeEnd;
+                    if (FindMatchingBlockquoteClose(html, match.Index + match.Length, out closeStart, out closeEnd))
+                    {
+                        string innerRest = html.Substring(match.Index + match.Length, closeStart - (match.Index + match.Length));
+                        string bodyHtml = closedP ? innerRest : "<p" + pAttrs + ">" + innerRest;
+                        string openAttr = fold == "+" ? " open" : string.Empty;
+
+                        sb.Append("<details").Append(bqAttrs)
+                          .Append(" class=\"md-alert md-alert-").Append(cssKind).Append(" md-alert-collapsible\"")
+                          .Append(openAttr).Append('>')
+                          .Append("<summary class=\"md-alert-title\"><span class=\"md-alert-icon\" aria-hidden=\"true\">")
+                          .Append(iconSvg).Append("</span>").Append(titleText).Append("</summary>")
+                          .Append("<div class=\"md-alert-body\">").Append(bodyHtml).Append("</div></details>");
+
+                        cursor = closeEnd;
+                        continue;
+                    }
                 }
 
                 string titleHtml = "<p class=\"md-alert-title\"><span class=\"md-alert-icon\" aria-hidden=\"true\">"
-                    + iconSvg + "</span>" + label + "</p>";
-                string openBq = "<blockquote" + bqAttrs + " class=\"md-alert md-alert-" + kind + "\">" + titleHtml;
-                return closedP ? openBq : openBq + "<p" + pAttrs + ">";
-            });
+                    + iconSvg + "</span>" + titleText + "</p>";
+                string openBq = "<blockquote" + bqAttrs + " class=\"md-alert md-alert-" + cssKind + "\">" + titleHtml;
+                sb.Append(closedP ? openBq : openBq + "<p" + pAttrs + ">");
+                cursor = match.Index + match.Length;
+            }
+
+            return sb.ToString();
+        }
+
+        private static bool FindMatchingBlockquoteClose(string html, int startIndex, out int closeStart, out int closeEnd)
+        {
+            closeStart = -1;
+            closeEnd = -1;
+            int depth = 1;
+            int pos = startIndex;
+            while (pos < html.Length)
+            {
+                int lt = html.IndexOf('<', pos);
+                if (lt < 0) return false;
+                if (lt + 11 <= html.Length && string.Compare(html, lt, "<blockquote", 0, 11, StringComparison.OrdinalIgnoreCase) == 0)
+                {
+                    char next = lt + 11 < html.Length ? html[lt + 11] : '>';
+                    if (next == '>' || char.IsWhiteSpace(next)) depth++;
+                    pos = lt + 11;
+                    continue;
+                }
+                if (lt + 12 <= html.Length && string.Compare(html, lt, "</blockquote", 0, 12, StringComparison.OrdinalIgnoreCase) == 0)
+                {
+                    int gt = html.IndexOf('>', lt + 12);
+                    if (gt < 0) return false;
+                    depth--;
+                    if (depth == 0)
+                    {
+                        closeStart = lt;
+                        closeEnd = gt + 1;
+                        return true;
+                    }
+                    pos = gt + 1;
+                    continue;
+                }
+                pos = lt + 1;
+            }
+            return false;
+        }
+
+        private static void ResolveAlertMeta(string rawKind, out string cssKind, out string label, out string iconSvg)
+        {
+            switch (rawKind)
+            {
+                case "tip":
+                    cssKind = "tip";
+                    label = "提示";
+                    iconSvg = "<svg viewBox=\"0 0 16 16\" width=\"15\" height=\"15\" fill=\"currentColor\"><path d=\"M8 1.5a4.5 4.5 0 0 0-2.6 8.17c.38.28.6.72.6 1.19V12h4v-1.14c0-.47.22-.91.6-1.19A4.5 4.5 0 0 0 8 1.5zM6 13.5a1 1 0 0 0 1 1h2a1 1 0 0 0 1-1V13H6v.5z\"/></svg>";
+                    break;
+                case "important":
+                    cssKind = "important";
+                    label = "重要";
+                    iconSvg = "<svg viewBox=\"0 0 16 16\" width=\"15\" height=\"15\" fill=\"currentColor\"><path d=\"M0 1.75C0 .784.784 0 1.75 0h12.5C15.216 0 16 .784 16 1.75v9.5A1.75 1.75 0 0 1 14.25 13H8.06l-2.573 2.573A1.458 1.458 0 0 1 3 14.543V13H1.75A1.75 1.75 0 0 1 0 11.25zM7.25 3.5v4h1.5v-4zm0 5.5v1.5h1.5V9z\"/></svg>";
+                    break;
+                case "warning":
+                    cssKind = "warning";
+                    label = "注意";
+                    iconSvg = "<svg viewBox=\"0 0 16 16\" width=\"15\" height=\"15\" fill=\"currentColor\"><path d=\"M6.457 1.047c.659-1.234 2.427-1.234 3.086 0l6.082 11.378A1.75 1.75 0 0 1 14.082 15H1.918a1.75 1.75 0 0 1-1.543-2.575zM7.25 5v4h1.5V5zm0 5.5V12h1.5v-1.5z\"/></svg>";
+                    break;
+                case "caution":
+                case "danger":
+                case "error":
+                    cssKind = "caution";
+                    label = rawKind == "danger" ? "危险" : rawKind == "error" ? "错误" : "警告";
+                    iconSvg = "<svg viewBox=\"0 0 16 16\" width=\"15\" height=\"15\" fill=\"currentColor\"><path d=\"M4.47.22A.75.75 0 0 1 5 0h6c.2 0 .39.08.53.22l4.25 4.25c.14.14.22.33.22.53v6a.75.75 0 0 1-.22.53l-4.25 4.25a.75.75 0 0 1-.53.22H5a.75.75 0 0 1-.53-.22L.22 11.53A.75.75 0 0 1 0 11V5c0-.2.08-.39.22-.53zM7.25 4v4.5h1.5V4zm0 6v1.5h1.5V10z\"/></svg>";
+                    break;
+                case "success":
+                case "check":
+                case "done":
+                    cssKind = "tip";
+                    label = "完成";
+                    iconSvg = "<svg viewBox=\"0 0 16 16\" width=\"15\" height=\"15\" fill=\"currentColor\"><path d=\"M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0zm3.78 5.22a.75.75 0 0 0-1.06 0L7 8.94 5.28 7.22a.75.75 0 0 0-1.06 1.06l2.25 2.25a.75.75 0 0 0 1.06 0l4.25-4.25a.75.75 0 0 0 0-1.06z\"/></svg>";
+                    break;
+                case "question":
+                case "help":
+                case "faq":
+                    cssKind = "warning";
+                    label = "疑问";
+                    iconSvg = "<svg viewBox=\"0 0 16 16\" width=\"15\" height=\"15\" fill=\"currentColor\"><path d=\"M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0zm0 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2zm.25-7.5C6.5 3.5 5.5 4.5 5.5 6h1.5c0-.6.45-1.1 1.2-1.1.7 0 1.15.4 1.15.95 0 .45-.25.75-.8 1.1-.8.5-1.3 1.05-1.3 2.05v.5h1.5v-.4c0-.6.3-.95.95-1.35.75-.45 1.3-1.05 1.3-2 0-1.35-1.1-2.25-2.75-2.25z\"/></svg>";
+                    break;
+                case "failure":
+                case "fail":
+                case "missing":
+                case "bug":
+                    cssKind = "caution";
+                    label = rawKind == "bug" ? "缺陷" : "失败";
+                    iconSvg = "<svg viewBox=\"0 0 16 16\" width=\"15\" height=\"15\" fill=\"currentColor\"><path d=\"M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0zm2.78 5.22a.75.75 0 0 0-1.06 0L8 6.94 6.28 5.22a.75.75 0 0 0-1.06 1.06L6.94 8 5.22 9.72a.75.75 0 1 0 1.06 1.06L8 9.06l1.72 1.72a.75.75 0 1 0 1.06-1.06L9.06 8l1.72-1.72a.75.75 0 0 0 0-1.06z\"/></svg>";
+                    break;
+                case "abstract":
+                case "summary":
+                case "tldr":
+                case "todo":
+                case "info":
+                    cssKind = "note";
+                    label = rawKind == "todo" ? "待办" : rawKind == "info" ? "信息" : "摘要";
+                    iconSvg = "<svg viewBox=\"0 0 16 16\" width=\"15\" height=\"15\" fill=\"currentColor\"><path d=\"M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0zm-.75 4.5v1.5h1.5V4.5zm0 3V12h1.5V7.5z\"/></svg>";
+                    break;
+                case "example":
+                    cssKind = "important";
+                    label = "示例";
+                    iconSvg = "<svg viewBox=\"0 0 16 16\" width=\"15\" height=\"15\" fill=\"currentColor\"><path d=\"M2 2.5A1.5 1.5 0 0 1 3.5 1h9A1.5 1.5 0 0 1 14 2.5v11a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 13.5v-11zm2.5 2v1.5h7V4.5h-7zm0 3v1.5h7V7.5h-7zm0 3V12h5v-1.5h-5z\"/></svg>";
+                    break;
+                case "quote":
+                case "cite":
+                    cssKind = "quote";
+                    label = "引用";
+                    iconSvg = "<svg viewBox=\"0 0 16 16\" width=\"15\" height=\"15\" fill=\"currentColor\"><path d=\"M3.5 3A2.5 2.5 0 0 0 1 5.5v3A2.5 2.5 0 0 0 3.5 11H5v.5A1.5 1.5 0 0 1 3.5 13H2.75a.75.75 0 0 0 0 1.5h.75a3 3 0 0 0 3-3V5.5A2.5 2.5 0 0 0 4 3h-.5zm8 0A2.5 2.5 0 0 0 9 5.5v3A2.5 2.5 0 0 0 11.5 11H13v.5a1.5 1.5 0 0 1-1.5 1.5h-.75a.75.75 0 0 0 0 1.5h.75a3 3 0 0 0 3-3V5.5A2.5 2.5 0 0 0 12 3h-.5z\"/></svg>";
+                    break;
+                default:
+                    cssKind = "note";
+                    label = "备注";
+                    iconSvg = "<svg viewBox=\"0 0 16 16\" width=\"15\" height=\"15\" fill=\"currentColor\"><path d=\"M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0zm-.75 4.5v1.5h1.5V4.5zm0 3V12h1.5V7.5z\"/></svg>";
+                    break;
+            }
         }
 
         /// <summary>渲染失败时退回纯文本，至少还能读内容。</summary>
@@ -322,16 +470,18 @@ namespace MdViewer.Core
             return Render(markdown).BodyHtml;
         }
 
-        /// <summary>把 GFM 的 input checkbox 换成 ☐ / ☑（规范 8.3 要求用字形）。</summary>
+        /// <summary>把 GFM 的 input checkbox 换成 ☐ / ☑，附带顺序索引供阅读态交互勾选。</summary>
         public static string NormalizeTaskLists(string html)
         {
             if (string.IsNullOrEmpty(html)) return string.Empty;
+            int idx = 0;
             return Checkbox.Replace(html, match =>
             {
                 bool done = match.Value.IndexOf("checked", StringComparison.OrdinalIgnoreCase) >= 0;
+                int current = idx++;
                 return done
-                    ? "<span class=\"task-box done\">\u2611</span>"
-                    : "<span class=\"task-box todo\">\u2610</span>";
+                    ? "<span class=\"task-box done\" data-task-index=\"" + current + "\" role=\"checkbox\" aria-checked=\"true\">\u2611</span>"
+                    : "<span class=\"task-box todo\" data-task-index=\"" + current + "\" role=\"checkbox\" aria-checked=\"false\">\u2610</span>";
             });
         }
 
@@ -365,6 +515,11 @@ namespace MdViewer.Core
                 bodyClass = bodyClass.Length == 0 ? "mode-split" : bodyClass + " mode-split";
             else if (pageMode == "ir")
                 bodyClass = bodyClass.Length == 0 ? "mode-ir" : bodyClass + " mode-ir";
+
+            if (options.CjkAutoSpace)
+                bodyClass = bodyClass.Length == 0 ? "cjk-autospace" : bodyClass + " cjk-autospace";
+            if (options.CodeLineNumbers)
+                bodyClass = bodyClass.Length == 0 ? "code-line-numbers" : bodyClass + " code-line-numbers";
 
             int estimatedCap = 144 * 1024
                 + (doc.BodyHtml != null ? doc.BodyHtml.Length : 0)
@@ -461,6 +616,10 @@ namespace MdViewer.Core
                 sb.Append(" data-doc-id=\"").Append(WebUtility.HtmlEncode(options.DocId)).Append('"');
             sb.Append(" style=\"--md-font-size:").Append(fontSize.ToString(CultureInfo.InvariantCulture)).Append("px;");
             sb.Append("--content-width:").Append(widthValue).Append(';');
+            if (options.LineHeight >= 1.3 && options.LineHeight <= 2.2)
+                sb.Append("--line-height:").Append(options.LineHeight.ToString("0.00", CultureInfo.InvariantCulture)).Append(';');
+            if (options.ParagraphSpacing >= 0.5 && options.ParagraphSpacing <= 2.0)
+                sb.Append("--para-spacing:").Append(options.ParagraphSpacing.ToString("0.00", CultureInfo.InvariantCulture)).Append("em;");
 
             // 字体只在用户真的选过时才写：留空就让 css 的默认栈和「标题跟随正文」的继承规则生效。
             // style 属性用双引号包着，所以字体名一律用单引号，避免把属性截断。

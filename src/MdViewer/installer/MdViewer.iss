@@ -5,7 +5,7 @@
 ; 开始菜单与卸载列表显示中文名「Markdown 阅读器」，目录名统一用 ASCII 的 MdViewer。
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.6.0"
+  #define MyAppVersion "0.7.0"
 #endif
 
 #ifndef SourceDir

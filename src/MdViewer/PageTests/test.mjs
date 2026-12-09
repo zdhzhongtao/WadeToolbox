@@ -205,3 +205,65 @@ test('themes.json 所有 20 套主题变量完整且 monochrome 圆角带单位'
   assert.ok(newsprint);
   assert.match(newsprint.vars['--font-body'] || '', /Georgia|serif/i);
 });
+
+test('typography 消息实时更新行高段距中英留白与代码块行号', () => {
+  const dom = makePage(
+    'read',
+    '<div class="markdown-body"><p>中English混排</p><pre><code class="language-js">const a = 1;\nconst b = 2;</code></pre></div>'
+  );
+  const w = dom.window;
+  sendHostMessage(w, {
+    kind: 'typography',
+    payload: { lineHeight: 1.95, paraSpacing: 1.4, cjkAutoSpace: true, codeLineNumbers: true }
+  });
+  assert.equal(w.document.body.style.getPropertyValue('--line-height'), '1.95');
+  assert.equal(w.document.body.style.getPropertyValue('--para-spacing'), '1.40em');
+  assert.equal(w.document.body.classList.contains('cjk-autospace'), true);
+  assert.equal(w.document.body.classList.contains('code-line-numbers'), true);
+  const lines = w.document.querySelectorAll('.code-block pre code.has-lines .cl');
+  assert.equal(lines.length, 2);
+});
+
+test('超长代码块自动提供折叠按钮且任务列表可点击勾选', () => {
+  const longCode = Array.from({ length: 35 }, (_, i) => `line ${i + 1}`).join('\n');
+  const dom = makePage(
+    'read',
+    `<div class="markdown-body"><ul><li class="task-list-item"><span class="task-box todo" data-task-index="0" role="checkbox" aria-checked="false">☐</span>待办</li></ul>` +
+      `<pre><code class="language-text">${longCode}</code></pre></div>`
+  );
+  const w = dom.window;
+  const foldBtn = w.document.querySelector('.fold-btn');
+  const block = w.document.querySelector('.code-block');
+  assert.ok(foldBtn && block);
+  foldBtn.click();
+  assert.equal(block.classList.contains('folded'), true);
+
+  const box = w.document.querySelector('.task-box[data-task-index="0"]');
+  box.click();
+  assert.equal(box.classList.contains('done'), true);
+  assert.equal(box.getAttribute('aria-checked'), 'true');
+  const toggles = messages(w, 'toggleTask');
+  assert.equal(toggles.length, 1);
+  assert.equal(toggles[0].payload.index, 0);
+});
+
+test('多色标注正确渲染配色类且 v0.7.0 新增快捷键全部转发', () => {
+  const dom = makePage('read', '<div class="markdown-body"><p>这是一段用于高亮测试的正文内容</p></div>');
+  const w = dom.window;
+  sendHostMessage(w, {
+    kind: 'annotations',
+    payload: [{ id: 'n1', start: 2, end: 6, quote: '一段用于', kind: 'highlight', note: '', color: 'green' }]
+  });
+  const mark = w.document.querySelector('mark.annot');
+  assert.ok(mark);
+  assert.equal(mark.classList.contains('annot-c-green'), true);
+
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'p', ctrlKey: true, shiftKey: true, bubbles: true }));
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 't', ctrlKey: true, shiftKey: true, bubbles: true }));
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: '/', ctrlKey: true, bubbles: true }));
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'p', altKey: true, bubbles: true }));
+
+  const actions = messages(w, 'shortcut').map((m) => m.payload);
+  assert.deepEqual(actions, ['quickSwitch', 'commandPalette', 'reopenTab', 'shortcutsHelp', 'pinWindow']);
+});

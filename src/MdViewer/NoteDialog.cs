@@ -19,9 +19,9 @@ namespace MdViewer
             get { return (_box.Text ?? string.Empty).Trim(); }
         }
 
-        public NoteDialog(string quote)
+        public NoteDialog(string quote, string initialNote = null, string title = null)
         {
-            Title = "添加批注";
+            Title = string.IsNullOrWhiteSpace(title) ? "添加批注" : title;
             Width = 520;
             Height = 320;
             MinWidth = 380;
@@ -131,6 +131,12 @@ namespace MdViewer
                     DialogResult = true;
                 }
             };
+            if (!string.IsNullOrEmpty(initialNote))
+            {
+                _box.Text = initialNote;
+                _box.CaretIndex = _box.Text.Length;
+                ok.IsEnabled = NoteText.Length > 0;
+            }
             root.Children.Add(_box);
 
             Content = root;

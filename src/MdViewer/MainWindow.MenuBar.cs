@@ -11,7 +11,10 @@ namespace MdViewer
         // ── 文件 ──
         private void MenuNewDoc_Click(object sender, RoutedEventArgs e) => _ = NewDocumentAsync();
         private void MenuOpen_Click(object sender, RoutedEventArgs e) => Open_Click(sender, e);
+        private void MenuOpenFolder_Click(object sender, RoutedEventArgs e) => PickFolder();
+        private void MenuQuickSwitch_Click(object sender, RoutedEventArgs e) => OpenPalette(string.Empty);
         private void MenuRecent_Click(object sender, RoutedEventArgs e) => Recent_Click(sender, e);
+        private void MenuReopenTab_Click(object sender, RoutedEventArgs e) => _ = ReopenLastClosedTabAsync();
         private void MenuSave_Click(object sender, RoutedEventArgs e) => _ = SaveAsync(false);
         private void MenuSaveAs_Click(object sender, RoutedEventArgs e) => _ = SaveAsync(true);
         private void MenuBack_Click(object sender, RoutedEventArgs e) => Back_Click(sender, e);
@@ -27,9 +30,11 @@ namespace MdViewer
         private void MenuFind_Click(object sender, RoutedEventArgs e) => ShowFindBar();
 
         // ── 视图 ──
+        private void MenuAppearance_Click(object sender, RoutedEventArgs e) => OpenAppearancePopup();
         private void MenuToc_Click(object sender, RoutedEventArgs e) => HandleShortcut("toc");
         private void MenuWide_Click(object sender, RoutedEventArgs e) => HandleShortcut("wide");
         private void MenuZen_Click(object sender, RoutedEventArgs e) => HandleShortcut("zen");
+        private void MenuPin_Click(object sender, RoutedEventArgs e) => ToggleTopmost();
         private void MenuFontUp_Click(object sender, RoutedEventArgs e) => HandleShortcut("fontUp");
         private void MenuFontDown_Click(object sender, RoutedEventArgs e) => HandleShortcut("fontDown");
         private void MenuFontReset_Click(object sender, RoutedEventArgs e) => HandleShortcut("fontReset");
@@ -62,11 +67,13 @@ namespace MdViewer
         }
 
         // ── 导出 ──
-        private void MenuExportPdf_Click(object sender, RoutedEventArgs e) => ExportPdf_Click(sender, e);
-        private void MenuExportPng_Click(object sender, RoutedEventArgs e) => ExportPng_Click(sender, e);
-        private void MenuExportHtml_Click(object sender, RoutedEventArgs e) => ExportHtml_Click(sender, e);
+        private void MenuExportPdf_Click(object sender, RoutedEventArgs e) => ExportPdf_Click(null, e);
+        private void MenuExportPng_Click(object sender, RoutedEventArgs e) => ExportPng_Click(null, e);
+        private void MenuExportHtml_Click(object sender, RoutedEventArgs e) => ExportHtml_Click(null, e);
+        private void MenuExportNotes_Click(object sender, RoutedEventArgs e) => ExportNotesMarkdown();
 
         // ── 工具 ──
+        private void MenuCommandPalette_Click(object sender, RoutedEventArgs e) => OpenPalette(">");
         private void MenuSpeak_Click(object sender, RoutedEventArgs e) => ToggleSpeak();
         private void MenuBookmark_Click(object sender, RoutedEventArgs e) => AddBookmark();
         private void MenuTheme_Click(object sender, RoutedEventArgs e) => OpenThemePopup();
@@ -101,6 +108,7 @@ namespace MdViewer
             }
         }
 
+        private void MenuShortcuts_Click(object sender, RoutedEventArgs e) => OpenShortcutsPopup();
         private void MenuAbout_Click(object sender, RoutedEventArgs e) => ShowAbout();
     }
 }

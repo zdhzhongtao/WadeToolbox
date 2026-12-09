@@ -65,8 +65,40 @@ namespace MdViewer
             ApplyTocFilter();
         }
 
+        private readonly HashSet<string> _collapsedTocIds = new HashSet<string>(StringComparer.Ordinal);
+
+        private void TocToggleCollapse_Click(object sender, RoutedEventArgs e)
+        {
+            e.Handled = true;
+            var btn = sender as FrameworkElement;
+            var row = btn == null ? null : btn.DataContext as TocRow;
+            if (row == null || string.IsNullOrEmpty(row.Id) || !row.HasChildren) return;
+
+            if (_collapsedTocIds.Contains(row.Id)) _collapsedTocIds.Remove(row.Id);
+            else _collapsedTocIds.Add(row.Id);
+            ApplyTocFilter();
+        }
+
+        private void TocExpandAll_Click(object sender, RoutedEventArgs e)
+        {
+            if (_collapsedTocIds.Count == 0) return;
+            _collapsedTocIds.Clear();
+            ApplyTocFilter();
+        }
+
+        private void TocCollapseAll_Click(object sender, RoutedEventArgs e)
+        {
+            if (_tocRows == null) return;
+            foreach (var row in _tocRows)
+            {
+                if (row != null && row.HasChildren && !string.IsNullOrEmpty(row.Id))
+                    _collapsedTocIds.Add(row.Id);
+            }
+            ApplyTocFilter();
+        }
+
         /// <summary>
-        /// 目录里敲关键字只留匹配项。长文档一章几十个小节时，靠滚动找标题太费劲。
+        /// 目录里敲关键字只留匹配项；无关键字时按父子层级应用折叠状态。
         /// 过滤只改显示，不动正文；清空就还原全部。
         /// </summary>
         private void ApplyTocFilter()
@@ -77,7 +109,20 @@ namespace MdViewer
 
             if (keyword.Length == 0)
             {
-                _tocView = _tocRows;
+                var visible = new List<TocRow>(_tocRows.Count);
+                int hideDeeperThan = int.MaxValue;
+                foreach (var row in _tocRows)
+                {
+                    if (row == null) continue;
+                    if (row.Level > hideDeeperThan) continue;
+                    hideDeeperThan = int.MaxValue;
+                    bool collapsed = row.HasChildren && !string.IsNullOrEmpty(row.Id) && _collapsedTocIds.Contains(row.Id);
+                    row.IsCollapsed = collapsed;
+                    row.ExpandGlyph = collapsed ? "▸" : "▾";
+                    visible.Add(row);
+                    if (collapsed) hideDeeperThan = row.Level;
+                }
+                _tocView = visible;
             }
             else
             {

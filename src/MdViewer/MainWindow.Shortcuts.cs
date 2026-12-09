@@ -24,6 +24,21 @@ namespace MdViewer
                 case "newDoc":
                     _ = NewDocumentAsync();
                     return true;
+                case "quickSwitch":
+                    OpenPalette(string.Empty);
+                    return true;
+                case "commandPalette":
+                    OpenPalette(">");
+                    return true;
+                case "reopenTab":
+                    _ = ReopenLastClosedTabAsync();
+                    return true;
+                case "shortcutsHelp":
+                    OpenShortcutsPopup();
+                    return true;
+                case "pinWindow":
+                    ToggleTopmost();
+                    return true;
                 case "closeTab":
                     _ = CloseCurrentTabAsync();
                     return true;
@@ -102,6 +117,7 @@ namespace MdViewer
                     _ = SaveAsync(false);
                     return true;
                 case "escape":
+                    if (CloseOpenAuxPopups()) return true;
                     if (FindBar.Visibility == Visibility.Visible)
                     {
                         HideFindBar();
@@ -139,6 +155,8 @@ namespace MdViewer
             {
                 switch (key)
                 {
+                    case Key.P: return "commandPalette";
+                    case Key.T: return "reopenTab";
                     case Key.E: return "editor";
                     case Key.D: return "theme";
                     case Key.W: return "wide";
@@ -157,6 +175,8 @@ namespace MdViewer
                 switch (key)
                 {
                     case Key.N: return "newDoc";
+                    case Key.K: return "quickSwitch";
+                    case Key.OemQuestion: return "shortcutsHelp";
                     case Key.W: return "closeTab";
                     case Key.Tab: return "nextTab";
                     case Key.O: return "open";
@@ -188,6 +208,7 @@ namespace MdViewer
             if (key == Key.F11) return "zen";
             if (key == Key.F5) return "reload";
             if (key == Key.Escape) return "escape";
+            if (alt && !ctrl && key == Key.P) return "pinWindow";
             if (alt && !ctrl && key == Key.Left) return "back";
             if (alt && !ctrl && key == Key.Right) return "forward";
             return null;

@@ -513,7 +513,7 @@ namespace MdViewer
                     : null;
                 if (first != null && !string.IsNullOrEmpty(first.Path))
                 {
-                    OpenFile(first.Path, true);
+                    _ = OpenFolderSearchResultAsync(first);
                     e.Handled = true;
                 }
             }
@@ -530,7 +530,7 @@ namespace MdViewer
             var hit = FolderSearchList.SelectedItem as FolderSearchResult;
             if (hit == null || string.IsNullOrEmpty(hit.Path)) return;
             e.Handled = true;
-            OpenFile(hit.Path, true);
+            _ = OpenFolderSearchResultAsync(hit);
         }
 
         private void FolderSearchList_KeyDown(object sender, KeyEventArgs e)
@@ -540,7 +540,7 @@ namespace MdViewer
                 var hit = FolderSearchList.SelectedItem as FolderSearchResult;
                 if (hit != null && !string.IsNullOrEmpty(hit.Path))
                 {
-                    OpenFile(hit.Path, true);
+                    _ = OpenFolderSearchResultAsync(hit);
                     e.Handled = true;
                 }
             }
@@ -549,6 +549,23 @@ namespace MdViewer
                 FolderSearchBox.Text = string.Empty;
                 FolderSearchBox.Focus();
                 e.Handled = true;
+            }
+        }
+
+        /// <summary>打开文件夹检索命中文档后，自动唤起页内查找定位到首个命中词。</summary>
+        private async Task OpenFolderSearchResultAsync(FolderSearchResult hit)
+        {
+            if (hit == null || string.IsNullOrEmpty(hit.Path)) return;
+            string query = FolderSearchBox != null ? (FolderSearchBox.Text ?? string.Empty).Trim() : string.Empty;
+            await OpenFileAsync(hit.Path, true);
+            if (!string.IsNullOrEmpty(query) && _webReady)
+            {
+                await Task.Delay(260);
+                FindBar.Visibility = Visibility.Visible;
+                _suppressFind = true;
+                FindBox.Text = query;
+                _suppressFind = false;
+                StartFind();
             }
         }
 

@@ -90,7 +90,7 @@ namespace MdViewer
         /// <summary>文件被写入：防抖，等写入方彻底写完再读一次。</summary>
         private void OnSourceTouched(object sender, FileSystemEventArgs e)
         {
-            if (!App.Settings.AutoReload) return;
+            if (!App.Settings.AutoReload || _suppressSelfTaskWatch) return;
 
             Dispatcher.BeginInvoke(new Action(() =>
             {
@@ -215,7 +215,8 @@ namespace MdViewer
             }
 
             bool needLines = _currentMode == ModeSplit;
-            RenderedMarkdown prepared = await Task.Run(() => MarkdownRenderer.Render(text, needLines));
+            int tocLevel = App.Settings.TocMaxLevel;
+            RenderedMarkdown prepared = await Task.Run(() => MarkdownRenderer.Render(text, needLines, tocLevel));
             if (seq != _openSeq) return;
 
             _currentText = text;
@@ -376,6 +377,7 @@ namespace MdViewer
             PostToPage("fontSize", App.Settings.FontSize.ToString());
             PostFontsToPage();
             PostWidthToPage();
+            PostTypographyToPage();
         }
 
         private void Settings_Click(object sender, RoutedEventArgs e)
@@ -396,6 +398,8 @@ namespace MdViewer
             double beforeWidth = App.Settings.MaxContentWidth;
             bool beforeWide = App.Settings.WideMode;
             bool beforeWatch = App.Settings.AutoReload;
+            string beforeSkin = App.Settings.SkinFile ?? string.Empty;
+            int beforeTocLevel = App.Settings.TocMaxLevel;
 
             var dialog = new SettingsWindow { Owner = this };
             if (!string.IsNullOrEmpty(section)) dialog.RequestSection(section);
@@ -407,6 +411,8 @@ namespace MdViewer
             bool layoutChanged = beforeFont != App.Settings.FontSize ||
                                  beforeWide != App.Settings.WideMode ||
                                  Math.Abs(beforeWidth - App.Settings.MaxContentWidth) > 0.5;
+            bool skinOrTocChanged = !string.Equals(beforeSkin, App.Settings.SkinFile ?? string.Empty, StringComparison.OrdinalIgnoreCase)
+                                    || beforeTocLevel != App.Settings.TocMaxLevel;
 
             if (themeChanged)
             {
@@ -420,13 +426,16 @@ namespace MdViewer
                 PostWidthToPage();
             }
 
+            if (_webReady) PostTypographyToPage();
+
             if (beforeWatch != App.Settings.AutoReload)
             {
                 SyncWatchForEdit();
             }
 
-            if (dialog.NeedsRerender && _webReady)
+            if ((dialog.NeedsRerender || skinOrTocChanged) && _webReady)
             {
+                _skinCacheKey = null;
                 _restorePending = App.Settings.RememberScroll;
                 Render();
             }

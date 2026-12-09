@@ -102,11 +102,11 @@ namespace MdViewer
             if (delta == 0) return;
 
             int size = App.Settings.FontSize + delta;
-            if (size < 14) size = 14;
-            if (size > 22) size = 22;
+            if (size < 12) size = 12;
+            if (size > 32) size = 32;
             if (size == App.Settings.FontSize)
             {
-                StatusRight.Text = "字号已经在边界上（14~22）";
+                StatusRight.Text = "字号已经在边界上（12~32）";
                 return;
             }
 
@@ -142,6 +142,7 @@ namespace MdViewer
 
             ThemePopup.IsOpen = false;
             ApplyThemeChoice(row.Id);
+            SyncAppearanceControls();
         }
 
         /// <summary>
@@ -253,7 +254,7 @@ namespace MdViewer
                 var options = _web.Core.Environment.CreateFindOptions();
                 options.FindTerm = term;
                 options.ShouldHighlightAllMatches = true;
-                options.IsCaseSensitive = false;
+                options.IsCaseSensitive = FindCaseToggle != null && FindCaseToggle.IsChecked == true;
                 options.SuppressDefaultFindDialog = true;
                 await find.StartAsync(options);
             }
@@ -298,6 +299,11 @@ namespace MdViewer
             if (!_webReady || !_web.IsReady) return;
             try { _web.Core.Find.FindPrevious(); UpdateFindLabel(); }
             catch (Exception ex) { Log.Error("上一个失败", ex); }
+        }
+
+        private void FindCaseToggle_Click(object sender, RoutedEventArgs e)
+        {
+            if (!string.IsNullOrEmpty(FindBox.Text)) StartFind();
         }
 
         private void FindClose_Click(object sender, RoutedEventArgs e)

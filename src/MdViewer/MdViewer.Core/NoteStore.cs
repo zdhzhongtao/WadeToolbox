@@ -28,6 +28,9 @@ namespace MdViewer.Core
         /// <summary>批注内容（Kind=highlight 时为空）。</summary>
         public string Note { get; set; } = string.Empty;
 
+        /// <summary>高亮配色：yellow（默认）/ green / blue / pink / underline。</summary>
+        public string Color { get; set; } = "yellow";
+
         public string Created { get; set; } = DateTimeOffset.Now.ToString("o");
     }
 
@@ -202,6 +205,127 @@ namespace MdViewer.Core
             return book.Annotations.RemoveAll(item => item != null && string.Equals(item.Id, id, StringComparison.Ordinal)) > 0;
         }
 
+        public static string NormalizeColor(string color)
+        {
+            string c = (color ?? string.Empty).Trim().ToLowerInvariant();
+            switch (c)
+            {
+                case "green":
+                case "blue":
+                case "pink":
+                case "underline":
+                    return c;
+                default:
+                    return "yellow";
+            }
+        }
+
+        /// <summary>修改已有标注的批注内容或配色。</summary>
+        public static bool UpdateAnnotation(NoteBook book, string id, string note, string color = null)
+        {
+            if (book == null || book.Annotations == null || string.IsNullOrEmpty(id)) return false;
+            foreach (var item in book.Annotations)
+            {
+                if (item == null || !string.Equals(item.Id, id, StringComparison.Ordinal)) continue;
+                if (note != null)
+                {
+                    string trimmed = note.Trim();
+                    item.Note = trimmed;
+                    item.Kind = trimmed.Length > 0 ? "note" : "highlight";
+                }
+                if (!string.IsNullOrWhiteSpace(color))
+                {
+                    item.Color = NormalizeColor(color);
+                }
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// 将单篇或全部文档的书签与标注导出为结构化 Markdown。
+        /// <paramref name="pathFilter"/> 为空时导出笔记库里的全部文档（按文档分组）。
+        /// </summary>
+        public static string ExportToMarkdown(NoteBook book, string pathFilter = null)
+        {
+            var sb = new System.Text.StringBuilder();
+            if (book == null) return string.Empty;
+
+            var paths = new List<string>();
+            if (!string.IsNullOrWhiteSpace(pathFilter))
+            {
+                paths.Add(pathFilter);
+            }
+            else
+            {
+                paths = PathsIn(book);
+            }
+
+            if (paths.Count == 0) return string.Empty;
+
+            bool multi = string.IsNullOrWhiteSpace(pathFilter);
+            if (multi)
+            {
+                sb.AppendLine("# 阅读笔记与摘录汇总");
+                sb.AppendLine();
+                sb.AppendLine("> 导出时间：" + DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm"));
+                sb.AppendLine();
+            }
+
+            int exportedDocs = 0;
+            foreach (string docPath in paths)
+            {
+                var bookmarks = BookmarksFor(book, docPath);
+                var annotations = AnnotationsFor(book, docPath);
+                if (bookmarks.Count == 0 && annotations.Count == 0) continue;
+
+                exportedDocs++;
+                string docName = System.IO.Path.GetFileName(docPath);
+                if (string.IsNullOrWhiteSpace(docName)) docName = docPath;
+
+                sb.AppendLine((multi ? "## " : "# ") + docName + " — 笔记与摘录");
+                sb.AppendLine();
+                sb.AppendLine("- 来源路径：`" + docPath + "`");
+                sb.AppendLine("- 统计：" + annotations.Count + " 条标注 · " + bookmarks.Count + " 个书签");
+                sb.AppendLine();
+
+                if (annotations.Count > 0)
+                {
+                    sb.AppendLine(multi ? "### 摘录与批注" : "## 摘录与批注");
+                    sb.AppendLine();
+                    foreach (var item in annotations)
+                    {
+                        string quote = (item.Quote ?? string.Empty).Replace("\r\n", "\n").Replace('\r', '\n').Trim();
+                        foreach (string qLine in quote.Split('\n'))
+                            sb.AppendLine("> " + qLine);
+                        if (!string.IsNullOrWhiteSpace(item.Note))
+                        {
+                            sb.AppendLine();
+                            sb.AppendLine("**批注**：" + item.Note.Trim());
+                        }
+                        sb.AppendLine();
+                    }
+                }
+
+                if (bookmarks.Count > 0)
+                {
+                    sb.AppendLine(multi ? "### 书签" : "## 书签");
+                    sb.AppendLine();
+                    foreach (var bm in bookmarks)
+                    {
+                        string pct = Math.Round(bm.ScrollRatio * 100).ToString("0") + "%";
+                        sb.Append("- **" + (string.IsNullOrWhiteSpace(bm.Label) ? "书签" : bm.Label.Trim()) + "**");
+                        sb.Append("（进度 " + pct + "）");
+                        if (!string.IsNullOrWhiteSpace(bm.Note)) sb.Append(" — " + bm.Note.Trim());
+                        sb.AppendLine();
+                    }
+                    sb.AppendLine();
+                }
+            }
+
+            return exportedDocs == 0 ? string.Empty : sb.ToString();
+        }
+
         public static bool RemoveBookmark(NoteBook book, string id)
         {
             if (book == null || book.Bookmarks == null || string.IsNullOrEmpty(id)) return false;
@@ -224,7 +348,8 @@ namespace MdViewer.Core
                         end = item.End,
                         quote = item.Quote,
                         kind = item.Kind,
-                        note = item.Note
+                        note = item.Note,
+                        color = NormalizeColor(item.Color)
                     });
                 }
             }

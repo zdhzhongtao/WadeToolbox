@@ -168,8 +168,8 @@ namespace MdViewer
         {
             const int VK_O = 0x4F, VK_P = 0x50, VK_F = 0x46, VK_E = 0x45, VK_T = 0x54;
             const int VK_D = 0x44, VK_W = 0x57, VK_R = 0x52, VK_B = 0x42, VK_S = 0x53;
-            const int VK_M = 0x4D, VK_N = 0x4E, VK_C = 0x43, VK_TAB = 0x09;
-            const int VK_OEM_COMMA = 0xBC, VK_OEM_PLUS = 0xBB, VK_OEM_MINUS = 0xBD, VK_0 = 0x30;
+            const int VK_M = 0x4D, VK_N = 0x4E, VK_C = 0x43, VK_K = 0x4B, VK_TAB = 0x09;
+            const int VK_OEM_COMMA = 0xBC, VK_OEM_PLUS = 0xBB, VK_OEM_MINUS = 0xBD, VK_OEM_2 = 0xBF, VK_0 = 0x30;
             const int VK_F5 = 0x74, VK_F11 = 0x7A, VK_LEFT = 0x25, VK_RIGHT = 0x27;
 
             // 必须校验 !alt，防止误拦截国际键盘的 AltGr（Ctrl+Alt）组合字符
@@ -177,6 +177,8 @@ namespace MdViewer
             {
                 switch (vk)
                 {
+                    case VK_P: return "commandPalette";
+                    case VK_T: return "reopenTab";
                     case VK_E: return "editor";
                     case VK_D: return "theme";
                     case VK_W: return "wide";
@@ -195,6 +197,8 @@ namespace MdViewer
                 switch (vk)
                 {
                     case VK_N: return "newDoc";
+                    case VK_K: return "quickSwitch";
+                    case VK_OEM_2: return "shortcutsHelp";
                     case VK_W: return "closeTab";
                     case VK_TAB: return "nextTab";
                     case VK_O: return "open";
@@ -218,6 +222,7 @@ namespace MdViewer
             // Esc 不在低级钩子里抢（避免在 WPF 控件与输入法候选框下双触发）；由 WPF PreviewKeyDown 与页面分别处理
             if (vk == VK_F11) return "zen";
             if (vk == VK_F5) return "reload";
+            if (alt && !ctrl && vk == VK_P) return "pinWindow";
             if (alt && !ctrl && vk == VK_LEFT) return "back";
             if (alt && !ctrl && vk == VK_RIGHT) return "forward";
             return null;

@@ -44,6 +44,12 @@ namespace MdViewer.Core
 
         public static HeadingScan Process(string html)
         {
+            return Process(html, TocMaxLevel);
+        }
+
+        public static HeadingScan Process(string html, int maxLevel)
+        {
+            int limit = maxLevel < 1 ? 1 : (maxLevel > 6 ? 6 : maxLevel);
             var result = new HeadingScan { Html = html ?? string.Empty, Toc = new List<TocItem>() };
             if (string.IsNullOrEmpty(html)) return result;
 
@@ -74,7 +80,7 @@ namespace MdViewer.Core
                 // 点第二条目录永远跳不过去。
                 attrs = SetId(attrs, id);
 
-                if (level <= TocMaxLevel)
+                if (level <= limit)
                 {
                     string text = plainText ?? HtmlSanitizer.ToPlainText(inner);
                     if (text.Length == 0) text = "（无标题）";

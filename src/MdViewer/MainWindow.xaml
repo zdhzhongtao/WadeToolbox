@@ -75,16 +75,25 @@
             </DataTemplate.Triggers>
         </DataTemplate>
 
-        <!-- 笔记面板的一行：标题 + 细节 + 右侧无框删除图标 -->
+        <!-- 笔记面板的一行：左侧色条 + 标题 + 细节 + 右侧编辑/删除图标 -->
         <DataTemplate x:Key="NoteRowTemplate">
             <DockPanel Margin="0,2" Background="Transparent">
-                <Button DockPanel.Dock="Right" Width="22" Height="22" Padding="0"
-                        Margin="4,0,0,0" VerticalAlignment="Center"
-                        Style="{StaticResource FlatIconButton}" ToolTip="删除这条记录"
-                        Click="NoteRowDelete_Click">
-                    <Path Style="{StaticResource StatusIconPath}"
-                          Data="M5,5 L11,11 M11,5 L5,11" />
-                </Button>
+                <Border DockPanel.Dock="Left" Width="3" CornerRadius="1.5" Margin="0,2,7,2"
+                        Background="{Binding ColorBrush}" Visibility="{Binding ColorVisibility}" />
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,0,0">
+                    <Button Width="22" Height="22" Padding="0"
+                            Style="{StaticResource FlatIconButton}" ToolTip="编辑批注"
+                            Visibility="{Binding EditVisibility}" Click="NoteRowEdit_Click">
+                        <Path Style="{StaticResource StatusIconPath}"
+                              Data="M11.2,3.2 L12.8,4.8 L6,11.6 L3.6,12.4 L4.4,10 Z" />
+                    </Button>
+                    <Button Width="22" Height="22" Padding="0" Margin="1,0,0,0"
+                            Style="{StaticResource FlatIconButton}" ToolTip="删除这条记录"
+                            Click="NoteRowDelete_Click">
+                        <Path Style="{StaticResource StatusIconPath}"
+                              Data="M5,5 L11,11 M11,5 L5,11" />
+                    </Button>
+                </StackPanel>
                 <StackPanel>
                     <TextBlock Text="{Binding Title}" FontSize="12.5" TextTrimming="CharacterEllipsis"
                                Foreground="{DynamicResource ThemeTextPrimary}" />
@@ -93,6 +102,29 @@
                                Foreground="{DynamicResource ThemeTextMuted}" />
                 </StackPanel>
             </DockPanel>
+        </DataTemplate>
+
+        <!-- 命令面板候选项模板 -->
+        <DataTemplate x:Key="PaletteItemTemplate">
+            <Grid Margin="2,2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="Medium"
+                               Foreground="{DynamicResource ThemeTextPrimary}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Subtitle}" FontSize="11" Margin="0,1,0,0"
+                               Foreground="{DynamicResource ThemeTextMuted}" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <Border Grid.Column="1" VerticalAlignment="Center" Margin="10,0,0,0"
+                        CornerRadius="4" Padding="6,2"
+                        Visibility="{Binding BadgeVisibility}"
+                        Background="{DynamicResource ThemeHoverBg}">
+                    <TextBlock Text="{Binding Badge}" FontSize="10.5"
+                               Foreground="{DynamicResource ThemeTextSecondary}" />
+                </Border>
+            </Grid>
         </DataTemplate>
 
         <!-- 文件树：文件夹在前、文件在后，双击打开 -->
@@ -233,6 +265,8 @@
                     <MenuItem Header="文件" Style="{StaticResource MenuBarItem}">
                         <MenuItem Header="新建文档" InputGestureText="Ctrl+N" Click="MenuNewDoc_Click" />
                         <MenuItem Header="打开…" InputGestureText="Ctrl+O" Click="MenuOpen_Click" />
+                        <MenuItem Header="打开文件夹（书库）…" Click="MenuOpenFolder_Click" />
+                        <MenuItem Header="快速切换文档…" InputGestureText="Ctrl+K" Click="MenuQuickSwitch_Click" />
                         <MenuItem Header="最近打开" InputGestureText="Ctrl+E" Click="MenuRecent_Click" />
                         <Separator />
                         <MenuItem x:Name="SaveMenuItem" Header="保存" InputGestureText="Ctrl+S" Click="MenuSave_Click" />
@@ -241,6 +275,7 @@
                         <MenuItem x:Name="BackMenuItem" Header="上一份" InputGestureText="Alt+←" Click="MenuBack_Click" />
                         <MenuItem x:Name="ForwardMenuItem" Header="下一份" InputGestureText="Alt+→" Click="MenuForward_Click" />
                         <Separator />
+                        <MenuItem Header="重新打开关闭的标签" InputGestureText="Ctrl+Shift+T" Click="MenuReopenTab_Click" />
                         <MenuItem Header="关闭当前标签" InputGestureText="Ctrl+W" Click="MenuCloseTab_Click" />
                         <MenuItem Header="退出" InputGestureText="Alt+F4" Click="MenuExit_Click" />
                     </MenuItem>
@@ -254,11 +289,15 @@
                         <MenuItem Header="查找" InputGestureText="Ctrl+F" Click="MenuFind_Click" />
                     </MenuItem>
                     <MenuItem Header="视图" Style="{StaticResource MenuBarItem}">
+                        <MenuItem Header="阅读外观 Aa…" Click="MenuAppearance_Click" />
+                        <Separator />
                         <MenuItem x:Name="TocMenuItem" Header="侧栏" InputGestureText="Ctrl+T"
                                   IsCheckable="True" Click="MenuToc_Click" />
                         <MenuItem x:Name="WideMenuItem" Header="宽屏" InputGestureText="Ctrl+Shift+W"
                                   IsCheckable="True" Click="MenuWide_Click" />
                         <MenuItem Header="无干扰" InputGestureText="F11" Click="MenuZen_Click" />
+                        <MenuItem x:Name="PinMenuItem" Header="窗口置顶" InputGestureText="Alt+P"
+                                  IsCheckable="True" Click="MenuPin_Click" />
                         <Separator />
                         <MenuItem Header="字号增大" InputGestureText="Ctrl+加号" Click="MenuFontUp_Click" />
                         <MenuItem Header="字号减小" InputGestureText="Ctrl+减号" Click="MenuFontDown_Click" />
@@ -275,8 +314,12 @@
                         <MenuItem Header="导出 PDF" InputGestureText="Ctrl+P" Click="MenuExportPdf_Click" />
                         <MenuItem Header="导出长图（PNG）" InputGestureText="Ctrl+Shift+S" Click="MenuExportPng_Click" />
                         <MenuItem Header="导出 HTML" Click="MenuExportHtml_Click" />
+                        <Separator />
+                        <MenuItem Header="导出笔记为 Markdown" Click="MenuExportNotes_Click" />
                     </MenuItem>
                     <MenuItem x:Name="ToolsMenuItem" Header="工具" Style="{StaticResource MenuBarItem}">
+                        <MenuItem Header="命令面板…" InputGestureText="Ctrl+Shift+P" Click="MenuCommandPalette_Click" />
+                        <Separator />
                         <MenuItem x:Name="SpeakMenuItem" Header="朗读" InputGestureText="Ctrl+Shift+R" Click="MenuSpeak_Click" />
                         <MenuItem Header="书签" InputGestureText="Ctrl+Shift+B" Click="MenuBookmark_Click" />
                         <Separator />
@@ -287,6 +330,7 @@
                         <MenuItem Header="设置…" InputGestureText="Ctrl+," Click="MenuSettings_Click" />
                     </MenuItem>
                     <MenuItem Header="帮助" Style="{StaticResource MenuBarItem}">
+                        <MenuItem Header="快捷键速查" InputGestureText="Ctrl+/" Click="MenuShortcuts_Click" />
                         <MenuItem Header="使用文档（HTML）" Click="MenuHelpDoc_Click" />
                         <MenuItem Header="关于 Markdown 阅读器" Click="MenuAbout_Click" />
                     </MenuItem>
@@ -319,6 +363,12 @@
                     <Button x:Name="UpdateBadge" Style="{StaticResource BadgeButton}" Visibility="Collapsed"
                             Click="UpdateBadge_Click" ToolTip="有新版本可用，点这里查看">
                         <TextBlock x:Name="UpdateBadgeText" Text="有新版本" />
+                    </Button>
+                    <Button x:Name="PinButton" Style="{StaticResource WindowCaptionButton}" Width="36"
+                            Click="PinButton_Click" ToolTip="置顶窗口 (Alt+P)"
+                            AutomationProperties.Name="置顶窗口">
+                        <Path Style="{StaticResource IconPath}" Width="13" Height="13"
+                              Data="M5.5,2.5 H10.5 L9.8,7.2 L12,9.2 H4 L6.2,7.2 Z M8,9.2 V13.8" />
                     </Button>
                     <Button x:Name="MinButton" Style="{StaticResource WindowCaptionButton}"
                             Click="MinButton_Click" ToolTip="最小化">
@@ -362,8 +412,14 @@
                 <TextBox x:Name="FindBox" Width="280" Style="{StaticResource SearchTextBox}"
                          Tag="在文档中查找…"
                          TextChanged="FindBox_TextChanged" KeyDown="FindBox_KeyDown" />
+                <ToggleButton x:Name="FindCaseToggle" Style="{StaticResource StatusIconToggle}"
+                              Width="28" Height="24" Margin="6,0,0,0" Click="FindCaseToggle_Click"
+                              ToolTip="区分大小写" AutomationProperties.Name="区分大小写">
+                    <TextBlock Text="Aa" FontSize="11.5" FontWeight="SemiBold"
+                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                </ToggleButton>
                 <TextBlock x:Name="FindLabel" Text="0/0" Style="{StaticResource MutedText}"
-                           VerticalAlignment="Center" Margin="10,0,6,0" MinWidth="42" TextAlignment="Center" />
+                           VerticalAlignment="Center" Margin="8,0,6,0" MinWidth="42" TextAlignment="Center" />
                 <Button Style="{StaticResource FlatIconButton}" Click="FindPrev_Click"
                         ToolTip="上一个 (Shift+Enter)" AutomationProperties.Name="上一个">
                     <Path Style="{StaticResource StatusIconPath}" Data="M4,10 L8,6 L12,10" />
@@ -426,13 +482,30 @@
                     <!-- 三种面板叠在一起，用可见性切换 -->
                     <Grid Margin="6,0,6,8">
 
-                        <!-- 大纲 -->
+                        <!-- 大纲（支持父子折叠 + 全部展开/折叠） -->
                         <DockPanel x:Name="TocBody">
-                            <TextBox x:Name="TocFilterBox" DockPanel.Dock="Top" Margin="1,0,1,6"
-                                     Style="{StaticResource SearchTextBox}" Tag="过滤标题…"
-                                     TextChanged="TocFilter_TextChanged"
-                                     KeyDown="TocFilter_KeyDown"
-                                     ToolTip="敲几个字过滤标题，回车跳到第一条，Esc 清空" />
+                            <Grid DockPanel.Dock="Top" Margin="1,0,1,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="TocFilterBox" Grid.Column="0"
+                                         Style="{StaticResource SearchTextBox}" Tag="过滤标题…"
+                                         TextChanged="TocFilter_TextChanged"
+                                         KeyDown="TocFilter_KeyDown"
+                                         ToolTip="敲几个字过滤标题，回车跳到第一条，Esc 清空" />
+                                <Button Grid.Column="1" Style="{StaticResource FlatIconButton}" Margin="3,0,0,0"
+                                        Click="TocExpandAll_Click" ToolTip="全部展开大纲" AutomationProperties.Name="全部展开">
+                                    <Path Style="{StaticResource StatusIconPath}"
+                                          Data="M4,5.5 L8,9.5 L12,5.5 M4,10 L8,14 L12,10" />
+                                </Button>
+                                <Button Grid.Column="2" Style="{StaticResource FlatIconButton}" Margin="1,0,0,0"
+                                        Click="TocCollapseAll_Click" ToolTip="全部折叠大纲" AutomationProperties.Name="全部折叠">
+                                    <Path Style="{StaticResource StatusIconPath}"
+                                          Data="M4,10.5 L8,6.5 L12,10.5 M4,6 L8,2 L12,6" />
+                                </Button>
+                            </Grid>
 
                             <ListBox x:Name="TocList"
                                      SelectionChanged="TocList_SelectionChanged"
@@ -440,9 +513,19 @@
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
-                                        <TextBlock Text="{Binding Text}" FontSize="{Binding FontSize}"
-                                                   Margin="{Binding Indent}" TextTrimming="CharacterEllipsis"
-                                                   ToolTip="{Binding Text}" />
+                                        <DockPanel Margin="{Binding Indent}">
+                                            <Button DockPanel.Dock="Left" Width="16" Height="18" Padding="0" Margin="0,0,2,0"
+                                                    Style="{StaticResource FlatIconButton}"
+                                                    Visibility="{Binding ExpandVisibility}"
+                                                    Click="TocToggleCollapse_Click" ToolTip="折叠/展开子标题">
+                                                <TextBlock Text="{Binding ExpandGlyph}" FontSize="10"
+                                                           Foreground="{DynamicResource ThemeTextMuted}"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Button>
+                                            <TextBlock Text="{Binding Text}" FontSize="{Binding FontSize}"
+                                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                                       ToolTip="{Binding Text}" />
+                                        </DockPanel>
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>
@@ -516,19 +599,40 @@
                                       KeyDown="FileTree_KeyDown" />
                         </DockPanel>
 
-                        <!-- 笔记：书签 + 标注 -->
+                        <!-- 笔记：支持「当前文档 / 全部文档」切换 + 导出为 Markdown -->
                         <Grid x:Name="NotesPanel" Visibility="Collapsed">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
-                                <RowDefinition Height="*" MaxHeight="220" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" MaxHeight="200" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
 
-                            <DockPanel Grid.Row="0" Margin="2,0,0,2">
+                            <!-- 顶部范围切换 + 导出 Markdown 图标（窄侧栏不截断） -->
+                            <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                                <Button DockPanel.Dock="Right" Width="24" Height="24" Padding="0"
+                                        Style="{StaticResource FlatIconButton}" Click="ExportNotes_Click"
+                                        ToolTip="导出笔记与书签为 Markdown" AutomationProperties.Name="导出笔记">
+                                    <Path Style="{StaticResource StatusIconPath}"
+                                          Data="M8,2.5 V10 M5,7.2 L8,10.2 L11,7.2 M3,12.8 H13" />
+                                </Button>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <RadioButton x:Name="NoteScopeCurrent" Content="当前" GroupName="noteScope"
+                                                 IsChecked="True" Style="{StaticResource SidebarTabButton}"
+                                                 Height="23" Padding="8,0" FontSize="11.5"
+                                                 ToolTip="仅显示当前文档的书签与标注" Checked="NoteScope_Changed" />
+                                    <RadioButton x:Name="NoteScopeAll" Content="全部" GroupName="noteScope"
+                                                 Style="{StaticResource SidebarTabButton}"
+                                                 Height="23" Padding="8,0" Margin="3,0,0,0" FontSize="11.5"
+                                                 ToolTip="跨文档查看全部书签与标注" Checked="NoteScope_Changed" />
+                                </StackPanel>
+                            </DockPanel>
+
+                            <DockPanel Grid.Row="1" Margin="2,0,0,2">
                                 <Button DockPanel.Dock="Right" Width="22" Height="22"
                                         Style="{StaticResource FlatIconButton}" Click="Bookmark_Click"
                                         ToolTip="添加书签 (Ctrl+Shift+B)" AutomationProperties.Name="添加书签">
@@ -537,21 +641,22 @@
                                 </Button>
                                 <TextBlock Text="书签" Style="{StaticResource LabelText}" VerticalAlignment="Center" />
                             </DockPanel>
-                            <TextBlock Grid.Row="1" x:Name="BookmarkEmpty" Text="点右侧 + 或按 Ctrl+Shift+B 添加"
+                            <TextBlock Grid.Row="2" x:Name="BookmarkEmpty" Text="点右侧 + 或按 Ctrl+Shift+B 添加"
                                        Style="{StaticResource MutedText}" FontSize="11" Margin="2,0,2,4" />
-                            <ListBox Grid.Row="2" x:Name="BookmarkList" ItemTemplate="{StaticResource NoteRowTemplate}"
+                            <ListBox Grid.Row="3" x:Name="BookmarkList" ItemTemplate="{StaticResource NoteRowTemplate}"
                                      BorderThickness="0" Background="Transparent"
                                      MouseDoubleClick="BookmarkList_MouseDoubleClick"
                                      KeyDown="NoteList_KeyDown"
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
 
-                            <Border Grid.Row="3" Height="1" Background="{DynamicResource ThemeDivider}" Margin="2,8,2,8" />
+                            <Border Grid.Row="4" Height="1" Background="{DynamicResource ThemeDivider}" Margin="2,8,2,8" />
 
-                            <TextBlock Grid.Row="4" Text="标注" Style="{StaticResource LabelText}" Margin="2,0,2,2" />
-                            <TextBlock Grid.Row="5" x:Name="AnnotationEmpty"
-                                       Text="选中正文文字即可高亮或写批注"
+                            <TextBlock Grid.Row="5" Text="标注" ToolTip="双击定位，点击正文高亮可换色或编辑"
+                                       Style="{StaticResource LabelText}" Margin="2,0,2,2" />
+                            <TextBlock Grid.Row="6" x:Name="AnnotationEmpty"
+                                       Text="选中正文文字即可多色高亮或写批注"
                                        Style="{StaticResource MutedText}" FontSize="11" Margin="2,0,2,4" />
-                            <ListBox Grid.Row="6" x:Name="AnnotationList" ItemTemplate="{StaticResource NoteRowTemplate}"
+                            <ListBox Grid.Row="7" x:Name="AnnotationList" ItemTemplate="{StaticResource NoteRowTemplate}"
                                      BorderThickness="0" Background="Transparent"
                                      MouseDoubleClick="AnnotationList_MouseDoubleClick"
                                      KeyDown="NoteList_KeyDown"
@@ -610,6 +715,15 @@
                                     </StackPanel>
                                 </Button>
                                 <Button Style="{StaticResource GhostButton}" Padding="15,7"
+                                        Margin="10,0,0,0" Click="PickFolder_Click"
+                                        ToolTip="选择一个本地文件夹作为文档书库浏览与全文检索">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Style="{StaticResource IconPath}" Width="14" Height="14"
+                                              Data="M2,4.4 A1,1 0 0 1 3,3.4 H6.1 L7.5,5 H13 A1,1 0 0 1 14,6 V11.8 A1,1 0 0 1 13,12.8 H3 A1,1 0 0 1 2,11.8 Z" />
+                                        <TextBlock Text="打开文件夹" Style="{StaticResource BtnLabel}" Margin="6,0,0,0" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource GhostButton}" Padding="15,7"
                                         Margin="10,0,0,0" Click="MenuNewDoc_Click"
                                         ToolTip="新建空白 Markdown 草稿 (Ctrl+N)">
                                     <StackPanel Orientation="Horizontal">
@@ -648,9 +762,12 @@
                                 </StackPanel>
                             </Border>
 
-                            <WrapPanel HorizontalAlignment="Center" Margin="0,24,0,0" MaxWidth="540">
+                            <WrapPanel HorizontalAlignment="Center" Margin="0,24,0,0" MaxWidth="560">
                                 <Border Style="{StaticResource KeyBadge}">
-                                    <TextBlock Text="Ctrl+O 打开" Style="{StaticResource MutedText}" />
+                                    <TextBlock Text="Ctrl+K 快切文档" Style="{StaticResource MutedText}" />
+                                </Border>
+                                <Border Style="{StaticResource KeyBadge}">
+                                    <TextBlock Text="Ctrl+Shift+P 命令面板" Style="{StaticResource MutedText}" />
                                 </Border>
                                 <Border Style="{StaticResource KeyBadge}">
                                     <TextBlock Text="Ctrl+N 新建" Style="{StaticResource MutedText}" />
@@ -659,13 +776,10 @@
                                     <TextBlock Text="Ctrl+F 搜索" Style="{StaticResource MutedText}" />
                                 </Border>
                                 <Border Style="{StaticResource KeyBadge}">
-                                    <TextBlock Text="Ctrl+T 侧栏" Style="{StaticResource MutedText}" />
-                                </Border>
-                                <Border Style="{StaticResource KeyBadge}">
-                                    <TextBlock Text="Ctrl+滚轮 缩放" Style="{StaticResource MutedText}" />
-                                </Border>
-                                <Border Style="{StaticResource KeyBadge}">
                                     <TextBlock Text="F11 无干扰" Style="{StaticResource MutedText}" />
+                                </Border>
+                                <Border Style="{StaticResource KeyBadge}">
+                                    <TextBlock Text="Ctrl+/ 快捷键" Style="{StaticResource MutedText}" />
                                 </Border>
                             </WrapPanel>
                         </StackPanel>
@@ -797,12 +911,31 @@
                     <TextBlock x:Name="ReloadHint" Text="已重载" Foreground="{DynamicResource ThemeSuccess}"
                                FontSize="11.5" VerticalAlignment="Center" Margin="0,0,8,0"
                                Visibility="Collapsed" />
-                    <TextBlock x:Name="StatusRight" Style="{StaticResource MutedText}" FontSize="11.5"
-                               VerticalAlignment="Center" Margin="0,0,2,0"
-                               MaxWidth="280" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                    <Button x:Name="StatusProgressButton" Style="{StaticResource StatusLinkButton}"
+                            Visibility="Collapsed" Margin="0,0,4,0" Click="StatusProgressButton_Click"
+                            ToolTip="当前阅读进度，点击平滑回到顶部">
+                        <TextBlock x:Name="StatusProgressText" Text="0%" FontSize="11.5"
+                                   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                    </Button>
+                    <Button x:Name="StatusStatsButton" Style="{StaticResource StatusLinkButton}"
+                            Margin="0,0,2,0" Click="StatusStatsButton_Click"
+                            ToolTip="点击查看详细文档统计">
+                        <TextBlock x:Name="StatusRight" FontSize="11.5"
+                                   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                   VerticalAlignment="Center"
+                                   MaxWidth="280" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                    </Button>
 
                     <Border Width="1" Height="12" Margin="6,0,4,0" VerticalAlignment="Center"
                             Background="{DynamicResource ThemeDivider}" />
+
+                    <!-- 阅读外观 Aa 快捷浮层 -->
+                    <Button x:Name="AppearanceButton" Style="{StaticResource StatusIconButton}" Width="28"
+                            Click="AppearanceButton_Click" ToolTip="阅读外观（主题 / 字号 / 行高 / 段距 / 栏宽）"
+                            AutomationProperties.Name="阅读外观">
+                        <TextBlock Text="Aa" FontSize="11.5" FontWeight="SemiBold"
+                                   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                    </Button>
 
                     <!-- 侧栏 / 宽屏：ToggleButton，勾选时仅图标高亮，无多余焦点边框 -->
                     <ToggleButton x:Name="TocToggle" Style="{StaticResource StatusIconToggle}" IsChecked="True"
@@ -887,31 +1020,284 @@
             </Border>
         </Popup>
 
-        <!-- ══════════ 主题面板 ══════════ -->
+        <!-- ══════════ 主题面板（2 列网格 + 滚动，高 DPI 笔记本绝不裁切） ══════════ -->
         <Popup x:Name="ThemePopup" PlacementTarget="{Binding ElementName=ToolsMenuItem}"
                Placement="Bottom" StaysOpen="False" AllowsTransparency="True"
                PopupAnimation="Fade" VerticalOffset="4">
-            <Border Width="264" Background="{DynamicResource ThemeCardBg}" CornerRadius="10"
-                    BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1" Padding="7">
+            <Border Width="420" Background="{DynamicResource ThemeCardBg}" CornerRadius="10"
+                    BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1" Padding="8">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="18" ShadowDepth="3" Opacity="0.22" Color="#000000" />
+                </Border.Effect>
+                <ScrollViewer MaxHeight="440" VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <TextBlock Text="浅色主题" Style="{StaticResource MutedText}" Margin="8,4,0,4" />
+                        <ItemsControl x:Name="ThemeListLight" ItemTemplate="{StaticResource ThemeItemTemplate}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <UniformGrid Columns="2" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                        </ItemsControl>
+
+                        <Border Height="1" Background="{DynamicResource ThemeDivider}" Margin="6,8" />
+
+                        <TextBlock Text="深色主题" Style="{StaticResource MutedText}" Margin="8,2,0,4" />
+                        <ItemsControl x:Name="ThemeListDark" ItemTemplate="{StaticResource ThemeItemTemplate}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <UniformGrid Columns="2" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                        </ItemsControl>
+
+                        <Border Height="1" Background="{DynamicResource ThemeDivider}" Margin="6,8" />
+
+                        <TextBlock Text="提示：也可以点右下角「Aa」一站式调主题、行高、段距和栏宽"
+                                   Style="{StaticResource MutedText}" FontSize="11"
+                                   Margin="8,0,8,4" TextWrapping="Wrap" />
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Popup>
+
+        <!-- ══════════ 统一命令面板 & 工作区文件快切 (Ctrl+K / Ctrl+Shift+P) ══════════ -->
+        <Popup x:Name="PalettePopup" PlacementTarget="{Binding ElementName=ContentGrid}"
+               Placement="Relative" StaysOpen="False" AllowsTransparency="True"
+               PopupAnimation="Fade">
+            <Border Width="540" Background="{DynamicResource ThemeCardBg}" CornerRadius="11"
+                    BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1" Padding="10">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="24" ShadowDepth="5" Opacity="0.26" Color="#000000" />
+                </Border.Effect>
+                <DockPanel>
+                    <TextBox x:Name="PaletteInput" DockPanel.Dock="Top" Margin="0,0,0,7"
+                             Style="{StaticResource SearchTextBox}" Tag="输入文件名搜索，输入 &gt; 查命令/主题，输入 @ 跳标题…"
+                             FontSize="13" Height="34"
+                             TextChanged="PaletteInput_TextChanged"
+                             PreviewKeyDown="PaletteInput_KeyDown" />
+
+                    <Border DockPanel.Dock="Bottom" Margin="0,7,0,0" Padding="2,6,2,0"
+                            BorderBrush="{DynamicResource ThemeDivider}" BorderThickness="0,1,0,0">
+                        <DockPanel>
+                            <TextBlock x:Name="PaletteHint" Text="文档快切 · 输入 &gt; 切到命令面板，输入 @ 跳转标题"
+                                       Style="{StaticResource MutedText}" FontSize="11" VerticalAlignment="Center" />
+                            <TextBlock DockPanel.Dock="Right" Text="↑↓ 选择 · Enter 执行 · Esc 关闭"
+                                       Style="{StaticResource MutedText}" FontSize="11"
+                                       HorizontalAlignment="Right" VerticalAlignment="Center" />
+                        </DockPanel>
+                    </Border>
+
+                    <Grid>
+                        <TextBlock x:Name="PaletteEmpty" Text="没有匹配的文档或命令"
+                                   Style="{StaticResource MutedText}" HorizontalAlignment="Center"
+                                   VerticalAlignment="Center" Margin="0,24" Visibility="Collapsed" />
+                        <ListBox x:Name="PaletteList" ItemTemplate="{StaticResource PaletteItemTemplate}"
+                                 Background="Transparent" BorderThickness="0"
+                                 MaxHeight="360" MinHeight="80"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 MouseLeftButtonUp="PaletteList_MouseLeftButtonUp" />
+                    </Grid>
+                </DockPanel>
+            </Border>
+        </Popup>
+
+        <!-- ══════════ 「Aa 阅读外观」浮层（实时推送 CSS 变量，零重渲染零跳动） ══════════ -->
+        <Popup x:Name="AppearancePopup" PlacementTarget="{Binding ElementName=AppearanceButton}"
+               Placement="Top" StaysOpen="False" AllowsTransparency="True"
+               PopupAnimation="Fade" VerticalOffset="-6" HorizontalOffset="-370">
+            <Border Width="428" Background="{DynamicResource ThemeCardBg}" CornerRadius="11"
+                    BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1" Padding="14,12">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="22" ShadowDepth="4" Opacity="0.24" Color="#000000" />
+                </Border.Effect>
+                <ScrollViewer MaxHeight="520" VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,10">
+                            <Button DockPanel.Dock="Right" Content="全部设置…" Style="{StaticResource GhostButton}"
+                                    Padding="9,3" FontSize="11.5" Click="ApOpenMoreSettings_Click" />
+                            <TextBlock Text="阅读外观与排版" Style="{StaticResource SectionText}" VerticalAlignment="Center" />
+                        </DockPanel>
+
+                        <!-- 字号 -->
+                        <DockPanel Margin="0,2,0,10">
+                            <TextBlock Text="正文字号" Style="{StaticResource LabelText}" VerticalAlignment="Center" />
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Button Content="−" Style="{StaticResource GhostButton}" Width="28" Height="26" Padding="0" FontSize="14"
+                                        Click="ApFontDown_Click" />
+                                <TextBlock x:Name="ApFontValue" Text="16 px" Width="54" TextAlignment="Center"
+                                           FontSize="12.5" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource ThemeTextPrimary}" />
+                                <Button Content="+" Style="{StaticResource GhostButton}" Width="28" Height="26" Padding="0" FontSize="14"
+                                        Click="ApFontUp_Click" />
+                                <Button Content="重置" Style="{StaticResource GhostButton}" Height="26" Padding="8,0" Margin="6,0,0,0"
+                                        FontSize="11.5" Click="ApFontReset_Click" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <!-- 行高 -->
+                        <DockPanel Margin="0,0,0,2">
+                            <TextBlock Text="行高" Style="{StaticResource LabelText}" />
+                            <TextBlock x:Name="ApLineHeightValue" DockPanel.Dock="Right" Text="1.72"
+                                       Style="{StaticResource MutedText}" HorizontalAlignment="Right" />
+                        </DockPanel>
+                        <Slider x:Name="ApLineHeightSlider" Minimum="1.30" Maximum="2.20" SmallChange="0.05"
+                                LargeChange="0.10" Margin="0,0,0,8" ValueChanged="ApLineHeight_ValueChanged" />
+
+                        <!-- 段距 -->
+                        <DockPanel Margin="0,0,0,2">
+                            <TextBlock Text="段落间距" Style="{StaticResource LabelText}" />
+                            <TextBlock x:Name="ApParaValue" DockPanel.Dock="Right" Text="1.0 em"
+                                       Style="{StaticResource MutedText}" HorizontalAlignment="Right" />
+                        </DockPanel>
+                        <Slider x:Name="ApParaSlider" Minimum="0.50" Maximum="2.00" SmallChange="0.1"
+                                LargeChange="0.2" Margin="0,0,0,8" ValueChanged="ApPara_ValueChanged" />
+
+                        <!-- 正文宽度 -->
+                        <DockPanel Margin="0,0,0,2">
+                            <TextBlock Text="正文宽度" Style="{StaticResource LabelText}" />
+                            <TextBlock x:Name="ApWidthValue" DockPanel.Dock="Right" Text="880 px"
+                                       Style="{StaticResource MutedText}" HorizontalAlignment="Right" />
+                        </DockPanel>
+                        <Slider x:Name="ApWidthSlider" Minimum="640" Maximum="1400" SmallChange="20"
+                                LargeChange="80" Margin="0,0,0,10" ValueChanged="ApWidth_ValueChanged" />
+
+                        <!-- 排版快捷开关 -->
+                        <WrapPanel Margin="0,0,0,10">
+                            <CheckBox x:Name="ApWideToggle" Content="宽屏铺满" Margin="0,0,16,4" Click="ApWideToggle_Click" />
+                            <CheckBox x:Name="ApCjkToggle" Content="中英自动留白" Margin="0,0,16,4" Click="ApCjkToggle_Click" />
+                            <CheckBox x:Name="ApLineNumToggle" Content="代码行号" Margin="0,0,0,4" Click="ApLineNumToggle_Click" />
+                        </WrapPanel>
+
+                        <Border Height="1" Background="{DynamicResource ThemeDivider}" Margin="0,2,0,8" />
+
+                        <!-- 主题双列色卡 -->
+                        <TextBlock Text="浅色主题" Style="{StaticResource MutedText}" FontSize="11.5" Margin="4,0,0,4" />
+                        <ItemsControl x:Name="ApThemeListLight" ItemTemplate="{StaticResource ThemeItemTemplate}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <UniformGrid Columns="2" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                        </ItemsControl>
+
+                        <TextBlock Text="深色主题" Style="{StaticResource MutedText}" FontSize="11.5" Margin="4,8,0,4" />
+                        <ItemsControl x:Name="ApThemeListDark" ItemTemplate="{StaticResource ThemeItemTemplate}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <UniformGrid Columns="2" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                        </ItemsControl>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Popup>
+
+        <!-- ══════════ 文档详细统计浮层 ══════════ -->
+        <Popup x:Name="StatsPopup" PlacementTarget="{Binding ElementName=StatusStatsButton}"
+               Placement="Top" StaysOpen="False" AllowsTransparency="True"
+               PopupAnimation="Fade" VerticalOffset="-6">
+            <Border Width="286" Background="{DynamicResource ThemeCardBg}" CornerRadius="10"
+                    BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1" Padding="14,12">
                 <Border.Effect>
                     <DropShadowEffect BlurRadius="18" ShadowDepth="3" Opacity="0.22" Color="#000000" />
                 </Border.Effect>
                 <StackPanel>
-                    <TextBlock Text="浅色" Style="{StaticResource MutedText}" Margin="9,4,0,3" />
-                    <ItemsControl x:Name="ThemeListLight"
-                                  ItemTemplate="{StaticResource ThemeItemTemplate}" />
+                    <TextBlock Text="文档统计详情" Style="{StaticResource SectionText}" Margin="0,0,0,10" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
 
-                    <Border Height="1" Background="{DynamicResource ThemeDivider}" Margin="7,7" />
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="总字词数" Style="{StaticResource MutedText}" Margin="0,0,14,6" />
+                        <TextBlock Grid.Row="0" Grid.Column="1" x:Name="StatWordsVal" HorizontalAlignment="Right" FontWeight="SemiBold" Foreground="{DynamicResource ThemeTextPrimary}" Margin="0,0,0,6" />
 
-                    <TextBlock Text="深色" Style="{StaticResource MutedText}" Margin="9,4,0,3" />
-                    <ItemsControl x:Name="ThemeListDark"
-                                  ItemTemplate="{StaticResource ThemeItemTemplate}" />
+                        <TextBlock Grid.Row="1" Grid.Column="0" Text="中文字符" Style="{StaticResource MutedText}" Margin="0,0,14,6" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" x:Name="StatCjkVal" HorizontalAlignment="Right" Foreground="{DynamicResource ThemeTextPrimary}" Margin="0,0,0,6" />
 
-                    <Border Height="1" Background="{DynamicResource ThemeDivider}" Margin="7,7" />
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="英文词数" Style="{StaticResource MutedText}" Margin="0,0,14,6" />
+                        <TextBlock Grid.Row="2" Grid.Column="1" x:Name="StatLatinVal" HorizontalAlignment="Right" Foreground="{DynamicResource ThemeTextPrimary}" Margin="0,0,0,6" />
 
-                    <TextBlock Text="想跟着 Windows 自动切？设置 → 外观 → 跟随系统；也可以用「定时换肤」"
-                               Style="{StaticResource MutedText}" FontSize="11"
-                               Margin="9,0,9,4" TextWrapping="Wrap" />
+                        <TextBlock Grid.Row="3" Grid.Column="0" Text="总字符数" Style="{StaticResource MutedText}" Margin="0,0,14,6" />
+                        <TextBlock Grid.Row="3" Grid.Column="1" x:Name="StatCharsVal" HorizontalAlignment="Right" Foreground="{DynamicResource ThemeTextPrimary}" Margin="0,0,0,6" />
+
+                        <TextBlock Grid.Row="4" Grid.Column="0" Text="行数 / 段落" Style="{StaticResource MutedText}" Margin="0,0,14,6" />
+                        <TextBlock Grid.Row="4" Grid.Column="1" x:Name="StatLinesVal" HorizontalAlignment="Right" Foreground="{DynamicResource ThemeTextPrimary}" Margin="0,0,0,6" />
+
+                        <TextBlock Grid.Row="5" Grid.Column="0" Text="结构元素" Style="{StaticResource MutedText}" Margin="0,0,14,6" />
+                        <TextBlock Grid.Row="5" Grid.Column="1" x:Name="StatHeadingsVal" HorizontalAlignment="Right" Foreground="{DynamicResource ThemeTextPrimary}" Margin="0,0,0,6" />
+
+                        <TextBlock Grid.Row="6" Grid.Column="0" Text="预计阅读" Style="{StaticResource MutedText}" Margin="0,0,14,6" />
+                        <TextBlock Grid.Row="6" Grid.Column="1" x:Name="StatTimeVal" HorizontalAlignment="Right" Foreground="{DynamicResource ThemeAccent}" FontWeight="SemiBold" Margin="0,0,0,6" />
+
+                        <TextBlock Grid.Row="7" Grid.Column="0" Text="文件与进度" Style="{StaticResource MutedText}" Margin="0,0,14,0" />
+                        <TextBlock Grid.Row="7" Grid.Column="1" x:Name="StatFileVal" HorizontalAlignment="Right" Foreground="{DynamicResource ThemeTextSecondary}" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </Popup>
+
+        <!-- ══════════ 快捷键速查表 (Ctrl+/) ══════════ -->
+        <Popup x:Name="ShortcutsPopup" PlacementTarget="{Binding ElementName=ContentGrid}"
+               Placement="Relative" StaysOpen="False" AllowsTransparency="True"
+               PopupAnimation="Fade">
+            <Border Width="560" Background="{DynamicResource ThemeCardBg}" CornerRadius="11"
+                    BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1" Padding="18,14">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="24" ShadowDepth="5" Opacity="0.26" Color="#000000" />
+                </Border.Effect>
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,12">
+                        <Button DockPanel.Dock="Right" Style="{StaticResource FlatIconButton}" Width="24" Height="24"
+                                Click="ShortcutsClose_Click" ToolTip="关闭 (Esc)">
+                            <Path Style="{StaticResource StatusIconPath}" Data="M5,5 L11,11 M11,5 L5,11" />
+                        </Button>
+                        <TextBlock Text="快捷键速查表" Style="{StaticResource SectionText}" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="18" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="导航与效率" Style="{StaticResource LabelText}" Margin="0,0,0,6" />
+                            <TextBlock Text="Ctrl+K          工作区文档快切" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                            <TextBlock Text="Ctrl+Shift+P    命令面板（含主题直切）" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                            <TextBlock Text="Ctrl+E          最近打开" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                            <TextBlock Text="Ctrl+F          页内查找（含区分大小写）" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                            <TextBlock Text="Ctrl+N / Ctrl+O 新建 / 打开文档" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                            <TextBlock Text="Ctrl+W          关闭当前标签" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                            <TextBlock Text="Ctrl+Shift+T    恢复刚关闭的标签" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                            <TextBlock Text="Ctrl+Tab / 1~9  切换标签" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                            <TextBlock Text="Alt+← / Alt+→   上一份 / 下一份" Style="{StaticResource MutedText}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="阅读、编辑与导出" Style="{StaticResource LabelText}" Margin="0,0,0,6" />
+                            <TextBlock Text="Ctrl+Shift+M    切换阅读 / 分屏 / 即时渲染" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                            <TextBlock Text="Ctrl+S          保存改动" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                            <TextBlock Text="Ctrl+T          显示 / 隐藏侧栏" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                            <TextBlock Text="Ctrl+Shift+W    宽屏开关" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                            <TextBlock Text="F11 / Esc       无干扰全屏" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                            <TextBlock Text="Alt+P           窗口置顶开关" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                            <TextBlock Text="Ctrl+Shift+D    浅色 / 深色主题快切" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                            <TextBlock Text="Ctrl+加/减/0    字号缩放（12~32px）" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                            <TextBlock Text="Ctrl+P / Shift+S 导出 PDF / 长图 PNG" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                            <TextBlock Text="Ctrl+Shift+C    复制富文本 / Ctrl+Shift+B 书签" Style="{StaticResource MutedText}" />
+                        </StackPanel>
+                    </Grid>
                 </StackPanel>
             </Border>
         </Popup>

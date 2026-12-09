@@ -12,11 +12,17 @@ namespace MdViewer
     public sealed class NoteRow
     {
         public string Id { get; set; }
+        public string DocPath { get; set; }
         public string Title { get; set; }
         public string Detail { get; set; }
 
         /// <summary>bookmark / highlight / note。</summary>
         public string Kind { get; set; }
+
+        public string Color { get; set; } = "yellow";
+        public System.Windows.Media.Brush ColorBrush { get; set; }
+        public Visibility ColorVisibility { get; set; } = Visibility.Collapsed;
+        public Visibility EditVisibility { get; set; } = Visibility.Collapsed;
 
         public string Anchor { get; set; }
         public double Ratio { get; set; }
@@ -33,6 +39,7 @@ namespace MdViewer
     public partial class MainWindow
     {
         private NoteBook _notes;
+        private bool _notesScopeAll;
 
         private NoteBook Notes
         {
@@ -70,6 +77,7 @@ namespace MdViewer
                 {
                     JsonElement root = doc.RootElement;
                     string act = Text(root, "act");
+                    string color = NoteStore.NormalizeColor(Text(root, "color"));
                     string quote = Text(root, "text");
                     int start = Int(root, "start");
                     int end = Int(root, "end");
@@ -94,7 +102,8 @@ namespace MdViewer
                         End = end,
                         Quote = quote,
                         Kind = kind,
-                        Note = note ?? string.Empty
+                        Note = note ?? string.Empty,
+                        Color = color
                     };
 
                     Notes.Annotations.Add(item);
@@ -264,7 +273,153 @@ namespace MdViewer
             return string.Empty;
         }
 
-        /// <summary>重建侧栏「笔记」页签的内容。</summary>
+        /// <summary>页面里点击已有高亮浮卡的「换色 / 编辑批注 / 删除」。</summary>
+        private void HandleEditAnnotRequest(string payloadJson)
+        {
+            if (string.IsNullOrWhiteSpace(payloadJson)) return;
+            try
+            {
+                using (JsonDocument doc = JsonDocument.Parse(payloadJson))
+                {
+                    JsonElement root = doc.RootElement;
+                    string act = Text(root, "act");
+                    string id = Text(root, "id");
+                    if (string.IsNullOrEmpty(id)) return;
+
+                    if (act == "delete")
+                    {
+                        if (NoteStore.RemoveAnnotation(Notes, id))
+                        {
+                            SaveNotes();
+                            FillNotesPanel();
+                            PostAnnotationsToPage();
+                            StatusRight.Text = "已删除标注";
+                        }
+                        return;
+                    }
+
+                    if (act == "color")
+                    {
+                        string color = NoteStore.NormalizeColor(Text(root, "color"));
+                        if (NoteStore.UpdateAnnotation(Notes, id, null, color))
+                        {
+                            SaveNotes();
+                            FillNotesPanel();
+                            PostAnnotationsToPage();
+                        }
+                        return;
+                    }
+
+                    if (act == "edit")
+                    {
+                        EditAnnotationById(id);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("编辑标注失败", ex);
+            }
+        }
+
+        private void EditAnnotationById(string id)
+        {
+            if (string.IsNullOrEmpty(id) || Notes == null || Notes.Annotations == null) return;
+            Annotation target = null;
+            foreach (var item in Notes.Annotations)
+            {
+                if (item != null && string.Equals(item.Id, id, StringComparison.Ordinal))
+                {
+                    target = item;
+                    break;
+                }
+            }
+            if (target == null) return;
+
+            var dialog = new NoteDialog(target.Quote, target.Note, string.IsNullOrWhiteSpace(target.Note) ? "添加批注" : "编辑批注")
+            {
+                Owner = this
+            };
+            if (dialog.ShowDialog() != true) return;
+            if (NoteStore.UpdateAnnotation(Notes, id, dialog.NoteText))
+            {
+                SaveNotes();
+                FillNotesPanel();
+                PostAnnotationsToPage();
+                StatusRight.Text = "已更新批注";
+            }
+        }
+
+        private void NoteRowEdit_Click(object sender, RoutedEventArgs e)
+        {
+            e.Handled = true;
+            var btn = sender as FrameworkElement;
+            var row = btn == null ? null : btn.DataContext as NoteRow;
+            if (row == null || row.Kind == "bookmark") return;
+            EditAnnotationById(row.Id);
+        }
+
+        private void NoteScope_Changed(object sender, RoutedEventArgs e)
+        {
+            if (NoteScopeAll == null) return;
+            _notesScopeAll = NoteScopeAll.IsChecked == true;
+            FillNotesPanel();
+        }
+
+        private void ExportNotes_Click(object sender, RoutedEventArgs e)
+        {
+            ExportNotesMarkdown();
+        }
+
+        private void ExportNotesMarkdown()
+        {
+            string scopePath = _notesScopeAll ? null : _currentPath;
+            string md = NoteStore.ExportToMarkdown(Notes, scopePath);
+            if (string.IsNullOrWhiteSpace(md))
+            {
+                StatusRight.Text = _notesScopeAll ? "还没有任何可导出的笔记或书签" : "当前文档还没有笔记或书签";
+                return;
+            }
+
+            string baseName = _notesScopeAll || string.IsNullOrEmpty(_currentPath)
+                ? "阅读笔记汇总"
+                : Path.GetFileNameWithoutExtension(_currentPath) + "-笔记";
+
+            var dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "导出笔记为 Markdown",
+                Filter = "Markdown 文件|*.md",
+                FileName = baseName + ".md",
+                InitialDirectory = Directory.Exists(App.Settings.LastDir) ? App.Settings.LastDir : null
+            };
+            if (dialog.ShowDialog(this) != true) return;
+
+            try
+            {
+                AtomicFile.WriteAllText(dialog.FileName, md, keepBackup: false);
+                StatusRight.Text = "已导出笔记：" + Path.GetFileName(dialog.FileName);
+                ShowToast("已导出笔记为 Markdown", Path.GetFileName(dialog.FileName), dialog.FileName);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("导出笔记失败", ex);
+                AppDialog.Error(this, "导出笔记失败：" + ex.Message, "出错了");
+            }
+        }
+
+        private static System.Windows.Media.Brush AnnotColorBrush(string color)
+        {
+            switch (NoteStore.NormalizeColor(color))
+            {
+                case "green": return Swatch("#22C55E");
+                case "blue": return Swatch("#3B82F6");
+                case "pink": return Swatch("#EC4899");
+                case "underline": return Swatch("#8B5CF6");
+                default: return Swatch("#EAB308");
+            }
+        }
+
+        /// <summary>重建侧栏「笔记」页签的内容（支持当前文档 / 跨文档全部聚合）。</summary>
         private void FillNotesPanel()
         {
             if (BookmarkList == null) return;
@@ -272,13 +427,53 @@ namespace MdViewer
             var bookmarks = new List<NoteRow>();
             var annotations = new List<NoteRow>();
 
-            if (!string.IsNullOrEmpty(_currentPath))
+            if (_notesScopeAll)
+            {
+                foreach (string docPath in NoteStore.PathsIn(Notes))
+                {
+                    string docName = Path.GetFileName(docPath);
+                    foreach (var item in NoteStore.BookmarksFor(Notes, docPath))
+                    {
+                        bookmarks.Add(new NoteRow
+                        {
+                            Id = item.Id,
+                            DocPath = docPath,
+                            Kind = "bookmark",
+                            Title = item.Label,
+                            Detail = docName,
+                            Anchor = item.Anchor,
+                            Ratio = item.ScrollRatio
+                        });
+                    }
+                    foreach (var item in NoteStore.AnnotationsFor(Notes, docPath))
+                    {
+                        string detail = item.Kind == "note"
+                            ? docName + " · " + Shorten(item.Note, 48)
+                            : docName;
+                        annotations.Add(new NoteRow
+                        {
+                            Id = item.Id,
+                            DocPath = docPath,
+                            Kind = item.Kind == "note" ? "note" : "highlight",
+                            Color = NoteStore.NormalizeColor(item.Color),
+                            ColorBrush = AnnotColorBrush(item.Color),
+                            ColorVisibility = Visibility.Visible,
+                            EditVisibility = Visibility.Visible,
+                            Title = Shorten(item.Quote, 40),
+                            Detail = detail,
+                            Start = item.Start
+                        });
+                    }
+                }
+            }
+            else if (!string.IsNullOrEmpty(_currentPath))
             {
                 foreach (var item in NoteStore.BookmarksFor(Notes, _currentPath))
                 {
                     bookmarks.Add(new NoteRow
                     {
                         Id = item.Id,
+                        DocPath = _currentPath,
                         Kind = "bookmark",
                         Title = item.Label,
                         Detail = item.Anchor,
@@ -292,7 +487,12 @@ namespace MdViewer
                     annotations.Add(new NoteRow
                     {
                         Id = item.Id,
+                        DocPath = _currentPath,
                         Kind = item.Kind == "note" ? "note" : "highlight",
+                        Color = NoteStore.NormalizeColor(item.Color),
+                        ColorBrush = AnnotColorBrush(item.Color),
+                        ColorVisibility = Visibility.Visible,
+                        EditVisibility = Visibility.Visible,
                         Title = Shorten(item.Quote, 40),
                         Detail = item.Kind == "note" ? Shorten(item.Note, 60) : "高亮",
                         Start = item.Start
@@ -311,10 +511,21 @@ namespace MdViewer
                 UpdateSidebarContextLabel("notes");
         }
 
-        private void BookmarkList_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        private async void BookmarkList_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
         {
             var row = BookmarkList.SelectedItem as NoteRow;
-            if (row == null || !_webReady) return;
+            if (row == null) return;
+
+            if (!string.IsNullOrEmpty(row.DocPath) && !NoteStore.SamePath(row.DocPath, _currentPath))
+            {
+                if (!File.Exists(row.DocPath))
+                {
+                    AppDialog.Warn(this, "该书签对应的文档已不存在：\n" + row.DocPath, "找不到文档");
+                    return;
+                }
+                await OpenFileAsync(row.DocPath, false);
+            }
+            if (!_webReady) return;
 
             if (!string.IsNullOrEmpty(row.Anchor) && FindHeadingText(row.Anchor).Length > 0)
             {
@@ -322,11 +533,8 @@ namespace MdViewer
             }
             else
             {
-                // 锚点找不到（文档结构改过）：退回按比例滚
                 try
                 {
-                    // payload 必须是对象：页面 restore 分支直接读 data.y / data.ratio，
-                    // 二次序列化成字符串会让 Number(undefined) 变成 0（滚到文档顶部）。
                     string json = JsonSerializer.Serialize(new RestoreMessage
                     {
                         kind = "restore",
@@ -341,18 +549,28 @@ namespace MdViewer
             }
         }
 
-        private void AnnotationList_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        private async void AnnotationList_MouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
         {
             var row = AnnotationList.SelectedItem as NoteRow;
-            if (row == null || !_webReady) return;
+            if (row == null) return;
 
-            // 标注没有锚点，按偏移估算比例不太靠谱，直接让页面滚到那条 mark 上
+            if (!string.IsNullOrEmpty(row.DocPath) && !NoteStore.SamePath(row.DocPath, _currentPath))
+            {
+                if (!File.Exists(row.DocPath))
+                {
+                    AppDialog.Warn(this, "该标注对应的文档已不存在：\n" + row.DocPath, "找不到文档");
+                    return;
+                }
+                await OpenFileAsync(row.DocPath, false);
+            }
+            if (!_webReady) return;
+
             try
             {
                 string id = JsonSerializer.Serialize(row.Id ?? string.Empty);
                 string script = "(function(){var id=" + id + ";var all=document.querySelectorAll('mark.annot');"
                     + "for(var i=0;i<all.length;i++){if(all[i].getAttribute('data-annot')===id){all[i].scrollIntoView({block:'center',behavior:'smooth'});break;}}})()";
-                _web.ExecuteScriptAsync(script);
+                await _web.ExecuteScriptAsync(script);
             }
             catch (Exception ex)
             {

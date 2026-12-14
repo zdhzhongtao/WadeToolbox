@@ -20,7 +20,7 @@
 
 .EXAMPLE
     .\devrun.ps1
-    .\devrun.ps1 -File .\samples\功能验收.md
+    .\devrun.ps1 -File "$env:USERPROFILE\Documents\说明.md"
     .\devrun.ps1 -Portable
     .\devrun.ps1 -NoStart
 #>

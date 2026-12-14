@@ -20,7 +20,7 @@
 | [表格比对器 TableDiff](src/TableDiff/README.md) | 比两个 xlsx / csv 的差异：按键 / 按位置 / 按整行，导出 CSV 或高亮 xlsx | WPF 桌面程序 | 🚧 v0.1.1 |
 | [表格拆合器 SheetSplitter](src/SheetSplitter/README.md) | 按列值拆分、多文件合并、多 sheet 合并、按行数拆分，源文件只读 | WPF 桌面程序 | 🚧 v0.1.1 |
 | [财务小算盘 MoneyCalc](src/MoneyCalc/README.md) | 人民币大写、工作日计算、含税换算、日期推算、汇率换算 | WPF 桌面程序 | 🚧 v0.1.1 |
-| [Markdown 阅读器 MdViewer](src/MdViewer/README.md) | 双击 .md / .epub 直接打开，20 套主题 + 公式图表 + Callouts + 标注书签 + 全文检索 + 朗读 + 多标签 + 阅读/分屏/Vditor 即时编辑 + 导出 PDF/HTML/长图，自带安装脚本 | WPF 桌面程序 | ✅ v0.6.0 |
+| [Markdown 阅读器 MdViewer](src/MdViewer/README.md) | 双击 .md / .epub 直接打开；20 套主题、公式图表、Callouts、标注书签、TTS、多标签、Wiki 双链/反链、EPUB 封面/翻章、阅读/分屏/Vditor 即时编辑，导出 PDF/HTML/长图/.docx | WPF 桌面程序 | ✅ v0.9.1 |
 | [网页工具箱 WadeToolbox Web](web/README.md) | 打开网页就能用的开发者小工具集（34 个：JSON / 格式互转 / 转代码 / SQL / Markdown / JWT 验签 / AES / 国密 / 正则 / Cron / 子网 / 图片 / 二维码…），支持工具接力、深链、片段库、PWA 离线，纯前端本地计算 | 静态网页（GitHub Pages） | ✅ v0.2.0 |
 
 > 新增工具请同时在 `WadeToolbox.slnx` 里加一行、在这张表里加一行。
@@ -73,8 +73,8 @@ WadeToolbox/
 ## 怎么开始
 
 ### 用现成的工具
-去对应工具的 `README.md` 看安装方式。上班鼓励器 `v2.2.2`；表格与财务三个工具是 `v0.1.1`（初版 + 一轮自检修复）；Markdown 阅读器源码已到 `v0.6.0`（20 套主题 + 三槽字体 + 公式图表 + Callouts + 全文检索 + 标注书签 + 朗读 + 文件树 + 多标签 + 阅读/分屏/Vditor 即时编辑 + 导出 PDF/HTML/长图）。阅读器出两种包：`local` 约 11.4 MB（依赖本机 .NET 10 桌面运行时）、`portable` 约 62.9 MB（自带运行时，任何人都能双击跑）。
-Release 按工具分开挂，tag 带工具前缀（如 `workenc-v2.2.2`、`mdviewer-v0.5.8` / `mdviewer-v0.6.0`）：阅读器的两个包（`local` / `portable`）和第三方许可 `THIRD-PARTY-NOTICES.md` 会随对应 Release 发布，「检查更新」只在对应前缀里找最新一条；其余工具要安装包，去 Actions 下对应 workflow 的产物，或在本机运行 `dotnet publish` / `src/MdViewer/publish.ps1` 自己出（产物落到 `dist/`，不入库）。
+去对应工具的 `README.md` 看安装方式。上班鼓励器 `v2.2.2`；表格与财务三个工具是 `v0.1.1`（初版 + 一轮自检修复）；Markdown 阅读器已到 `v0.9.1`（20 套主题、公式图表、Callouts、标注书签、TTS、多标签、Wiki 双链/反链、EPUB 封面/翻章、阅读/分屏/Vditor 即时编辑，导出 PDF/HTML/长图/.docx）。阅读器安装包约 5.3 MB（依赖本机 .NET 10 桌面运行时）；自带运行时的便携包用 `build-setup.ps1 -Portable` 构建。
+Release 按工具分开挂，tag 带工具前缀（如 `workenc-v2.2.2`、`mdviewer-v0.9.1`）：阅读器的安装包和第三方许可 `THIRD-PARTY-NOTICES.md` 会随对应 Release 发布，「检查更新」只在对应前缀里找最新一条；其余工具要安装包，去 Actions 下对应 workflow 的产物，或在本机运行 `dotnet publish` / `src/MdViewer/installer/build-setup.ps1` 自己出（产物落到 `dist/`，不入库）。
 每个工具都能用 `--demo` 或 `--maketestdata` 自查一遍（见各自 README 的「自检」）。
 
 ### 用网页版（不用装任何东西）
@@ -86,13 +86,13 @@ Release 按工具分开挂，tag 带工具前缀（如 `workenc-v2.2.2`、`mdvie
 # 编译整个 .NET 桌面工具解决方案（共 16 个项目）
 dotnet build WadeToolbox.slnx -c Release
 
-# 一次跑完全部 6 个 .NET 测试项目（共 726 条）
+# 一次跑完全部 .NET 测试项目
 dotnet test WadeToolbox.slnx -c Release
 
 # 只跑某个工具的测试
 dotnet test src/WorkEnc/WorkEnc.Tests/WorkEnc.Tests.csproj
 
-# MdViewer 页面脚本测试（Node + JSDOM，10 条）
+# MdViewer 页面脚本测试（Node + JSDOM，19 条）
 npm test --prefix src/MdViewer/PageTests
 
 # 网页工具箱类型检查 + 契约自检

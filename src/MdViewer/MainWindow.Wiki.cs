@@ -1,0 +1,144 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using System.Threading.Tasks;
+using System.Windows;
+using MdViewer.Core;
+
+namespace MdViewer
+{
+    /// <summary>
+    /// Wiki 双链与反向链接：[[目标]] 打开/新建 Markdown，文末列出引用当前文档的文件。
+    /// </summary>
+    public partial class MainWindow
+    {
+        private string _pendingWikiAnchor;
+
+        private string CurrentDocumentDirectory()
+        {
+            if (!string.IsNullOrWhiteSpace(_currentPath))
+            {
+                try
+                {
+                    string dir = Path.GetDirectoryName(_currentPath);
+                    if (!string.IsNullOrWhiteSpace(dir)) return dir;
+                }
+                catch (Exception) { }
+            }
+            if (!string.IsNullOrWhiteSpace(App.Settings.FolderRoot) && Directory.Exists(App.Settings.FolderRoot))
+                return App.Settings.FolderRoot;
+            if (!string.IsNullOrWhiteSpace(App.Settings.LastDir) && Directory.Exists(App.Settings.LastDir))
+                return App.Settings.LastDir;
+            return App.DataDir;
+        }
+
+        private void OpenWikiTarget(string target)
+        {
+            string raw = (target ?? string.Empty).Trim();
+            if (raw.Length == 0) return;
+
+            string fragment = null;
+            int hash = raw.IndexOf('#');
+            if (hash >= 0)
+            {
+                fragment = raw.Substring(hash + 1).Trim();
+                raw = raw.Substring(0, hash).Trim();
+            }
+            if (raw.Length == 0) return;
+
+            string baseDir = CurrentDocumentDirectory();
+            string resolved = WikiLinks.ResolveTarget(baseDir, raw);
+            if (resolved == null && !string.IsNullOrWhiteSpace(App.Settings.FolderRoot))
+                resolved = WikiLinks.ResolveTarget(App.Settings.FolderRoot, raw);
+
+            if (resolved != null)
+            {
+                string anchor = string.IsNullOrWhiteSpace(fragment) ? null : HeadingAnchors.Slug(fragment);
+                if (NoteStore.SamePath(resolved, _currentPath))
+                {
+                    if (!string.IsNullOrEmpty(anchor)) PostToPage("scrollTo", anchor);
+                    return;
+                }
+                _pendingWikiAnchor = anchor;
+                OpenFile(resolved, true);
+                return;
+            }
+
+            string newPath = WikiLinks.SafeNewDocumentPath(baseDir, raw);
+            if (newPath == null)
+            {
+                AppDialog.Warn(this, "这个 Wiki 链接的名称不合法或超出了当前目录：\n" + raw, "无法新建");
+                return;
+            }
+
+            if (!AppDialog.Confirm(this,
+                "目标文档不存在：\n" + raw + "\n\n是否在当前目录新建？\n" + newPath,
+                "新建文档", "新建", "取消", AppDialogIcon.Question))
+                return;
+
+            try
+            {
+                string dir = Path.GetDirectoryName(newPath);
+                if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+                if (!File.Exists(newPath))
+                    File.WriteAllText(newPath, "# " + Path.GetFileNameWithoutExtension(newPath) + "\n\n",
+                        new UTF8Encoding(false));
+
+                _pendingWikiAnchor = string.IsNullOrWhiteSpace(fragment) ? null : HeadingAnchors.Slug(fragment);
+                OpenFile(newPath, true);
+                StatusRight.Text = "已新建并打开：" + Path.GetFileName(newPath);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("新建 Wiki 目标失败", ex);
+                AppDialog.Error(this, "新建目标文档失败：" + ex.Message, "出错了");
+            }
+        }
+
+        private void OpenBacklink(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return;
+            string full;
+            try { full = Path.GetFullPath(path.Replace('/', '\\')); }
+            catch (Exception) { return; }
+
+            if (!File.Exists(full))
+            {
+                StatusRight.Text = "反向链接指向的文件不存在：" + full;
+                return;
+            }
+
+            if (IsReadableDocument(full)) OpenFile(full, true);
+            else OpenLinkedFile(full);
+        }
+
+        private async Task RefreshBacklinksAsync()
+        {
+            if (_currentMode != ModeRead || _currentKind != KindMarkdown || string.IsNullOrEmpty(_currentPath))
+            {
+                PostToPage("backlinks", string.Empty);
+                return;
+            }
+
+            string path = _currentPath;
+            string root = !string.IsNullOrWhiteSpace(App.Settings.FolderRoot) && Directory.Exists(App.Settings.FolderRoot)
+                ? App.Settings.FolderRoot
+                : (Path.GetDirectoryName(path) ?? App.DataDir);
+
+            IReadOnlyList<Backlink> links;
+            try
+            {
+                links = await Task.Run(() => WikiLinks.FindBacklinks(path, root, 200));
+            }
+            catch (Exception ex)
+            {
+                Log.Error("扫描反向链接失败", ex);
+                return;
+            }
+
+            if (!NoteStore.SamePath(path, _currentPath) || _currentMode != ModeRead) return;
+            PostToPage("backlinks", WikiLinks.RenderBacklinksHtml(links));
+        }
+    }
+}

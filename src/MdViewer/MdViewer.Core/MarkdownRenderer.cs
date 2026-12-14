@@ -189,6 +189,7 @@ namespace MdViewer.Core
             .UseTaskLists()
             .UseFootnotes()
             .UseAutoLinks()
+            .Use<WikiLinkExtension>()
             // 数学要排在 EmphasisExtras 之前处理（Markdig 内部按扩展优先级走），
             // 否则 $a^2$ 里的 ^ 会被当成上标语法吃掉。
             .UseMathematics()

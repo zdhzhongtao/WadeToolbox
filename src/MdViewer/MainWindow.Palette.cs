@@ -368,7 +368,7 @@ namespace MdViewer
                 Cmd("导出 PDF", "导出", "Ctrl+P", () => ExportPdf_Click(null, new RoutedEventArgs())),
                 Cmd("导出长图（PNG）", "导出", "Ctrl+Shift+S", () => ExportPng_Click(null, new RoutedEventArgs())),
                 Cmd("导出 HTML", "导出", "", () => ExportHtml_Click(null, new RoutedEventArgs())),
-                Cmd("导出 Word 文档（.doc）", "导出", "", () => ExportWord_Click(null, new RoutedEventArgs())),
+                Cmd("导出 Word 文档（.docx）", "导出", "", () => ExportWord_Click(null, new RoutedEventArgs())),
                 Cmd("导出笔记与批注为 Markdown", "导出", "", () => ExportNotesMarkdown()),
 
                 Cmd("朗读 / 暂停 / 继续", "工具", "Ctrl+Shift+R", () => ToggleSpeak()),

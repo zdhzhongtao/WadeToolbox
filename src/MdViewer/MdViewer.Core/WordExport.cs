@@ -5,8 +5,8 @@ using System.Text;
 namespace MdViewer.Core
 {
     /// <summary>
-    /// 把已经渲染好的 HTML 快照包成 Word 兼容的 .doc。
-    /// 不引入 OpenXML：Word 能直接打开带 Office 命名空间的 HTML，图片/公式/代码高亮都按原样保留。
+    /// 把已经渲染好的 HTML 快照包成 Word 兼容 HTML，供 .docx 的 altChunk 导入。
+    /// 不引入 OpenXML SDK：Word 能直接导入带 Office 命名空间的 HTML，公式/代码高亮按原样保留。
     /// </summary>
     public static class WordExport
     {

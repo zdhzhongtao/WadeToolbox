@@ -2293,6 +2293,18 @@
         document.body.classList.toggle('focus-reading', enabled && !splitMode && !irMode);
     }
 
+    // 反向链接固定追加在正文末尾；重渲染/换文档时由新页面自然替换。
+    function applyBacklinks(html) {
+        var old = document.getElementById('wiki-backlinks');
+        if (old && old.parentNode) old.parentNode.removeChild(old);
+        if (!html || irMode) return;
+
+        var holder = document.createElement('div');
+        holder.innerHTML = String(html);
+        var section = holder.querySelector('#wiki-backlinks') || holder.firstElementChild;
+        if (section) root.appendChild(section);
+    }
+
     // ───────────────────────── 自动滚动 ─────────────────────────
 
     var autoScrollSpeed = 0;
@@ -2667,6 +2679,8 @@
                 setSourceText(payload);
             } else if (msg.kind === 'gotoLine') {
                 openGotoPanel(payload);
+            } else if (msg.kind === 'backlinks') {
+                applyBacklinks(payload);
             } else if (msg.kind === 'annotations') {
                 annotationsForVditor = payload || [];
                 // 编辑态（IR）不向 contenteditable 注入 <mark>，防止打断输入与污染源码
@@ -2773,7 +2787,7 @@
             }
 
             var junk = clone.querySelectorAll(
-                'script, link[rel="stylesheet"], .bubble, .annot-pop, #readbar, #back-top, #goto-panel, #slideshow, .heading-anchor, .code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .lightbox, .source-pane, #split-grip, .ir-tip, #source.ir-source, #source.ir-fallback-source');
+                'script, link[rel="stylesheet"], .bubble, .annot-pop, #readbar, #back-top, #goto-panel, #slideshow, #wiki-backlinks, .heading-anchor, .code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .lightbox, .source-pane, #split-grip, .ir-tip, #source.ir-source, #source.ir-fallback-source');
             for (var i = 0; i < junk.length; i++) {
                 if (junk[i].parentNode) junk[i].parentNode.removeChild(junk[i]);
             }
@@ -2961,6 +2975,22 @@
                 }, 10);
             });
             root.addEventListener('click', function (e) {
+                var wikiLink = e.target && e.target.closest ? e.target.closest('a.wiki-link') : null;
+                if (wikiLink) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    post('openWiki', wikiLink.getAttribute('data-wiki') || '');
+                    return;
+                }
+
+                var backlink = e.target && e.target.closest ? e.target.closest('a.wiki-backlink') : null;
+                if (backlink) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    post('openBacklink', backlink.getAttribute('data-path') || '');
+                    return;
+                }
+
                 if (irMode) return;
                 var sel = window.getSelection();
                 if (sel && !sel.isCollapsed) return;

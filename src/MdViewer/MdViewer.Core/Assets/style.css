@@ -635,6 +635,39 @@ section.epub-chapter img { border-radius: calc(var(--radius, 8px) * .5); }
     letter-spacing: .2px;
 }
 
+/* ───────────── Wiki 双链与反向链接 ───────────── */
+.wiki-link {
+    color: var(--accent);
+    text-decoration: none;
+    border-bottom: 1px dashed transparent;
+}
+
+.wiki-link:hover { border-bottom-color: var(--accent); }
+
+.wiki-backlinks {
+    margin: 3em 0 0;
+    padding: 16px 18px;
+    background: var(--card);
+    border: 1px solid var(--line-soft);
+    border-radius: var(--radius, 8px);
+}
+
+.wiki-backlinks-title {
+    font-weight: 600;
+    color: var(--fg);
+    font-size: .92em;
+    margin-bottom: 8px;
+}
+
+.wiki-backlinks ul { list-style: none; margin: 0; padding: 0; }
+.wiki-backlinks li { margin: 9px 0; line-height: 1.5; }
+.wiki-backlink { color: var(--accent); font-weight: 600; text-decoration: none; }
+.wiki-backlink:hover { text-decoration: underline; }
+.wiki-backlink-path { margin-left: 8px; color: var(--fg-muted); font-size: .78em; }
+.wiki-backlink-snippet { margin-top: 3px; color: var(--fg-muted); font-size: .85em; }
+
+body.for-export #wiki-backlinks { display: none !important; }
+
 /* ───────────── [TOC] 正文目录 ───────────── */
 .md-toc {
     margin: 1.4em 0 2em;
@@ -1558,7 +1591,7 @@ body.mode-ir .vditor-reset ::selection { background: var(--accent-soft, rgba(37,
         max-width: none !important;
     }
 
-    #readbar, #back-top, #goto-panel, #slideshow, .heading-anchor, .annot-pop,
+    #readbar, #back-top, #goto-panel, #slideshow, #wiki-backlinks, .heading-anchor, .annot-pop,
     .code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .bubble,
     .lightbox, .lightbox-hint, .source-pane, #split-grip, .ir-tip,
     #source.ir-source, #source.ir-fallback-source,

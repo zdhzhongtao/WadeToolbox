@@ -332,6 +332,28 @@ test('setSourceText 整篇替换源码并通知宿主', () => {
   assert.equal(messages(w, 'sourceChanged').length, 1);
 });
 
+test('点击 Wiki 双链与反向链接会通知宿主打开目标', () => {
+  const dom = makePage(
+    'read',
+    '<div class="markdown-body"><p><a class="wiki-link" href="#" data-wiki="目标">目标</a></p></div>'
+  );
+  const w = dom.window;
+
+  const wiki = w.document.querySelector('a.wiki-link');
+  wiki.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
+  assert.deepEqual(messages(w, 'openWiki').map((m) => m.payload), ['目标']);
+
+  sendHostMessage(w, {
+    kind: 'backlinks',
+    payload:
+      '<section id="wiki-backlinks"><a class="wiki-backlink" href="#" data-path="C:/docs/a.md">A</a></section>'
+  });
+  const backlink = w.document.querySelector('a.wiki-backlink');
+  assert.ok(backlink);
+  backlink.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
+  assert.deepEqual(messages(w, 'openBacklink').map((m) => m.payload), ['C:/docs/a.md']);
+});
+
 test('多色标注正确渲染配色类且 v0.7.0 新增快捷键全部转发', () => {
   const dom = makePage('read', '<div class="markdown-body"><p>这是一段用于高亮测试的正文内容</p></div>');
   const w = dom.window;

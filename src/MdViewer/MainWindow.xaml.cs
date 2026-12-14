@@ -353,9 +353,15 @@ namespace MdViewer
                         PostToPage("splitRatio", App.Settings.SplitRatio.ToString("0.00", CultureInfo.InvariantCulture));
                         PostToPage("focusReading", _focusReading ? "1" : "0");
                         PostToPage("autoScroll", _autoScrollSpeed.ToString(CultureInfo.InvariantCulture));
+                        if (!string.IsNullOrEmpty(_pendingWikiAnchor))
+                        {
+                            PostToPage("scrollTo", _pendingWikiAnchor);
+                            _pendingWikiAnchor = null;
+                        }
                         if (FindBar != null && FindBar.Visibility == Visibility.Visible
                             && !string.IsNullOrEmpty(FindBox.Text))
                             StartFind();
+                        _ = RefreshBacklinksAsync();
 
                     }
                     else if (kind == "shortcut")
@@ -402,6 +408,20 @@ namespace MdViewer
                     else if (kind == "slideshowClosed")
                     {
                         OnSlideshowClosed();
+                    }
+                    else if (kind == "openWiki")
+                    {
+                        string target = json.RootElement.TryGetProperty("payload", out var wiki)
+                            ? wiki.GetString()
+                            : null;
+                        OpenWikiTarget(target);
+                    }
+                    else if (kind == "openBacklink")
+                    {
+                        string backlink = json.RootElement.TryGetProperty("payload", out var back)
+                            ? back.GetString()
+                            : null;
+                        OpenBacklink(backlink);
                     }
                     else if (kind == "splitRatio")
                     {

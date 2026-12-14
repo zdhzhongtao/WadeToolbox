@@ -326,7 +326,7 @@
                         <MenuItem Header="导出 PDF" InputGestureText="Ctrl+P" Click="MenuExportPdf_Click" />
                         <MenuItem Header="导出长图（PNG）" InputGestureText="Ctrl+Shift+S" Click="MenuExportPng_Click" />
                         <MenuItem Header="导出 HTML" Click="MenuExportHtml_Click" />
-                        <MenuItem Header="导出 Word 文档（.doc）" Click="MenuExportWord_Click" />
+                        <MenuItem Header="导出 Word 文档（.docx）" Click="MenuExportWord_Click" />
                         <Separator />
                         <MenuItem Header="导出笔记为 Markdown" Click="MenuExportNotes_Click" />
                     </MenuItem>
@@ -969,7 +969,7 @@
                             Click="ThemeQuickToggle_Click" ToolTip="切换浅色 / 深色 (Ctrl+Shift+D)"
                             AutomationProperties.Name="切换深浅色">
                         <Path Style="{StaticResource StatusIconPath}"
-                              Data="M8,4.2 A3.8,3.8 0 1 0 8,11.8 A3.8,3.8 0 1 0 8,4.2 M8,1.5 V3 M8,13 V14.5 M1.5,8 H3 M13,8 H14.5 M3.4,3.4 L4.5,4.5 M11.5,11.5 L12.6,12.6 M12.6,3.4 L11.5,4.5 M4.5,11.5 L3.4,12.6" />
+                              Data="M8,4.8 A3.2,3.2 0 1 0 8,11.2 A3.2,3.2 0 1 0 8,4.8 M8,2.5 V4 M8,12 V13.5 M2.5,8 H4 M12,8 H13.5 M4.1,4.1 L5.2,5.2 M10.8,10.8 L11.9,11.9 M11.9,4.1 L10.8,5.2 M5.2,10.8 L4.1,11.9" />
                     </Button>
 
                     <!-- 朗读 / 暂停 / 继续 -->

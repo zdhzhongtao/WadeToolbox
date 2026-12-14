@@ -491,8 +491,8 @@ namespace MdViewer
             var dialog = new SaveFileDialog
             {
                 Title = "导出 Word 文档",
-                Filter = "Word 文档|*.doc",
-                FileName = Path.GetFileNameWithoutExtension(_currentPath) + ".doc",
+                Filter = "Word 文档|*.docx",
+                FileName = Path.GetFileNameWithoutExtension(_currentPath) + ".docx",
                 InitialDirectory = Directory.Exists(App.Settings.LastDir) ? App.Settings.LastDir : null
             };
             if (dialog.ShowDialog(this) != true) return;
@@ -506,10 +506,10 @@ namespace MdViewer
                     return;
                 }
 
-                string word = WordExport.Wrap(page, Path.GetFileNameWithoutExtension(_currentPath));
-                File.WriteAllText(dialog.FileName, word, new UTF8Encoding(true));
+                byte[] docx = DocxExport.Build(page, Path.GetFileNameWithoutExtension(_currentPath));
+                File.WriteAllBytes(dialog.FileName, docx);
                 StatusRight.Text = "已导出 Word 文档：" + Path.GetFileName(dialog.FileName);
-                ShowToast("已导出 Word 文档", "Word 兼容 HTML；图片仍是相对路径。", dialog.FileName);
+                ShowToast("已导出 Word 文档（.docx）", "Word 打开时会导入正文；图片仍是相对路径。", dialog.FileName);
             }
             catch (Exception ex)
             {

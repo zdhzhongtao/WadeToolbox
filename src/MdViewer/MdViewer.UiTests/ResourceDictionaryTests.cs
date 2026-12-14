@@ -13,6 +13,8 @@ namespace MdViewer.UiTests
         {
             Exception failure = null;
             bool loaded = false;
+            bool findReplaceWorks = false;
+            bool pinnedSortWorks = false;
             bool hasPrimary = false;
             bool hasStatusIcon = false;
             bool hasThemedControls = false;
@@ -50,8 +52,37 @@ namespace MdViewer.UiTests
                         && window.FindName("FocusReadingMenuItem") != null
                         && window.FindName("ThemeQuickButton") != null
                         && window.FindName("SpeakStatusButton") != null
+                        && window.FindName("FindReplaceRow") != null
+                        && window.FindName("ReplaceBox") != null
+                        && window.FindName("AutoScrollOffMenuItem") != null
+                        && window.FindName("AutoScroll1MenuItem") != null
+                        && window.FindName("AutoScroll2MenuItem") != null
+                        && window.FindName("AutoScroll3MenuItem") != null
                         && window.FindName("TemplateMenu") is System.Windows.Controls.MenuItem templateMenu
                         && templateMenu.Items.Count >= 5;
+
+                    MethodInfo showFind = typeof(MdViewer.MainWindow).GetMethod(
+                        "ShowFindBar", BindingFlags.NonPublic | BindingFlags.Instance);
+                    var replaceRow = window.FindName("FindReplaceRow") as System.Windows.FrameworkElement;
+                    showFind.Invoke(window, new object[] { true });
+                    findReplaceWorks = replaceRow != null
+                        && replaceRow.Visibility == System.Windows.Visibility.Visible;
+                    showFind.Invoke(window, new object[] { false });
+                    findReplaceWorks = findReplaceWorks
+                        && replaceRow.Visibility == System.Windows.Visibility.Collapsed;
+
+                    var tabsField = typeof(MdViewer.MainWindow).GetField(
+                        "_tabs", BindingFlags.NonPublic | BindingFlags.Instance);
+                    var tabs = (System.Collections.Generic.List<MdViewer.TabEntry>)tabsField.GetValue(window);
+                    tabs.Clear();
+                    tabs.Add(new MdViewer.TabEntry { Path = @"C:\t\a.md", Title = "a", IsPinned = false });
+                    tabs.Add(new MdViewer.TabEntry { Path = @"C:\t\b.md", Title = "b", IsPinned = true });
+                    var sort = typeof(MdViewer.MainWindow).GetMethod(
+                        "SortPinnedFirst", BindingFlags.NonPublic | BindingFlags.Instance);
+                    sort.Invoke(window, null);
+                    pinnedSortWorks = tabs.Count == 2 && tabs[0].IsPinned && !tabs[1].IsPinned;
+                    tabs.Clear();
+
                     window.Close();
                     app.Shutdown();
                 }
@@ -69,6 +100,8 @@ namespace MdViewer.UiTests
             Assert.True(hasStatusIcon, "缺少 StatusIconToggle 样式");
             Assert.True(hasThemedControls, "缺少深色/浅色 ComboBox/CheckBox/RadioButton 样式");
             Assert.True(loaded, "MainWindow 缺少状态栏 / 目录 / 保存 / 全文检索控件");
+            Assert.True(findReplaceWorks, "查找替换行没有随 ShowFindBar 正确显示/隐藏");
+            Assert.True(pinnedSortWorks, "固定标签没有被排到最左边");
         }
 
         [Fact]

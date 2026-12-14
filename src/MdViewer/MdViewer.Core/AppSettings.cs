@@ -151,6 +151,14 @@ namespace MdViewer.Core
             set { History.OpenTabs = value; }
         }
 
+        /// <summary>被固定的标签路径（会话恢复后仍保持固定）。</summary>
+        [JsonIgnore]
+        public List<string> PinnedTabs
+        {
+            get { return History.PinnedTabs; }
+            set { History.PinnedTabs = value; }
+        }
+
         /// <summary>「用其他程序编辑」用的命令（空 = 自动找 VS Code → Typora → 记事本）。</summary>
         public string ExternalEditor { get; set; } = string.Empty;
 
@@ -438,6 +446,9 @@ namespace MdViewer.Core
             // 会话痕迹也保留：下次打开还是那几篇、那个目录
             defaults.OpenTabs = current.OpenTabs != null
                 ? new List<string>(current.OpenTabs)
+                : new List<string>();
+            defaults.PinnedTabs = current.PinnedTabs != null
+                ? new List<string>(current.PinnedTabs)
                 : new List<string>();
             defaults.LastDocument = current.LastDocument ?? string.Empty;
             defaults.FolderRoot = current.FolderRoot ?? string.Empty;

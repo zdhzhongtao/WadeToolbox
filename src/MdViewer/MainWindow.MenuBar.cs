@@ -1,5 +1,6 @@
 using System;
 using System.Windows;
+using System.Windows.Controls;
 
 namespace MdViewer
 {
@@ -30,6 +31,7 @@ namespace MdViewer
         private void MenuCopyRich_Click(object sender, RoutedEventArgs e) => _ = CopyRichTextAsync();
         private void MenuExternal_Click(object sender, RoutedEventArgs e) => OpenInExternalEditor();
         private void MenuFind_Click(object sender, RoutedEventArgs e) => ShowFindBar();
+        private void MenuFindReplace_Click(object sender, RoutedEventArgs e) => ShowFindBar(true);
 
         // ── 视图 ──
         private void MenuAppearance_Click(object sender, RoutedEventArgs e) => OpenAppearancePopup();
@@ -37,6 +39,14 @@ namespace MdViewer
         private void MenuWide_Click(object sender, RoutedEventArgs e) => HandleShortcut("wide");
         private void MenuZen_Click(object sender, RoutedEventArgs e) => HandleShortcut("zen");
         private void MenuFocusReading_Click(object sender, RoutedEventArgs e) => ToggleFocusReading();
+        private void MenuSlideshow_Click(object sender, RoutedEventArgs e) => ToggleSlideshow();
+        private void MenuAutoScroll_Click(object sender, RoutedEventArgs e)
+        {
+            var item = sender as MenuItem;
+            int speed = 0;
+            if (item != null && item.Tag != null) int.TryParse(item.Tag.ToString(), out speed);
+            SetAutoScrollSpeed(speed);
+        }
         private void MenuPin_Click(object sender, RoutedEventArgs e) => ToggleTopmost();
         private void MenuFontUp_Click(object sender, RoutedEventArgs e) => HandleShortcut("fontUp");
         private void MenuFontDown_Click(object sender, RoutedEventArgs e) => HandleShortcut("fontDown");
@@ -73,6 +83,7 @@ namespace MdViewer
         private void MenuExportPdf_Click(object sender, RoutedEventArgs e) => ExportPdf_Click(null, e);
         private void MenuExportPng_Click(object sender, RoutedEventArgs e) => ExportPng_Click(null, e);
         private void MenuExportHtml_Click(object sender, RoutedEventArgs e) => ExportHtml_Click(null, e);
+        private void MenuExportWord_Click(object sender, RoutedEventArgs e) => ExportWord_Click(null, e);
         private void MenuExportNotes_Click(object sender, RoutedEventArgs e) => ExportNotesMarkdown();
 
         // ── 工具 ──

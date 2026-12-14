@@ -290,6 +290,7 @@
                                   ToolTip="复制为富文本，可直接粘贴到 Word / 飞书 / 邮件" />
                         <MenuItem Header="用外部程序编辑" InputGestureText="Ctrl+Shift+E" Click="MenuExternal_Click" />
                         <MenuItem Header="查找" InputGestureText="Ctrl+F" Click="MenuFind_Click" />
+                        <MenuItem Header="查找与替换…" InputGestureText="Ctrl+H" Click="MenuFindReplace_Click" />
                     </MenuItem>
                     <MenuItem Header="视图" Style="{StaticResource MenuBarItem}">
                         <MenuItem Header="阅读外观 Aa…" Click="MenuAppearance_Click" />
@@ -300,6 +301,13 @@
                                   IsCheckable="True" Click="MenuWide_Click" />
                         <MenuItem Header="无干扰" InputGestureText="F11" Click="MenuZen_Click" />
                         <MenuItem x:Name="FocusReadingMenuItem" Header="专注段落" IsCheckable="True" Click="MenuFocusReading_Click" />
+                        <MenuItem Header="幻灯片演示" InputGestureText="Shift+F5" Click="MenuSlideshow_Click" />
+                        <MenuItem Header="自动滚动">
+                            <MenuItem x:Name="AutoScrollOffMenuItem" Header="关闭" Tag="0" IsCheckable="True" IsChecked="True" Click="MenuAutoScroll_Click" />
+                            <MenuItem x:Name="AutoScroll1MenuItem" Header="1x 慢速" Tag="1" IsCheckable="True" Click="MenuAutoScroll_Click" />
+                            <MenuItem x:Name="AutoScroll2MenuItem" Header="2x 中速" Tag="2" IsCheckable="True" Click="MenuAutoScroll_Click" />
+                            <MenuItem x:Name="AutoScroll3MenuItem" Header="3x 快速" Tag="3" IsCheckable="True" Click="MenuAutoScroll_Click" />
+                        </MenuItem>
                         <MenuItem x:Name="PinMenuItem" Header="窗口置顶" InputGestureText="Alt+P"
                                   IsCheckable="True" Click="MenuPin_Click" />
                         <Separator />
@@ -318,6 +326,7 @@
                         <MenuItem Header="导出 PDF" InputGestureText="Ctrl+P" Click="MenuExportPdf_Click" />
                         <MenuItem Header="导出长图（PNG）" InputGestureText="Ctrl+Shift+S" Click="MenuExportPng_Click" />
                         <MenuItem Header="导出 HTML" Click="MenuExportHtml_Click" />
+                        <MenuItem Header="导出 Word 文档（.doc）" Click="MenuExportWord_Click" />
                         <Separator />
                         <MenuItem Header="导出笔记为 Markdown" Click="MenuExportNotes_Click" />
                     </MenuItem>
@@ -403,6 +412,9 @@
                               VerticalScrollBarVisibility="Disabled">
                     <StackPanel x:Name="TabBarHost" Orientation="Horizontal"
                                 VerticalAlignment="Stretch"
+                                AllowDrop="True"
+                                DragOver="TabBarHost_DragOver"
+                                Drop="TabBarHost_Drop"
                                 MouseDown="TabBar_MouseDown" />
                 </ScrollViewer>
             </Grid>
@@ -412,30 +424,44 @@
         <Border x:Name="FindBar" Grid.Row="2" Visibility="Collapsed" Padding="10,6"
                 Background="{DynamicResource ThemeCardBg}"
                 BorderBrush="{DynamicResource ThemeDivider}" BorderThickness="0,0,0,1">
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBox x:Name="FindBox" Width="280" Style="{StaticResource SearchTextBox}"
-                         Tag="在文档中查找…"
-                         TextChanged="FindBox_TextChanged" KeyDown="FindBox_KeyDown" />
-                <ToggleButton x:Name="FindCaseToggle" Style="{StaticResource StatusIconToggle}"
-                              Width="28" Height="24" Margin="6,0,0,0" Click="FindCaseToggle_Click"
-                              ToolTip="区分大小写" AutomationProperties.Name="区分大小写">
-                    <TextBlock Text="Aa" FontSize="11.5" FontWeight="SemiBold"
-                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
-                </ToggleButton>
-                <TextBlock x:Name="FindLabel" Text="0/0" Style="{StaticResource MutedText}"
-                           VerticalAlignment="Center" Margin="8,0,6,0" MinWidth="42" TextAlignment="Center" />
-                <Button Style="{StaticResource FlatIconButton}" Click="FindPrev_Click"
-                        ToolTip="上一个 (Shift+Enter)" AutomationProperties.Name="上一个">
-                    <Path Style="{StaticResource StatusIconPath}" Data="M4,10 L8,6 L12,10" />
-                </Button>
-                <Button Style="{StaticResource FlatIconButton}" Margin="2,0,0,0" Click="FindNext_Click"
-                        ToolTip="下一个 (Enter)" AutomationProperties.Name="下一个">
-                    <Path Style="{StaticResource StatusIconPath}" Data="M4,6 L8,10 L12,6" />
-                </Button>
-                <Button Style="{StaticResource FlatIconButton}" Margin="4,0,0,0" Click="FindClose_Click"
-                        ToolTip="关闭 (Esc)" AutomationProperties.Name="关闭搜索">
-                    <Path Style="{StaticResource StatusIconPath}" Data="M4.5,4.5 L11.5,11.5 M11.5,4.5 L4.5,11.5" />
-                </Button>
+            <StackPanel VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBox x:Name="FindBox" Width="280" Style="{StaticResource SearchTextBox}"
+                             Tag="在文档中查找…"
+                             TextChanged="FindBox_TextChanged" KeyDown="FindBox_KeyDown" />
+                    <ToggleButton x:Name="FindCaseToggle" Style="{StaticResource StatusIconToggle}"
+                                  Width="28" Height="24" Margin="6,0,0,0" Click="FindCaseToggle_Click"
+                                  ToolTip="区分大小写" AutomationProperties.Name="区分大小写">
+                        <TextBlock Text="Aa" FontSize="11.5" FontWeight="SemiBold"
+                                   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
+                    </ToggleButton>
+                    <TextBlock x:Name="FindLabel" Text="0/0" Style="{StaticResource MutedText}"
+                               VerticalAlignment="Center" Margin="8,0,6,0" MinWidth="42" TextAlignment="Center" />
+                    <Button Style="{StaticResource FlatIconButton}" Click="FindPrev_Click"
+                            ToolTip="上一个 (Shift+Enter)" AutomationProperties.Name="上一个">
+                        <Path Style="{StaticResource StatusIconPath}" Data="M4,10 L8,6 L12,10" />
+                    </Button>
+                    <Button Style="{StaticResource FlatIconButton}" Margin="2,0,0,0" Click="FindNext_Click"
+                            ToolTip="下一个 (Enter)" AutomationProperties.Name="下一个">
+                        <Path Style="{StaticResource StatusIconPath}" Data="M4,6 L8,10 L12,6" />
+                    </Button>
+                    <Button Style="{StaticResource FlatIconButton}" Margin="4,0,0,0" Click="FindClose_Click"
+                            ToolTip="关闭 (Esc)" AutomationProperties.Name="关闭搜索">
+                        <Path Style="{StaticResource StatusIconPath}" Data="M4.5,4.5 L11.5,11.5 M11.5,4.5 L4.5,11.5" />
+                    </Button>
+                </StackPanel>
+
+                <StackPanel x:Name="FindReplaceRow" Orientation="Horizontal" VerticalAlignment="Center"
+                            Visibility="Collapsed" Margin="0,6,0,0">
+                    <TextBox x:Name="ReplaceBox" Width="280" Style="{StaticResource SearchTextBox}"
+                             Tag="替换为…" KeyDown="ReplaceBox_KeyDown" />
+                    <Button Content="替换" Style="{StaticResource GhostButton}" Padding="12,3"
+                            Margin="6,0,0,0" Click="FindReplaceOne_Click" />
+                    <Button Content="全部替换" Style="{StaticResource GhostButton}" Padding="12,3"
+                            Margin="6,0,0,0" Click="FindReplaceAll_Click" />
+                    <TextBlock Text="替换会改写源码；阅读态需 Ctrl+S 保存" Style="{StaticResource MutedText}"
+                               FontSize="11" VerticalAlignment="Center" Margin="10,0,0,0" />
+                </StackPanel>
             </StackPanel>
         </Border>
 
@@ -1303,6 +1329,7 @@
                             <TextBlock Text="Ctrl+Shift+P    命令面板（含主题直切）" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
                             <TextBlock Text="Ctrl+E          最近打开" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
                             <TextBlock Text="Ctrl+F          页内查找（含区分大小写）" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                            <TextBlock Text="Ctrl+H          查找与替换" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
                             <TextBlock Text="Ctrl+G          跳转到指定行" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
                             <TextBlock Text="Ctrl+N / Ctrl+O 新建 / 打开文档" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
                             <TextBlock Text="Ctrl+W          关闭当前标签" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
@@ -1317,6 +1344,7 @@
                             <TextBlock Text="Ctrl+T          显示 / 隐藏侧栏" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
                             <TextBlock Text="Ctrl+Shift+W    宽屏开关" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
                             <TextBlock Text="F11 / Esc       无干扰全屏" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                            <TextBlock Text="Shift+F5        幻灯片演示" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
                             <TextBlock Text="Alt+P           窗口置顶开关" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
                             <TextBlock Text="Ctrl+Shift+D    浅色 / 深色主题快切" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
                             <TextBlock Text="Ctrl+加/减/0    字号缩放（12~32px）" Style="{StaticResource MutedText}" Margin="0,0,0,4" />

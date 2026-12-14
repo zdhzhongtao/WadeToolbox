@@ -32,6 +32,9 @@ namespace MdViewer.Core
 
         /// <summary>上次打开着的标签（会话恢复用）。</summary>
         public List<string> OpenTabs { get; set; } = new List<string>();
+
+        /// <summary>被固定的标签（会话恢复后仍保持固定；关闭其他标签时保留）。</summary>
+        public List<string> PinnedTabs { get; set; } = new List<string>();
     }
 
     /// <summary>history.json 的读写与迁移。</summary>
@@ -174,6 +177,28 @@ namespace MdViewer.Core
                 }
                 if (kept.Count > 20) kept.RemoveRange(0, kept.Count - 20);
                 data.OpenTabs = kept;
+            }
+
+            if (data.PinnedTabs == null)
+            {
+                data.PinnedTabs = new List<string>();
+            }
+            else
+            {
+                var open = new HashSet<string>(data.OpenTabs, StringComparer.OrdinalIgnoreCase);
+                var kept = new List<string>();
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string path in data.PinnedTabs)
+                {
+                    if (string.IsNullOrWhiteSpace(path)) continue;
+                    string full;
+                    try { full = Path.GetFullPath(path.Trim()); }
+                    catch (Exception) { full = path.Trim(); }
+                    if (!open.Contains(full)) continue;
+                    if (!seen.Add(full)) continue;
+                    kept.Add(full);
+                }
+                data.PinnedTabs = kept;
             }
         }
     }

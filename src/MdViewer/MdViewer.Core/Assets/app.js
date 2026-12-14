@@ -111,6 +111,23 @@
         }
     }
 
+    // 整篇替换源码：查找替换和「一键规范化」共用。IR 走 Vditor，分屏走 textarea。
+    function setSourceText(text) {
+        var value = String(text == null ? '' : text);
+        if (vditor && vditorReady && typeof vditor.setValue === 'function') {
+            try {
+                vditor.setValue(value);
+                syncVditorSource();
+                return;
+            } catch (e) { }
+        }
+        if (sourceBox) {
+            sourceBox.value = value;
+            try { sourceBox.setSelectionRange(value.length, value.length); } catch (e) { }
+            sourceBox.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+    }
+
     // 多行 Tab / Shift+Tab 缩进与反缩进
     function handleTextareaTab(target, shiftKey) {
         var val = target.value;
@@ -2276,6 +2293,192 @@
         document.body.classList.toggle('focus-reading', enabled && !splitMode && !irMode);
     }
 
+    // ───────────────────────── 自动滚动 ─────────────────────────
+
+    var autoScrollSpeed = 0;
+    var autoScrollRaf = 0;
+    var autoScrollLast = 0;
+
+    function stopAutoScroll(notify) {
+        autoScrollSpeed = 0;
+        if (autoScrollRaf) {
+            try { cancelAnimationFrame(autoScrollRaf); } catch (e) { }
+        }
+        autoScrollRaf = 0;
+        autoScrollLast = 0;
+        document.body.classList.remove('auto-scrolling');
+        if (notify) post('autoScrollEnded', 'stopped');
+    }
+
+    function autoScrollTick(ts) {
+        if (!autoScrollSpeed) return;
+        if (!autoScrollLast) autoScrollLast = ts;
+        var dt = Math.min(80, Math.max(0, ts - autoScrollLast));
+        autoScrollLast = ts;
+
+        var maxY = Math.max(0, (document.documentElement.scrollHeight || 0) - window.innerHeight);
+        var next = (window.scrollY || 0) + autoScrollSpeed * 28 * dt / 1000;
+        if (next >= maxY - 1) {
+            window.scrollTo(0, maxY);
+            stopAutoScroll(true);
+            return;
+        }
+        window.scrollTo(0, next);
+        autoScrollRaf = requestAnimationFrame(autoScrollTick);
+    }
+
+    function setAutoScroll(speed) {
+        var value = parseInt(speed, 10);
+        if (!isFinite(value) || value < 0 || value > 3) value = 0;
+
+        if (autoScrollRaf) {
+            try { cancelAnimationFrame(autoScrollRaf); } catch (e) { }
+        }
+        autoScrollRaf = 0;
+        autoScrollLast = 0;
+        autoScrollSpeed = value;
+        document.body.classList.toggle('auto-scrolling', value > 0);
+        if (value > 0) autoScrollRaf = requestAnimationFrame(autoScrollTick);
+        post('autoScrollState', String(value));
+    }
+
+    // 用户自己滚动/按键时立即让位，不要和读者的手抢滚动条。
+    window.addEventListener('wheel', function () {
+        if (autoScrollSpeed > 0) stopAutoScroll(true);
+    }, { passive: true });
+    window.addEventListener('touchstart', function () {
+        if (autoScrollSpeed > 0) stopAutoScroll(true);
+    }, { passive: true });
+    window.addEventListener('keydown', function (e) {
+        if (autoScrollSpeed > 0 && e.key !== 'F11') stopAutoScroll(true);
+    }, true);
+
+    // ───────────────────────── 幻灯片演示 ─────────────────────────
+
+    var slideshowEl = null;
+    var slideshowStage = null;
+    var slideshowCounter = null;
+    var slideshowGroups = [];
+    var slideIndex = 0;
+    var slideshowOpen = false;
+
+    function splitSlideNodes() {
+        var children = Array.prototype.slice.call(root.children);
+        var explicit = false;
+        for (var i = 0; i < children.length; i++) {
+            if (children[i].tagName === 'HR') { explicit = true; break; }
+        }
+
+        var groups = [];
+        var current = [];
+        function flush() {
+            if (current.length > 0) {
+                var hasContent = false;
+                for (var k = 0; k < current.length; k++) {
+                    var el = current[k];
+                    if (el.tagName === 'HR') continue;
+                    if ((el.textContent || '').trim().length > 0 ||
+                        (el.querySelector && el.querySelector('img, table, pre, svg'))) {
+                        hasContent = true;
+                        break;
+                    }
+                }
+                if (hasContent) groups.push(current);
+            }
+            current = [];
+        }
+
+        for (var n = 0; n < children.length; n++) {
+            var node = children[n];
+            if (explicit && node.tagName === 'HR') { flush(); continue; }
+            if (!explicit && /^H[12]$/.test(node.tagName) && current.length > 0) flush();
+            current.push(node);
+        }
+        flush();
+        return groups;
+    }
+
+    function renderSlide() {
+        if (!slideshowStage) return;
+        slideshowStage.innerHTML = '';
+        var group = slideshowGroups[slideIndex] || [];
+        for (var i = 0; i < group.length; i++) {
+            slideshowStage.appendChild(group[i].cloneNode(true));
+        }
+        if (slideshowCounter) {
+            slideshowCounter.textContent = (slideIndex + 1) + ' / ' + slideshowGroups.length;
+        }
+    }
+
+    function nextSlide() {
+        if (!slideshowOpen || slideIndex >= slideshowGroups.length - 1) return;
+        slideIndex++;
+        renderSlide();
+    }
+
+    function prevSlide() {
+        if (!slideshowOpen || slideIndex <= 0) return;
+        slideIndex--;
+        renderSlide();
+    }
+
+    function closeSlideshow() {
+        if (!slideshowOpen) return;
+        slideshowOpen = false;
+        document.body.classList.remove('slideshow-open');
+        if (slideshowEl && slideshowEl.parentNode) slideshowEl.parentNode.removeChild(slideshowEl);
+        slideshowEl = null;
+        slideshowStage = null;
+        slideshowCounter = null;
+        slideshowGroups = [];
+        post('slideshowClosed', '');
+    }
+
+    function startSlideshow() {
+        if (slideshowOpen) return;
+        var groups = splitSlideNodes();
+        if (groups.length === 0) {
+            post('notice', '当前文档没有可放映的内容');
+            post('slideshowClosed', '');
+            return;
+        }
+
+        slideshowGroups = groups;
+        slideIndex = 0;
+        slideshowEl = document.createElement('div');
+        slideshowEl.id = 'slideshow';
+        slideshowEl.className = 'mdv-no-export';
+        slideshowEl.innerHTML =
+            '<div class="slideshow-stage"></div>' +
+            '<div class="slideshow-bar">' +
+            '<button type="button" class="slideshow-prev" aria-label="上一页">‹</button>' +
+            '<span class="slideshow-count"></span>' +
+            '<button type="button" class="slideshow-next" aria-label="下一页">›</button>' +
+            '<button type="button" class="slideshow-close">退出 Esc</button>' +
+            '</div>';
+        slideshowStage = slideshowEl.querySelector('.slideshow-stage');
+        slideshowCounter = slideshowEl.querySelector('.slideshow-count');
+        slideshowEl.querySelector('.slideshow-prev').addEventListener('click', prevSlide);
+        slideshowEl.querySelector('.slideshow-next').addEventListener('click', nextSlide);
+        slideshowEl.querySelector('.slideshow-close').addEventListener('click', closeSlideshow);
+        document.body.appendChild(slideshowEl);
+        slideshowOpen = true;
+        document.body.classList.add('slideshow-open');
+        renderSlide();
+        post('slideshowState', 'open');
+    }
+
+    function handleSlideshowKey(e) {
+        if (!slideshowOpen) return false;
+        var key = e.key;
+        if (key === 'Escape') { closeSlideshow(); e.preventDefault(); return true; }
+        if (key === 'ArrowRight' || key === ' ' || key === 'PageDown') { nextSlide(); e.preventDefault(); return true; }
+        if (key === 'ArrowLeft' || key === 'PageUp') { prevSlide(); e.preventDefault(); return true; }
+        if (key === 'Home') { slideIndex = 0; renderSlide(); e.preventDefault(); return true; }
+        if (key === 'End') { slideIndex = slideshowGroups.length - 1; renderSlide(); e.preventDefault(); return true; }
+        return true; // 放映期间吞掉其它快捷键，避免误触
+    }
+
     // ───────────────────────── 跳转到行（Ctrl+G） ─────────────────────────
 
     var gotoPanel = null;
@@ -2455,6 +2658,13 @@
                 setZen(payload);
             } else if (msg.kind === 'focusReading') {
                 setFocusReading(payload);
+            } else if (msg.kind === 'autoScroll') {
+                setAutoScroll(payload);
+            } else if (msg.kind === 'slideshow') {
+                if (String(payload || '') === 'stop') closeSlideshow();
+                else startSlideshow();
+            } else if (msg.kind === 'setSourceText') {
+                setSourceText(payload);
             } else if (msg.kind === 'gotoLine') {
                 openGotoPanel(payload);
             } else if (msg.kind === 'annotations') {
@@ -2563,7 +2773,7 @@
             }
 
             var junk = clone.querySelectorAll(
-                'script, link[rel="stylesheet"], .bubble, .annot-pop, #readbar, #back-top, #goto-panel, .heading-anchor, .code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .lightbox, .source-pane, #split-grip, .ir-tip, #source.ir-source, #source.ir-fallback-source');
+                'script, link[rel="stylesheet"], .bubble, .annot-pop, #readbar, #back-top, #goto-panel, #slideshow, .heading-anchor, .code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .lightbox, .source-pane, #split-grip, .ir-tip, #source.ir-source, #source.ir-fallback-source');
             for (var i = 0; i < junk.length; i++) {
                 if (junk[i].parentNode) junk[i].parentNode.removeChild(junk[i]);
             }
@@ -2622,7 +2832,7 @@
 
             var body = clone.querySelector('body');
             if (body) {
-                body.classList.remove('zen', 'capturing', 'tts-active', 'mode-split', 'mode-ir', 'focus-reading');
+                body.classList.remove('zen', 'capturing', 'tts-active', 'mode-split', 'mode-ir', 'focus-reading', 'slideshow-open');
                 body.classList.add('for-export');
             }
 
@@ -2667,6 +2877,7 @@
             if (!shift && (key === 's' || key === 'S')) return 'save';
             if (!shift && (key === 'o' || key === 'O')) return 'open';
             if (!shift && (key === 'f' || key === 'F')) return 'find';
+            if (!shift && (key === 'h' || key === 'H')) return 'findReplace';
             if (!shift && (key === 'g' || key === 'G')) return 'gotoLine';
             if (!shift && (key === 'p' || key === 'P')) return 'exportPdf';
             if (!shift && !vditor && (key === 'e' || key === 'E')) return 'recent';
@@ -2677,6 +2888,7 @@
             if (key === '0') return 'fontReset';
         }
 
+        if (shift && !ctrl && !alt && key === 'F5') return 'slideshow';
         if (key === 'F11') return 'zen';
         if (key === 'F5') return 'reload';
         if (alt && !ctrl && (key === 'p' || key === 'P')) return 'pinWindow';
@@ -2687,6 +2899,7 @@
     }
 
     function forwardShortcut(e) {
+        if (handleSlideshowKey(e)) return;
         var action = shortcutAction(e);
         if (!action) return;
         if (action !== 'escape') e.preventDefault();

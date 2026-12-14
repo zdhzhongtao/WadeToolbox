@@ -58,7 +58,10 @@ namespace MdViewer
                     Recent_Click(null, new RoutedEventArgs());
                     return true;
                 case "find":
-                    ShowFindBar();
+                    ShowFindBar(false);
+                    return true;
+                case "findReplace":
+                    ShowFindBar(true);
                     return true;
                 case "gotoLine":
                     if (!_session.HasDocument)
@@ -113,6 +116,9 @@ namespace MdViewer
                     return true;
                 case "zen":
                     ToggleZenMode();
+                    return true;
+                case "slideshow":
+                    ToggleSlideshow();
                     return true;
                 case "back":
                     Back_Click(null, new RoutedEventArgs());
@@ -195,6 +201,7 @@ namespace MdViewer
                     case Key.Tab: return "nextTab";
                     case Key.O: return "open";
                     case Key.F: return "find";
+                    case Key.H: return "findReplace";
                     case Key.G: return "gotoLine";
                     case Key.P: return "exportPdf";
                     case Key.S: return "save";
@@ -220,6 +227,7 @@ namespace MdViewer
                 return null;
             }
 
+            if (shift && !ctrl && !alt && key == Key.F5) return "slideshow";
             if (key == Key.F11) return "zen";
             if (key == Key.F5) return "reload";
             if (key == Key.Escape) return "escape";

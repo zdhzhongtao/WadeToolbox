@@ -562,6 +562,7 @@ namespace MdViewer
             {
                 await Task.Delay(260);
                 FindBar.Visibility = Visibility.Visible;
+                FindReplaceRow.Visibility = Visibility.Collapsed;
                 _suppressFind = true;
                 FindBox.Text = query;
                 _suppressFind = false;

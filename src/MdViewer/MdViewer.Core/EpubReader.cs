@@ -16,6 +16,12 @@ namespace MdViewer.Core
         public string Title { get; set; } = string.Empty;
         public string Author { get; set; } = string.Empty;
         public string Language { get; set; } = string.Empty;
+        public string Publisher { get; set; } = string.Empty;
+        public string Date { get; set; } = string.Empty;
+        public string Description { get; set; } = string.Empty;
+
+        /// <summary>封面图的可加载地址（由 contentOrigin 虚拟域名拼出；没有封面就是空串）。</summary>
+        public string CoverUrl { get; set; } = string.Empty;
 
         /// <summary>整本书的正文 html（每章一个 &lt;section id="cN"&gt;）。</summary>
         public string BodyHtml { get; set; } = string.Empty;
@@ -161,6 +167,7 @@ namespace MdViewer.Core
                 ReadMetadata(opf, document);
 
                 var manifest = ReadManifest(opf, opfDir);
+                document.CoverUrl = FindCoverUrl(opf, manifest, contentOrigin);
                 var spine = ReadSpine(opf, manifest);
                 if (spine.Count == 0)
                     throw new FriendlyException("这个 EPUB 没有可读的章节（spine 是空的）。");
@@ -181,8 +188,8 @@ namespace MdViewer.Core
                     if (file.Length > 0 && !titleMap.ContainsKey(file)) titleMap[file] = link.Text;
                 }
 
-                var body = new StringBuilder(64 * 1024);
                 var renderedChapters = new List<KeyValuePair<int, string>>(spine.Count);
+                var chapterBodies = new List<string>(spine.Count);
                 var activeChapterOfFile = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
                 var titleByNumber = new Dictionary<int, string>();
 
@@ -206,14 +213,36 @@ namespace MdViewer.Core
 
                     if (string.IsNullOrWhiteSpace(html)) continue;
 
-                    body.Append("<section class=\"epub-chapter\" id=\"c").Append(number).Append("\">\r\n");
-                    if (!HasHeading.IsMatch(html))
-                        body.Append("<h2 class=\"epub-chapter-title\">").Append(WebUtilityEncode(title)).Append("</h2>\r\n");
-                    body.Append(html).Append("\r\n</section>\r\n");
-
+                    chapterBodies.Add(html);
                     renderedChapters.Add(new KeyValuePair<int, string>(number, title));
                     activeChapterOfFile[item.ZipPath] = number;
                     titleByNumber[number] = title;
+                }
+
+                // 章节正文先收集齐再拼：这样每章底部才能知道「上一章 / 下一章」的真实编号
+                // （中间有坏章被跳过时也不会链到不存在的锚点）。
+                var body = new StringBuilder(64 * 1024);
+                for (int i = 0; i < renderedChapters.Count; i++)
+                {
+                    int number = renderedChapters[i].Key;
+                    string title = renderedChapters[i].Value;
+                    string html = chapterBodies[i];
+
+                    body.Append("<section class=\"epub-chapter\" id=\"c").Append(number).Append("\">\r\n");
+                    if (!HasHeading.IsMatch(html))
+                        body.Append("<h2 class=\"epub-chapter-title\">").Append(WebUtilityEncode(title)).Append("</h2>\r\n");
+                    body.Append(html).Append("\r\n");
+
+                    body.Append("<nav class=\"epub-chapter-nav\" aria-label=\"章节导航\">");
+                    if (i > 0)
+                        body.Append("<a class=\"epub-nav-prev\" href=\"#c").Append(renderedChapters[i - 1].Key).Append("\">← 上一章</a>");
+                    else
+                        body.Append("<span class=\"epub-nav-disabled\">← 上一章</span>");
+                    if (i < renderedChapters.Count - 1)
+                        body.Append("<a class=\"epub-nav-next\" href=\"#c").Append(renderedChapters[i + 1].Key).Append("\">下一章 →</a>");
+                    else
+                        body.Append("<span class=\"epub-nav-disabled\">下一章 →</span>");
+                    body.Append("</nav>\r\n</section>\r\n");
                 }
 
                 document.BodyHtml = body.ToString();
@@ -225,6 +254,42 @@ namespace MdViewer.Core
 
                 return document;
             }
+        }
+
+        /// <summary>EPUB 扉页：封面 + 书名 / 作者 / 出版信息。纯静态 HTML，由调用方拼到正文最前面。</summary>
+        public static string BuildHero(EpubDocument doc)
+        {
+            if (doc == null) return string.Empty;
+
+            var sb = new StringBuilder(256);
+            sb.Append("<header class=\"epub-hero\">");
+            if (!string.IsNullOrWhiteSpace(doc.CoverUrl))
+            {
+                sb.Append("<img class=\"epub-cover\" src=\"").Append(WebUtilityEncode(doc.CoverUrl))
+                  .Append("\" alt=\"").Append(WebUtilityEncode(doc.Title + " 封面")).Append("\" loading=\"lazy\" />");
+            }
+
+            sb.Append("<div class=\"epub-hero-text\">");
+            sb.Append("<div class=\"epub-hero-title\">")
+              .Append(WebUtilityEncode(string.IsNullOrWhiteSpace(doc.Title) ? "未命名书籍" : doc.Title))
+              .Append("</div>");
+
+            if (!string.IsNullOrWhiteSpace(doc.Author))
+                sb.Append("<div class=\"epub-hero-author\">").Append(WebUtilityEncode(doc.Author)).Append("</div>");
+
+            var meta = new List<string>();
+            if (!string.IsNullOrWhiteSpace(doc.Publisher)) meta.Add(doc.Publisher);
+            if (!string.IsNullOrWhiteSpace(doc.Date)) meta.Add(doc.Date);
+            if (!string.IsNullOrWhiteSpace(doc.Language)) meta.Add(doc.Language);
+            if (doc.ChapterCount > 0) meta.Add(doc.ChapterCount + " 章");
+            if (meta.Count > 0)
+                sb.Append("<div class=\"epub-hero-meta\">").Append(WebUtilityEncode(string.Join(" · ", meta.ToArray()))).Append("</div>");
+
+            if (!string.IsNullOrWhiteSpace(doc.Description))
+                sb.Append("<div class=\"epub-hero-desc\">").Append(WebUtilityEncode(doc.Description)).Append("</div>");
+
+            sb.Append("</div></header>");
+            return sb.ToString();
         }
 
         // ───────────────────────── zip ─────────────────────────
@@ -436,6 +501,57 @@ namespace MdViewer.Core
                     document.Author = (element.Value ?? string.Empty).Trim();
                 else if (string.Equals(name, "language", StringComparison.OrdinalIgnoreCase) && document.Language.Length == 0)
                     document.Language = (element.Value ?? string.Empty).Trim();
+                else if (string.Equals(name, "publisher", StringComparison.OrdinalIgnoreCase) && document.Publisher.Length == 0)
+                    document.Publisher = (element.Value ?? string.Empty).Trim();
+                else if (string.Equals(name, "date", StringComparison.OrdinalIgnoreCase) && document.Date.Length == 0)
+                    document.Date = (element.Value ?? string.Empty).Trim();
+                else if (string.Equals(name, "description", StringComparison.OrdinalIgnoreCase) && document.Description.Length == 0)
+                    document.Description = (element.Value ?? string.Empty).Trim();
+            }
+        }
+
+        /// <summary>EPUB3 的 properties="cover-image" 与 EPUB2 的 &lt;meta name="cover"&gt; 都支持。</summary>
+        private static string FindCoverUrl(XDocument opf, Dictionary<string, ManifestItem> manifest, string contentOrigin)
+        {
+            if (manifest == null || string.IsNullOrWhiteSpace(contentOrigin)) return string.Empty;
+
+            string coverId = null;
+            foreach (var element in opf.Descendants())
+            {
+                if (!string.Equals(element.Name.LocalName, "meta", StringComparison.OrdinalIgnoreCase)) continue;
+                string name = Attribute(element, "name");
+                if (string.Equals(name, "cover", StringComparison.OrdinalIgnoreCase))
+                {
+                    coverId = Attribute(element, "content");
+                    if (!string.IsNullOrWhiteSpace(coverId)) break;
+                }
+            }
+
+            ManifestItem cover;
+            if (!string.IsNullOrWhiteSpace(coverId) && manifest.TryGetValue(coverId, out cover) && IsImage(cover))
+                return contentOrigin.TrimEnd('/') + "/" + EscapePath(cover.ZipPath);
+
+            foreach (var item in manifest.Values)
+            {
+                if ((item.Properties ?? string.Empty).IndexOf("cover-image", StringComparison.OrdinalIgnoreCase) >= 0
+                    && IsImage(item))
+                    return contentOrigin.TrimEnd('/') + "/" + EscapePath(item.ZipPath);
+            }
+            return string.Empty;
+        }
+
+        private static bool IsImage(ManifestItem item)
+        {
+            if (item == null) return false;
+            if ((item.MediaType ?? string.Empty).StartsWith("image/", StringComparison.OrdinalIgnoreCase)) return true;
+            string ext = Path.GetExtension(item.ZipPath ?? string.Empty);
+            switch ((ext ?? string.Empty).ToLowerInvariant())
+            {
+                case ".png": case ".jpg": case ".jpeg": case ".gif":
+                case ".webp": case ".bmp": case ".svg":
+                    return true;
+                default:
+                    return false;
             }
         }
 

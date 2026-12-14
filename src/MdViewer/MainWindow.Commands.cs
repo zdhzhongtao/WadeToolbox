@@ -207,21 +207,34 @@ namespace MdViewer
 
         // ───────────────────────── 搜索 ─────────────────────────
 
-        private void ShowFindBar()
+        private void ShowFindBar(bool replace = false)
         {
             FindBar.Visibility = Visibility.Visible;
-            FindBox.Focus();
-            FindBox.SelectAll();
+            FindReplaceRow.Visibility = replace ? Visibility.Visible : Visibility.Collapsed;
+            _replaceCursor = 0;
+            if (replace && !string.IsNullOrEmpty(FindBox.Text))
+            {
+                ReplaceBox.Focus();
+                ReplaceBox.SelectAll();
+            }
+            else
+            {
+                FindBox.Focus();
+                FindBox.SelectAll();
+            }
         }
 
         private void HideFindBar()
         {
             FindBar.Visibility = Visibility.Collapsed;
+            FindReplaceRow.Visibility = Visibility.Collapsed;
             _findTimer.Stop();
             CancelFind();
             _suppressFind = true;          // 清空输入框会触发 TextChanged，这里不要再搜一遍
             FindBox.Text = string.Empty;
+            ReplaceBox.Text = string.Empty;
             _suppressFind = false;
+            _replaceCursor = 0;
             View.Focus();
         }
 
@@ -235,6 +248,7 @@ namespace MdViewer
 
         private void FindBox_TextChanged(object sender, TextChangedEventArgs e)
         {
+            _replaceCursor = 0;
             if (_suppressFind) return;
 
             // 每敲一个字就 StartAsync，中文输入法打拼音的过程会把页面重排十几次。
@@ -447,72 +461,17 @@ namespace MdViewer
 
             try
             {
-                string page = null;
-                string note;
-
-                if (_currentKind == KindEpub)
-                    note = "EPUB 里的图片指向本机缓存目录，只在这台机器上能看。";
-                else
-                    note = "图片仍是相对路径，记得把 images 之类的一起拷走。";
-
-                // 直接快照已经渲染好的页面：公式是 KaTeX 节点、图表是内联 SVG、
-                // 代码是 hljs 着色后的 span，导出后不依赖任何外部脚本。
-                if (_webReady && _web.Core != null)
-                {
-                    string epubRoot = null;
-                    if (_currentKind == KindEpub && _epub != null && !string.IsNullOrWhiteSpace(_epub.RootDir))
-                        epubRoot = "file:///" + _epub.RootDir.Replace('\\', '/').TrimEnd('/') + "/";
-
-                    string argument = epubRoot == null ? "null" : JsonSerializer.Serialize(epubRoot);
-                    string raw = await _web.ExecuteScriptAsync(
-                        "window.__mdviewer ? window.__mdviewer.exportHtml(" + argument + ") : ''");
-
-                    if (!string.IsNullOrEmpty(raw) && raw != "\"\"")
-                    {
-                        page = JsonSerializer.Deserialize<string>(raw);
-                    }
-                }
-
-                // 没有 WebView2 时退回旧的纯 Markdown 渲染（公式/图表会降级）
+                string page = await BuildExportPageAsync();
                 if (string.IsNullOrEmpty(page))
                 {
-                    RenderedMarkdown doc;
-                    if (_currentKind == KindEpub && _epub != null)
-                    {
-                        string body = _epub.BodyHtml;
-                        if (!string.IsNullOrEmpty(_epubHost))
-                        {
-                            string origin = "https://" + _epubHost + "/";
-                            string local = "file:///" + (_epub.RootDir ?? string.Empty).Replace('\\', '/').TrimEnd('/') + "/";
-                            body = body.Replace(origin, local);
-                        }
-                        doc = new RenderedMarkdown { BodyHtml = body, Toc = _epub.Toc };
-                    }
-                    else
-                    {
-                        doc = MarkdownRenderer.Render(_currentText);
-                        doc.BodyHtml = ImageRewriter.NormalizeRelative(doc.BodyHtml);
-                    }
-
-                    page = MarkdownRenderer.BuildPage(
-                        doc,
-                        new PageOptions
-                        {
-                            Title = Path.GetFileNameWithoutExtension(_currentPath),
-                            ThemeId = App.EffectiveMarkdownTheme.Id,
-                            FontSize = App.Settings.FontSize,
-                            ContentWidth = ContentWidthForHost,
-                            ContentOrigin = null,
-                            BodyClass = App.Settings.WideMode ? "wide" : null,
-                            ForExport = true
-                        });
+                    AppDialog.Error(this, "导出页生成失败：页面还没准备好。", "导出 HTML");
+                    return;
                 }
 
-                // 导出页里公式是 KaTeX 的 DOM，必须把 KaTeX 的样式（含字体的 data URI）一起带上
-                if (HasMathInCurrentDocument())
-                    page = InjectKatexCss(page);
-
                 File.WriteAllText(dialog.FileName, page, new UTF8Encoding(true));
+                string note = _currentKind == KindEpub
+                    ? "EPUB 里的图片指向本机缓存目录，只在这台机器上能看。"
+                    : "图片仍是相对路径，记得把 images 之类的一起拷走。";
                 StatusRight.Text = "已导出 HTML：" + Path.GetFileName(dialog.FileName);
                 ShowToast("已导出 HTML",
                     (App.Settings.WideMode ? "宽屏模式：正文铺满浏览器窗口。" : string.Empty) + note,
@@ -523,6 +482,103 @@ namespace MdViewer
                 Log.Error("导出 HTML 失败", ex);
                 AppDialog.Error(this, "导出 HTML 失败：" + ex.Message, "出错了");
             }
+        }
+
+        private async void ExportWord_Click(object sender, RoutedEventArgs e)
+        {
+            if (string.IsNullOrEmpty(_currentPath)) return;
+
+            var dialog = new SaveFileDialog
+            {
+                Title = "导出 Word 文档",
+                Filter = "Word 文档|*.doc",
+                FileName = Path.GetFileNameWithoutExtension(_currentPath) + ".doc",
+                InitialDirectory = Directory.Exists(App.Settings.LastDir) ? App.Settings.LastDir : null
+            };
+            if (dialog.ShowDialog(this) != true) return;
+
+            try
+            {
+                string page = await BuildExportPageAsync();
+                if (string.IsNullOrEmpty(page))
+                {
+                    AppDialog.Error(this, "导出页生成失败：页面还没准备好。", "导出 Word");
+                    return;
+                }
+
+                string word = WordExport.Wrap(page, Path.GetFileNameWithoutExtension(_currentPath));
+                File.WriteAllText(dialog.FileName, word, new UTF8Encoding(true));
+                StatusRight.Text = "已导出 Word 文档：" + Path.GetFileName(dialog.FileName);
+                ShowToast("已导出 Word 文档", "Word 兼容 HTML；图片仍是相对路径。", dialog.FileName);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("导出 Word 失败", ex);
+                AppDialog.Error(this, "导出 Word 失败：" + ex.Message, "出错了");
+            }
+        }
+
+        /// <summary>生成导出用的完整 HTML 快照；HTML / Word 两个入口共用。</summary>
+        private async Task<string> BuildExportPageAsync()
+        {
+            string page = null;
+
+            // 直接快照已经渲染好的页面：公式是 KaTeX 节点、图表是内联 SVG、
+            // 代码是 hljs 着色后的 span，导出后不依赖任何外部脚本。
+            if (_webReady && _web.Core != null)
+            {
+                string epubRoot = null;
+                if (_currentKind == KindEpub && _epub != null && !string.IsNullOrWhiteSpace(_epub.RootDir))
+                    epubRoot = "file:///" + _epub.RootDir.Replace('\\', '/').TrimEnd('/') + "/";
+
+                string argument = epubRoot == null ? "null" : JsonSerializer.Serialize(epubRoot);
+                string raw = await _web.ExecuteScriptAsync(
+                    "window.__mdviewer ? window.__mdviewer.exportHtml(" + argument + ") : ''");
+
+                if (!string.IsNullOrEmpty(raw) && raw != "\"\"")
+                    page = JsonSerializer.Deserialize<string>(raw);
+            }
+
+            // 没有 WebView2 时退回旧的纯 Markdown 渲染（公式/图表会降级）
+            if (string.IsNullOrEmpty(page))
+            {
+                RenderedMarkdown doc;
+                if (_currentKind == KindEpub && _epub != null)
+                {
+                    string body = EpubReader.BuildHero(_epub) + _epub.BodyHtml;
+                    if (!string.IsNullOrEmpty(_epubHost))
+                    {
+                        string origin = "https://" + _epubHost + "/";
+                        string local = "file:///" + (_epub.RootDir ?? string.Empty).Replace('\\', '/').TrimEnd('/') + "/";
+                        body = body.Replace(origin, local);
+                    }
+                    doc = new RenderedMarkdown { BodyHtml = body, Toc = _epub.Toc };
+                }
+                else
+                {
+                    doc = MarkdownRenderer.Render(_currentText);
+                    doc.BodyHtml = ImageRewriter.NormalizeRelative(doc.BodyHtml);
+                }
+
+                page = MarkdownRenderer.BuildPage(
+                    doc,
+                    new PageOptions
+                    {
+                        Title = Path.GetFileNameWithoutExtension(_currentPath),
+                        ThemeId = App.EffectiveMarkdownTheme.Id,
+                        FontSize = App.Settings.FontSize,
+                        ContentWidth = ContentWidthForHost,
+                        ContentOrigin = null,
+                        BodyClass = App.Settings.WideMode ? "wide" : null,
+                        ForExport = true
+                    });
+            }
+
+            // 导出页里公式是 KaTeX 的 DOM，必须把 KaTeX 的样式（含字体的 data URI）一起带上
+            if (HasMathInCurrentDocument())
+                page = InjectKatexCss(page);
+
+            return page;
         }
 
         private bool HasMathInCurrentDocument()

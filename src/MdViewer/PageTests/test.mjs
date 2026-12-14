@@ -284,6 +284,54 @@ test('专注段落消息切换 body 类，关闭后复原', () => {
   assert.equal(w.document.body.classList.contains('focus-reading'), false);
 });
 
+test('自动滚动消息切换状态类，停止后复原', () => {
+  const dom = makePage('read', '<div class="markdown-body"><p>长文</p></div>');
+  const w = dom.window;
+  w.requestAnimationFrame = () => 1;
+  w.cancelAnimationFrame = () => {};
+
+  sendHostMessage(w, { kind: 'autoScroll', payload: '2' });
+  assert.equal(w.document.body.classList.contains('auto-scrolling'), true);
+  assert.deepEqual(messages(w, 'autoScrollState').map((m) => m.payload), ['2']);
+
+  sendHostMessage(w, { kind: 'autoScroll', payload: '0' });
+  assert.equal(w.document.body.classList.contains('auto-scrolling'), false);
+  assert.equal(messages(w, 'autoScrollState').at(-1).payload, '0');
+});
+
+test('幻灯片按标题分页、方向键翻页、Esc 退出', () => {
+  const dom = makePage(
+    'read',
+    '<div class="markdown-body"><h1 id="a">第一页</h1><p>内容一</p>' +
+      '<h1 id="b">第二页</h1><p>内容二</p><h2 id="c">第三页</h2><p>内容三</p></div>'
+  );
+  const w = dom.window;
+
+  sendHostMessage(w, { kind: 'slideshow', payload: 'start' });
+  const overlay = w.document.getElementById('slideshow');
+  assert.ok(overlay);
+  assert.equal(overlay.querySelector('.slideshow-count').textContent, '1 / 3');
+
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  assert.equal(overlay.querySelector('.slideshow-count').textContent, '2 / 3');
+
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.equal(w.document.getElementById('slideshow'), null);
+  assert.equal(messages(w, 'slideshowClosed').length, 1);
+});
+
+test('setSourceText 整篇替换源码并通知宿主', () => {
+  const dom = makePage(
+    'mode-split',
+    '<div class="markdown-body"><p>正文</p></div><textarea id="source">旧内容</textarea>'
+  );
+  const w = dom.window;
+
+  sendHostMessage(w, { kind: 'setSourceText', payload: '新内容\n第二行' });
+  assert.equal(w.document.getElementById('source').value, '新内容\n第二行');
+  assert.equal(messages(w, 'sourceChanged').length, 1);
+});
+
 test('多色标注正确渲染配色类且 v0.7.0 新增快捷键全部转发', () => {
   const dom = makePage('read', '<div class="markdown-body"><p>这是一段用于高亮测试的正文内容</p></div>');
   const w = dom.window;
@@ -296,11 +344,12 @@ test('多色标注正确渲染配色类且 v0.7.0 新增快捷键全部转发', 
   assert.equal(mark.classList.contains('annot-c-green'), true);
 
   w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'h', ctrlKey: true, bubbles: true }));
   w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'p', ctrlKey: true, shiftKey: true, bubbles: true }));
   w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 't', ctrlKey: true, shiftKey: true, bubbles: true }));
   w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: '/', ctrlKey: true, bubbles: true }));
   w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'p', altKey: true, bubbles: true }));
 
   const actions = messages(w, 'shortcut').map((m) => m.payload);
-  assert.deepEqual(actions, ['quickSwitch', 'commandPalette', 'reopenTab', 'shortcutsHelp', 'pinWindow']);
+  assert.deepEqual(actions, ['quickSwitch', 'findReplace', 'commandPalette', 'reopenTab', 'shortcutsHelp', 'pinWindow']);
 });

@@ -24,6 +24,10 @@ namespace MdViewer.Tests
             + "    <dc:title>测试书</dc:title>\r\n"
             + "    <dc:creator>某人</dc:creator>\r\n"
             + "    <dc:language>zh-CN</dc:language>\r\n"
+            + "    <dc:publisher>测试出版社</dc:publisher>\r\n"
+            + "    <dc:date>2026-12-14</dc:date>\r\n"
+            + "    <dc:description>一本用于测试的 EPUB。</dc:description>\r\n"
+            + "    <meta name=\"cover\" content=\"img1\"/>\r\n"
             + "  </metadata>\r\n"
             + "  <manifest>\r\n"
             + "    <item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>\r\n"
@@ -109,9 +113,52 @@ namespace MdViewer.Tests
 
                 Assert.Equal("测试书", book.Title);
                 Assert.Equal("某人", book.Author);
+                Assert.Equal("测试出版社", book.Publisher);
+                Assert.Equal("2026-12-14", book.Date);
+                Assert.Equal("一本用于测试的 EPUB。", book.Description);
+                Assert.Equal("https://epub1.local/OEBPS/Images/pic.png", book.CoverUrl);
                 Assert.Equal(2, book.ChapterCount);
                 Assert.Equal(0, book.SkippedChapters);
             }
+        }
+
+        [Fact]
+        public void 章末有上一章下一章导航且首尾禁用()
+        {
+            using (var dir = new TempDir())
+            {
+                string path = BuildEpub(dir);
+                var book = EpubReader.Open(path, Path.Combine(dir.Path, "extract"), "https://epub1.local");
+
+                Assert.Contains("class=\"epub-chapter-nav\"", book.BodyHtml);
+                Assert.Contains("class=\"epub-nav-prev\" href=\"#c1\"", book.BodyHtml);
+                Assert.Contains("class=\"epub-nav-next\" href=\"#c2\"", book.BodyHtml);
+                Assert.Contains("class=\"epub-nav-disabled\">← 上一章", book.BodyHtml);
+                Assert.Contains("class=\"epub-nav-disabled\">下一章 →", book.BodyHtml);
+            }
+        }
+
+        [Fact]
+        public void EPUB扉页包含封面书名作者与出版信息()
+        {
+            var doc = new EpubDocument
+            {
+                Title = "测试书",
+                Author = "某人",
+                Publisher = "测试出版社",
+                Date = "2026-12-14",
+                Language = "zh-CN",
+                ChapterCount = 2,
+                CoverUrl = "https://epub1.local/OEBPS/Images/pic.png"
+            };
+
+            string hero = EpubReader.BuildHero(doc);
+            Assert.Contains("<header class=\"epub-hero\">", hero);
+            Assert.Contains("class=\"epub-cover\"", hero);
+            Assert.Contains("测试书", hero);
+            Assert.Contains("某人", hero);
+            Assert.Contains("测试出版社 · 2026-12-14 · zh-CN · 2 章",
+                System.Net.WebUtility.HtmlDecode(hero));
         }
 
         [Fact]

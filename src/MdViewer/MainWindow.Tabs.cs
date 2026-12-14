@@ -16,6 +16,9 @@ namespace MdViewer
         public string Path { get; set; }
         public string Title { get; set; }
         public bool IsEpub { get; set; }
+
+        /// <summary>固定标签：显示图钉，关闭其他标签时保留。</summary>
+        public bool IsPinned { get; set; }
     }
 
     /// <summary>
@@ -30,6 +33,9 @@ namespace MdViewer
         private readonly List<TabEntry> _tabs = new List<TabEntry>();
         private readonly Stack<string> _closedTabs = new Stack<string>();
         private bool _switchingTab;
+        private string _tabDragPath;
+        private Point _tabDragStart;
+        private bool _suppressTabClick;
 
         private TabEntry FindTab(string path)
         {
@@ -51,7 +57,12 @@ namespace MdViewer
             {
                 tab = new TabEntry { Path = path, IsEpub = isEpub };
                 _tabs.Add(tab);
-                if (_tabs.Count > 20) _tabs.RemoveAt(0);
+                if (_tabs.Count > 20)
+                {
+                    int drop = _tabs.FindIndex(t => !t.IsPinned);
+                    _tabs.RemoveAt(drop < 0 ? 0 : drop);
+                }
+                SortPinnedFirst();
             }
             tab.Title = Path.GetFileNameWithoutExtension(path);
             tab.IsEpub = isEpub;
@@ -63,8 +74,14 @@ namespace MdViewer
         private void PersistTabs()
         {
             var paths = new List<string>();
-            foreach (var tab in _tabs) paths.Add(tab.Path);
+            var pinned = new List<string>();
+            foreach (var tab in _tabs)
+            {
+                paths.Add(tab.Path);
+                if (tab.IsPinned) pinned.Add(tab.Path);
+            }
             App.Settings.OpenTabs = paths;
+            App.Settings.PinnedTabs = pinned;
             App.SaveSettings();
         }
 
@@ -72,6 +89,17 @@ namespace MdViewer
         private void RestoreTabsOnStartup()
         {
             _tabs.Clear();
+            var pinned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (App.Settings.PinnedTabs != null)
+            {
+                foreach (string p in App.Settings.PinnedTabs)
+                {
+                    if (string.IsNullOrWhiteSpace(p)) continue;
+                    try { pinned.Add(Path.GetFullPath(p)); }
+                    catch (Exception) { pinned.Add(p); }
+                }
+            }
+
             foreach (string path in App.Settings.OpenTabs)
             {
                 if (string.IsNullOrWhiteSpace(path)) continue;
@@ -89,10 +117,30 @@ namespace MdViewer
                 {
                     Path = full,
                     Title = Path.GetFileNameWithoutExtension(full),
-                    IsEpub = EpubReader.IsEpubFile(full)
+                    IsEpub = EpubReader.IsEpubFile(full),
+                    IsPinned = pinned.Contains(full)
                 });
             }
+            SortPinnedFirst();
             RefreshTabBar();
+        }
+
+        /// <summary>固定标签排在最左边；同组内保持原有相对顺序。</summary>
+        private void SortPinnedFirst()
+        {
+            if (_tabs.Count < 2) return;
+            var pinned = new List<TabEntry>();
+            var rest = new List<TabEntry>();
+            foreach (var tab in _tabs)
+            {
+                if (tab.IsPinned) pinned.Add(tab);
+                else rest.Add(tab);
+            }
+            if (pinned.Count == 0 || rest.Count == 0) return;
+
+            _tabs.Clear();
+            _tabs.AddRange(pinned);
+            _tabs.AddRange(rest);
         }
 
         /// <summary>重建标签栏。数量一般不超过十个，直接整条重画比增量维护省心。</summary>
@@ -141,11 +189,13 @@ namespace MdViewer
                     isFirst: i == 0,
                     showDirtyDot: showDirtyDot,
                     isEpub: tab.IsEpub,
+                    isPinned: tab.IsPinned,
                     closeToolTip: "关闭这个标签 (Ctrl+W)",
                     onClose: () => CloseTab(tab.Path));
 
                 border.Tag = tab.Path;
-                border.MouseLeftButtonDown += Tab_Click;
+                border.MouseLeftButtonUp += Tab_Click;
+                border.MouseMove += Tab_MouseMove;
                 border.MouseDown += Tab_MouseDown;
                 border.ContextMenu = BuildTabMenu(tab.Path);
                 TabBarHost.Children.Add(border);
@@ -164,6 +214,7 @@ namespace MdViewer
                     isFirst: _tabs.Count == 0,
                     showDirtyDot: _editDirty,
                     isEpub: false,
+                    isPinned: false,
                     closeToolTip: "关闭草稿 (Ctrl+W)",
                     onClose: () => _ = CloseCurrentTabAsync());
 
@@ -229,6 +280,7 @@ namespace MdViewer
             bool isFirst,
             bool showDirtyDot,
             bool isEpub,
+            bool isPinned,
             string closeToolTip,
             Action onClose)
         {
@@ -262,6 +314,23 @@ namespace MdViewer
                 };
                 badge.SetResourceReference(TextBlock.ForegroundProperty, "ThemeAccent");
                 panel.Children.Add(badge);
+            }
+
+            if (isPinned)
+            {
+                var pin = new System.Windows.Shapes.Path
+                {
+                    Data = Geometry.Parse("M9.8,2.2 L13.8,6.2 L11.6,6.9 L9.2,9.3 L6.7,6.8 L9.1,4.4 Z M6.3,9.8 L3,13"),
+                    Width = 11,
+                    Height = 11,
+                    Stretch = Stretch.Uniform,
+                    StrokeThickness = 1.35,
+                    Margin = new Thickness(0, 0, 5, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = "已固定标签"
+                };
+                pin.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, "ThemeAccent");
+                panel.Children.Add(pin);
             }
 
             var label = new TextBlock
@@ -314,6 +383,7 @@ namespace MdViewer
             close.MouseLeftButtonDown += (s, e) =>
             {
                 e.Handled = true;
+                _suppressTabClick = true;
                 onClose?.Invoke();
             };
             panel.Children.Add(close);
@@ -372,6 +442,16 @@ namespace MdViewer
             others.Click += (s, e) => CloseOtherTabs(path);
             menu.Items.Add(others);
 
+            var tab = FindTab(path);
+            var pin = new MenuItem
+            {
+                Header = tab != null && tab.IsPinned ? "取消固定标签" : "固定标签",
+                IsCheckable = true,
+                IsChecked = tab != null && tab.IsPinned
+            };
+            pin.Click += (s, e) => TogglePinTab(path);
+            menu.Items.Add(pin);
+
             menu.Items.Add(new Separator());
 
             var reveal = new MenuItem { Header = "打开所在文件夹" };
@@ -403,6 +483,13 @@ namespace MdViewer
 
         private void Tab_Click(object sender, MouseButtonEventArgs e)
         {
+            if (e.ChangedButton != MouseButton.Left) return;
+            if (_suppressTabClick)
+            {
+                _suppressTabClick = false;
+                return;
+            }
+
             var border = sender as Border;
             if (border == null) return;
             string path = border.Tag as string;
@@ -413,16 +500,111 @@ namespace MdViewer
             _ = SwitchTabAsync(path);
         }
 
-        /// <summary>中键关标签 —— 浏览器习惯，用户会下意识去点。</summary>
+        /// <summary>中键关标签 —— 浏览器习惯；左键按下开始记录拖拽候选。</summary>
         private void Tab_MouseDown(object sender, MouseButtonEventArgs e)
         {
-            if (e.ChangedButton != MouseButton.Middle) return;
             var border = sender as Border;
             if (border == null) return;
-            string path = border.Tag as string;
-            if (string.IsNullOrEmpty(path)) return;
+
+            if (e.ChangedButton == MouseButton.Middle)
+            {
+                string middlePath = border.Tag as string;
+                if (string.IsNullOrEmpty(middlePath)) return;
+                e.Handled = true;
+                CloseTab(middlePath);
+                return;
+            }
+
+            if (e.ChangedButton == MouseButton.Left)
+            {
+                _tabDragPath = border.Tag as string;
+                _tabDragStart = e.GetPosition(TabBarHost);
+                _suppressTabClick = false;
+            }
+        }
+
+        private void Tab_MouseMove(object sender, MouseEventArgs e)
+        {
+            if (e.LeftButton != MouseButtonState.Pressed || string.IsNullOrEmpty(_tabDragPath)) return;
+            var border = sender as Border;
+            if (border == null) return;
+
+            Point pos = e.GetPosition(TabBarHost);
+            if (Math.Abs(pos.X - _tabDragStart.X) < 6 && Math.Abs(pos.Y - _tabDragStart.Y) < 6) return;
+
+            string path = _tabDragPath;
+            _tabDragPath = null;
+            _suppressTabClick = true;
+            try { DragDrop.DoDragDrop(border, path, DragDropEffects.Move); }
+            catch (Exception ex) { Log.Error("拖动标签失败", ex); }
+        }
+
+        private void TabBarHost_DragOver(object sender, DragEventArgs e)
+        {
+            e.Effects = e.Data.GetDataPresent(typeof(string)) ? DragDropEffects.Move : DragDropEffects.None;
             e.Handled = true;
-            CloseTab(path);
+        }
+
+        private void TabBarHost_Drop(object sender, DragEventArgs e)
+        {
+            if (!e.Data.GetDataPresent(typeof(string))) return;
+            string source = e.Data.GetData(typeof(string)) as string;
+            var tab = FindTab(source);
+            if (tab == null) return;
+
+            int from = _tabs.IndexOf(tab);
+            if (from < 0) return;
+
+            int insert = TabInsertIndexAt(e.GetPosition(TabBarHost));
+            if (insert > from) insert--;
+            if (insert < 0) insert = 0;
+            if (insert > _tabs.Count - 1) insert = _tabs.Count - 1;
+            if (insert == from)
+            {
+                e.Handled = true;
+                return;
+            }
+
+            _tabs.RemoveAt(from);
+            if (insert > _tabs.Count) insert = _tabs.Count;
+            _tabs.Insert(insert, tab);
+            SortPinnedFirst();
+            PersistTabs();
+            RefreshTabBar();
+            StatusRight.Text = "已调整标签顺序";
+            e.Handled = true;
+        }
+
+        private int TabInsertIndexAt(Point point)
+        {
+            for (int i = 0; i < TabBarHost.Children.Count; i++)
+            {
+                var border = TabBarHost.Children[i] as Border;
+                if (border == null || !(border.Tag is string)) continue;
+
+                Point origin;
+                try { origin = border.TranslatePoint(new Point(0, 0), TabBarHost); }
+                catch (Exception) { continue; }
+
+                if (point.X < origin.X + border.ActualWidth / 2)
+                {
+                    string path = (string)border.Tag;
+                    int index = _tabs.FindIndex(t => NoteStore.SamePath(t.Path, path));
+                    if (index >= 0) return index;
+                }
+            }
+            return _tabs.Count;
+        }
+
+        private void TogglePinTab(string path)
+        {
+            var tab = FindTab(path);
+            if (tab == null) return;
+            tab.IsPinned = !tab.IsPinned;
+            SortPinnedFirst();
+            PersistTabs();
+            RefreshTabBar();
+            StatusRight.Text = tab.IsPinned ? "已固定标签：" + tab.Title : "已取消固定：" + tab.Title;
         }
 
         /// <summary>点标签栏空白处：没别的意思，只是别把点击漏到下面的工具栏。</summary>
@@ -562,8 +744,14 @@ namespace MdViewer
             var keep = FindTab(path);
             if (keep == null) return;
 
+            var kept = new List<TabEntry>();
+            foreach (var tab in _tabs)
+            {
+                if (tab.IsPinned || ReferenceEquals(tab, keep)) kept.Add(tab);
+            }
+
             _tabs.Clear();
-            _tabs.Add(keep);
+            _tabs.AddRange(kept);
             PersistTabs();
             RefreshTabBar();
 

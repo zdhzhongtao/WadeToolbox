@@ -68,7 +68,33 @@ namespace MdViewer.Tests
                 Assert.Empty(loaded.RecentEntries);
                 Assert.Empty(loaded.ScrollPositions);
                 Assert.Empty(loaded.OpenTabs);
+                Assert.Empty(loaded.PinnedTabs);
                 Assert.Equal(string.Empty, loaded.LastDocument);
+            }
+        }
+
+        [Fact]
+        public void 固定标签只保留仍在打开列表里的路径()
+        {
+            using (var dir = new TempDir())
+            {
+                string a = Path.Combine(dir.Path, "a.md");
+                string b = Path.Combine(dir.Path, "b.md");
+                string closed = Path.Combine(dir.Path, "closed.md");
+
+                var history = new HistoryData();
+                history.OpenTabs.Add(a);
+                history.OpenTabs.Add(b);
+                history.PinnedTabs.Add(a);
+                history.PinnedTabs.Add(a);
+                history.PinnedTabs.Add(closed);
+
+                HistoryStore.Save(dir.Path, history);
+                HistoryData loaded = HistoryStore.Load(dir.Path);
+
+                Assert.Equal(2, loaded.OpenTabs.Count);
+                Assert.Single(loaded.PinnedTabs);
+                Assert.Equal(Path.GetFullPath(a), loaded.PinnedTabs[0]);
             }
         }
 

@@ -521,6 +521,68 @@ section.epub-chapter > :first-child { margin-top: 0; }
 /* 书里的图片经常是整页封面，别给它加圆角留白 */
 section.epub-chapter img { border-radius: calc(var(--radius, 8px) * .5); }
 
+/* EPUB 扉页：封面 + 书名 / 作者 / 出版信息 */
+.epub-hero {
+    display: flex;
+    align-items: center;
+    gap: 22px;
+    margin: 0 0 2.4em;
+    padding: 20px;
+    background: var(--card);
+    border: 1px solid var(--line-soft);
+    border-radius: var(--radius, 8px);
+}
+
+.epub-cover {
+    flex: 0 0 auto;
+    width: 150px;
+    max-height: 220px;
+    object-fit: cover;
+    border-radius: 6px;
+    box-shadow: 0 8px 26px rgba(0, 0, 0, .18);
+}
+
+.epub-hero-text { min-width: 0; }
+.epub-hero-title {
+    font-family: var(--font-heading, var(--font-body));
+    font-size: 1.5em;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--fg);
+}
+.epub-hero-author { margin-top: 6px; color: var(--fg-soft); font-size: .95em; }
+.epub-hero-meta { margin-top: 6px; color: var(--fg-muted); font-size: .84em; }
+.epub-hero-desc {
+    margin-top: 10px;
+    color: var(--fg-muted);
+    font-size: .9em;
+    line-height: 1.6;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+@media (max-width: 640px) {
+    .epub-hero { flex-direction: column; align-items: flex-start; }
+    .epub-cover { width: 120px; }
+}
+
+/* 章末翻章导航 */
+.epub-chapter-nav {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin: 2.2em 0 .6em;
+    padding-top: 1em;
+    border-top: 1px solid var(--line-soft);
+    font-size: .88em;
+}
+.epub-chapter-nav a { color: var(--accent); text-decoration: none; }
+.epub-chapter-nav a:hover { text-decoration: underline; }
+.epub-nav-disabled { color: var(--fg-muted); opacity: .5; }
+
 /* ───────────── front matter 信息卡 ─────────────
  *
  * YAML 头不再被当成正文渲染成一堆 --- 和表格，而是变成文档顶部的一张卡片。
@@ -1025,6 +1087,90 @@ body.focus-reading:not(.mode-split):not(.mode-ir) .markdown-body > *:focus-withi
     body.focus-reading:not(.mode-split):not(.mode-ir) .markdown-body > * { opacity: 1; }
 }
 
+/* ───────────── 自动滚动 ───────────── */
+body.auto-scrolling::after {
+    content: "自动滚动中";
+    position: fixed;
+    right: 22px;
+    bottom: 64px;
+    z-index: 96;
+    padding: 4px 10px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--card);
+    color: var(--fg-muted);
+    font-size: 11px;
+    pointer-events: none;
+}
+
+body.capturing.auto-scrolling::after { display: none !important; }
+
+/* ───────────── 幻灯片演示 ───────────── */
+body.slideshow-open { overflow: hidden; }
+
+#slideshow {
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    color: var(--fg);
+}
+
+.slideshow-stage {
+    flex: 1;
+    width: 100%;
+    max-width: 1100px;
+    margin: 0 auto;
+    padding: 56px 8vw 32px;
+    overflow: auto;
+    font-size: 20px;
+    line-height: 1.7;
+}
+
+.slideshow-stage > *:first-child { margin-top: 0; }
+.slideshow-stage h1 { font-size: 2.1em; }
+.slideshow-stage h2 { font-size: 1.6em; }
+.slideshow-stage img { max-height: 70vh; object-fit: contain; }
+.slideshow-stage .code-toolbar,
+.slideshow-stage .heading-anchor,
+.slideshow-stage .fold-btn { display: none !important; }
+
+.slideshow-bar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 12px 20px;
+    border-top: 1px solid var(--line-soft);
+    background: var(--card);
+}
+
+.slideshow-bar button {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--bg);
+    color: var(--fg-soft);
+    font-size: 15px;
+    line-height: 1;
+    padding: 8px 14px;
+    cursor: pointer;
+}
+
+.slideshow-bar button:hover { color: var(--accent); border-color: var(--accent); }
+.slideshow-bar .slideshow-close { font-size: 12px; margin-left: 10px; }
+.slideshow-count {
+    min-width: 70px;
+    text-align: center;
+    color: var(--fg-muted);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+body.capturing #slideshow,
+body.for-export #slideshow { display: none !important; }
+
 /* 导出 PNG 时先藏掉临时 UI */
 body.capturing #readbar,
 body.capturing #back-top,
@@ -1412,7 +1558,7 @@ body.mode-ir .vditor-reset ::selection { background: var(--accent-soft, rgba(37,
         max-width: none !important;
     }
 
-    #readbar, #back-top, #goto-panel, .heading-anchor, .annot-pop,
+    #readbar, #back-top, #goto-panel, #slideshow, .heading-anchor, .annot-pop,
     .code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .bubble,
     .lightbox, .lightbox-hint, .source-pane, #split-grip, .ir-tip,
     #source.ir-source, #source.ir-fallback-source,

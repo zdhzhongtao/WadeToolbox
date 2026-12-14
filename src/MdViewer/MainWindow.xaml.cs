@@ -352,6 +352,10 @@ namespace MdViewer
                         RestoreScrollIfPending();
                         PostToPage("splitRatio", App.Settings.SplitRatio.ToString("0.00", CultureInfo.InvariantCulture));
                         PostToPage("focusReading", _focusReading ? "1" : "0");
+                        PostToPage("autoScroll", _autoScrollSpeed.ToString(CultureInfo.InvariantCulture));
+                        if (FindBar != null && FindBar.Visibility == Visibility.Visible
+                            && !string.IsNullOrEmpty(FindBox.Text))
+                            StartFind();
 
                     }
                     else if (kind == "shortcut")
@@ -390,6 +394,14 @@ namespace MdViewer
                     else if (kind == "sourceChanged")
                     {
                         QueueSourceRefresh();
+                    }
+                    else if (kind == "autoScrollEnded")
+                    {
+                        ResetAutoScrollFromPage();
+                    }
+                    else if (kind == "slideshowClosed")
+                    {
+                        OnSlideshowClosed();
                     }
                     else if (kind == "splitRatio")
                     {
@@ -860,6 +872,7 @@ namespace MdViewer
         /// <summary>把当前文本重新渲染成页面（打开文件、切主题、改字号、刷新都走这里）。</summary>
         private void Render(RenderedMarkdown prepared = null)
         {
+            StopSlideshowForNavigation();
             if (string.IsNullOrEmpty(_currentPath) && !_session.IsUntitled) return;
 
             // 编辑态里任何自动重渲染都会把 textarea 连同光标一起换掉。
@@ -990,7 +1003,8 @@ namespace MdViewer
             _docSeq++;
             _currentDocId = _docSeq.ToString(CultureInfo.InvariantCulture);
 
-            var epubDoc = new RenderedMarkdown { BodyHtml = _epub.BodyHtml, Toc = _epub.Toc };
+            string hero = EpubReader.BuildHero(_epub);
+            var epubDoc = new RenderedMarkdown { BodyHtml = hero + _epub.BodyHtml, Toc = _epub.Toc };
             var options = BuildPageOptions(
                 string.IsNullOrWhiteSpace(_epub.Title)
                     ? Path.GetFileNameWithoutExtension(_currentPath)
@@ -1014,7 +1028,7 @@ namespace MdViewer
                 StatusRight.Text = "渲染失败：" + ex.Message;
             }
 
-            _doc = new RenderedMarkdown { BodyHtml = _epub.BodyHtml, Toc = _epub.Toc };
+            _doc = new RenderedMarkdown { BodyHtml = hero + _epub.BodyHtml, Toc = _epub.Toc };
             FillToc();
             UpdateStatus();
         }

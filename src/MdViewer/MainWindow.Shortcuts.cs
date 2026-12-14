@@ -60,6 +60,20 @@ namespace MdViewer
                 case "find":
                     ShowFindBar();
                     return true;
+                case "gotoLine":
+                    if (!_session.HasDocument)
+                    {
+                        StatusRight.Text = "还没有打开文档";
+                        return true;
+                    }
+                    int totalLines = 1;
+                    if (!string.IsNullOrEmpty(_currentText))
+                    {
+                        foreach (char ch in _currentText)
+                            if (ch == '\n') totalLines++;
+                    }
+                    PostObjectToPage("gotoLine", new { totalLines = totalLines });
+                    return true;
                 case "exportPdf":
                     ExportPdf_Click(null, new RoutedEventArgs());
                     return true;
@@ -181,6 +195,7 @@ namespace MdViewer
                     case Key.Tab: return "nextTab";
                     case Key.O: return "open";
                     case Key.F: return "find";
+                    case Key.G: return "gotoLine";
                     case Key.P: return "exportPdf";
                     case Key.S: return "save";
                     case Key.E: return "recent";

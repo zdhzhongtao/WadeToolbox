@@ -477,6 +477,16 @@ img.img-failed {
     padding: 18px 12px;
 }
 
+/* 描述性 alt 的独立图片：图 + 图注 */
+.md-figure { margin: 1.4em auto; text-align: center; }
+.md-figure > img { display: block; margin: 0 auto; }
+.md-figcaption {
+    margin-top: 8px;
+    color: var(--fg-muted);
+    font-size: .86em;
+    line-height: 1.5;
+}
+
 /* 深色下给独立大图加轻微边框，不影响透明小图标与灯箱 */
 html[data-mode="dark"] p > img:only-child:not(.img-failed):not(.lightbox-img) {
     box-shadow: 0 0 0 1px rgba(255, 255, 255, .10);
@@ -562,6 +572,35 @@ section.epub-chapter img { border-radius: calc(var(--radius, 8px) * .5); }
     color: var(--accent);
     letter-spacing: .2px;
 }
+
+/* ───────────── [TOC] 正文目录 ───────────── */
+.md-toc {
+    margin: 1.4em 0 2em;
+    padding: 14px 20px 16px;
+    background: var(--card);
+    border: 1px solid var(--line-soft);
+    border-radius: var(--radius, 8px);
+}
+
+.md-toc-title {
+    font-weight: 600;
+    color: var(--fg);
+    margin-bottom: 8px;
+    font-size: .95em;
+    letter-spacing: .3px;
+}
+
+.md-toc-list { list-style: none; margin: 0; padding: 0; }
+.md-toc-item { margin: 3px 0; line-height: 1.5; }
+.md-toc-item a { color: var(--fg-soft); text-decoration: none; border-bottom: 1px dashed transparent; }
+.md-toc-item a:hover { color: var(--accent); border-bottom-color: var(--accent); }
+.md-toc-level-1 { padding-left: 0; font-weight: 600; }
+.md-toc-level-2 { padding-left: 18px; }
+.md-toc-level-3 { padding-left: 36px; }
+.md-toc-level-4 { padding-left: 54px; }
+.md-toc-level-5 { padding-left: 72px; }
+.md-toc-level-6 { padding-left: 90px; }
+.md-toc-empty { color: var(--fg-muted); font-size: .9em; }
 
 /* ───────────── 数学公式 ───────────── */
 
@@ -968,12 +1007,82 @@ body.zen.wide {
     padding-right: 12px;
 }
 
+/* ───────────── 专注段落模式 ─────────────
+ * 只淡化非当前段落，鼠标移上去立即恢复；退出后完全复原。
+ */
+body.focus-reading:not(.mode-split):not(.mode-ir) .markdown-body > * {
+    opacity: .32;
+    transition: opacity .18s ease;
+}
+
+body.focus-reading:not(.mode-split):not(.mode-ir) .markdown-body > *:hover,
+body.focus-reading:not(.mode-split):not(.mode-ir) .markdown-body > *:focus-within {
+    opacity: 1;
+}
+
+/* 触屏没有 hover：不要把整页都压暗 */
+@media (hover: none) {
+    body.focus-reading:not(.mode-split):not(.mode-ir) .markdown-body > * { opacity: 1; }
+}
+
 /* 导出 PNG 时先藏掉临时 UI */
 body.capturing #readbar,
 body.capturing #back-top,
+body.capturing #goto-panel,
 body.capturing .heading-anchor,
 body.capturing .annot-pop,
 body.capturing .bubble { display: none !important; }
+
+/* 「跳转到行」浮层（Ctrl+G） */
+#goto-panel {
+    position: fixed;
+    top: 54px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 120;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .18);
+    color: var(--fg-soft);
+    font-size: 12px;
+}
+
+#goto-panel[hidden] { display: none !important; }
+#goto-panel label { color: var(--fg-muted); }
+#goto-panel input {
+    width: 92px;
+    padding: 5px 8px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--fg);
+    font-size: 13px;
+    outline: none;
+}
+#goto-panel input:focus { border-color: var(--accent); }
+#goto-panel button {
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--fg-soft);
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-size: 12px;
+    cursor: pointer;
+}
+#goto-panel button:hover { color: var(--accent); border-color: var(--accent); }
+#goto-panel button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+#goto-panel button.primary:hover { color: #fff; filter: brightness(1.06); }
+
+.mdv-goto-flash { animation: mdv-goto-flash 1.1s ease; }
+@keyframes mdv-goto-flash {
+    0% { background: var(--accent-soft); }
+    100% { background: transparent; }
+}
 
 /* ───────────── 双向文本（阿拉伯语 / 希伯来语等） ─────────────
  * 每个块自己判断方向，中英混排和 RTL 段落都不会整篇按 LTR 排。
@@ -1140,6 +1249,7 @@ pre.plain-fallback { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* 导出 HTML 时由 app.js 挂上（隐藏只在阅读器里有意义的外壳） */
 body.for-export #readbar,
 body.for-export #back-top,
+body.for-export #goto-panel,
 body.for-export .heading-anchor,
 body.for-export .annot-pop,
 body.for-export .code-toolbar,
@@ -1302,11 +1412,13 @@ body.mode-ir .vditor-reset ::selection { background: var(--accent-soft, rgba(37,
         max-width: none !important;
     }
 
-    #readbar, #back-top, .heading-anchor, .annot-pop,
+    #readbar, #back-top, #goto-panel, .heading-anchor, .annot-pop,
     .code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .bubble,
     .lightbox, .lightbox-hint, .source-pane, #split-grip, .ir-tip,
     #source.ir-source, #source.ir-fallback-source,
     .vditor-ir__marker, .vditor-toolbar, .vditor-counter { display: none !important; }
+
+    body.focus-reading .markdown-body > * { opacity: 1 !important; }
 
     th.sortable::after { content: none !important; }
     .table-wrap { overflow: visible !important; }

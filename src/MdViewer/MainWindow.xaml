@@ -264,6 +264,7 @@
                       shell:WindowChrome.IsHitTestVisibleInChrome="True">
                     <MenuItem Header="文件" Style="{StaticResource MenuBarItem}">
                         <MenuItem Header="新建文档" InputGestureText="Ctrl+N" Click="MenuNewDoc_Click" />
+                        <MenuItem x:Name="TemplateMenu" Header="从模板新建" />
                         <MenuItem Header="打开…" InputGestureText="Ctrl+O" Click="MenuOpen_Click" />
                         <MenuItem Header="打开文件夹（书库）…" Click="MenuOpenFolder_Click" />
                         <MenuItem Header="快速切换文档…" InputGestureText="Ctrl+K" Click="MenuQuickSwitch_Click" />
@@ -281,11 +282,13 @@
                     </MenuItem>
                     <MenuItem Header="编辑" Style="{StaticResource MenuBarItem}">
                         <MenuItem x:Name="InsertImageMenuItem" Header="插入图片" Click="MenuInsertImage_Click" />
+                        <MenuItem x:Name="InsertTocMenuItem" Header="插入静态目录" IsEnabled="False" Click="MenuInsertToc_Click" />
+                        <MenuItem Header="跳转到行…" InputGestureText="Ctrl+G" Click="MenuGotoLine_Click" />
                         <MenuItem x:Name="DiscardMenuItem" Header="放弃未保存改动" IsEnabled="False" Click="MenuDiscard_Click" />
                         <Separator />
-                        <MenuItem Header="复制为富文本（贴 Word / 飞书）" InputGestureText="Ctrl+Shift+C" Click="MenuCopyRich_Click" />
+                        <MenuItem Header="复制为富文本" InputGestureText="Ctrl+Shift+C" Click="MenuCopyRich_Click"
+                                  ToolTip="复制为富文本，可直接粘贴到 Word / 飞书 / 邮件" />
                         <MenuItem Header="用外部程序编辑" InputGestureText="Ctrl+Shift+E" Click="MenuExternal_Click" />
-                        <Separator />
                         <MenuItem Header="查找" InputGestureText="Ctrl+F" Click="MenuFind_Click" />
                     </MenuItem>
                     <MenuItem Header="视图" Style="{StaticResource MenuBarItem}">
@@ -296,6 +299,7 @@
                         <MenuItem x:Name="WideMenuItem" Header="宽屏" InputGestureText="Ctrl+Shift+W"
                                   IsCheckable="True" Click="MenuWide_Click" />
                         <MenuItem Header="无干扰" InputGestureText="F11" Click="MenuZen_Click" />
+                        <MenuItem x:Name="FocusReadingMenuItem" Header="专注段落" IsCheckable="True" Click="MenuFocusReading_Click" />
                         <MenuItem x:Name="PinMenuItem" Header="窗口置顶" InputGestureText="Alt+P"
                                   IsCheckable="True" Click="MenuPin_Click" />
                         <Separator />
@@ -450,7 +454,7 @@
                         <TextBlock x:Name="TocCount" DockPanel.Dock="Right" Text=""
                                    Style="{StaticResource MutedText}" FontSize="11"
                                    TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
-                                   MaxWidth="110" VerticalAlignment="Center" Margin="6,0,2,0" />
+                                   MaxWidth="110" VerticalAlignment="Center" Margin="6,0,0,0" />
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <RadioButton x:Name="TabToc" Style="{StaticResource SidebarTabButton}"
                                          GroupName="sidebar" Checked="SidebarTab_Checked"
@@ -484,7 +488,7 @@
 
                         <!-- 大纲（支持父子折叠 + 全部展开/折叠） -->
                         <DockPanel x:Name="TocBody">
-                            <Grid DockPanel.Dock="Top" Margin="1,0,1,6">
+                            <Grid DockPanel.Dock="Top" Margin="2,0,2,6">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
@@ -495,15 +499,18 @@
                                          TextChanged="TocFilter_TextChanged"
                                          KeyDown="TocFilter_KeyDown"
                                          ToolTip="敲几个字过滤标题，回车跳到第一条，Esc 清空" />
-                                <Button Grid.Column="1" Style="{StaticResource FlatIconButton}" Margin="3,0,0,0"
+                                <!-- 两个图标按钮与搜索框同高同基线，靠右与面板内边距对齐 -->
+                                <Button Grid.Column="1" Style="{StaticResource FlatIconButton}"
+                                        Width="28" Height="28" Margin="4,0,0,0" VerticalAlignment="Center"
                                         Click="TocExpandAll_Click" ToolTip="全部展开大纲" AutomationProperties.Name="全部展开">
                                     <Path Style="{StaticResource StatusIconPath}"
-                                          Data="M4,5.5 L8,9.5 L12,5.5 M4,10 L8,14 L12,10" />
+                                          Data="M4,4 L8,7.6 L12,4 M4,8.6 L8,12.2 L12,8.6" />
                                 </Button>
-                                <Button Grid.Column="2" Style="{StaticResource FlatIconButton}" Margin="1,0,0,0"
+                                <Button Grid.Column="2" Style="{StaticResource FlatIconButton}"
+                                        Width="28" Height="28" Margin="1,0,0,0" VerticalAlignment="Center"
                                         Click="TocCollapseAll_Click" ToolTip="全部折叠大纲" AutomationProperties.Name="全部折叠">
                                     <Path Style="{StaticResource StatusIconPath}"
-                                          Data="M4,10.5 L8,6.5 L12,10.5 M4,6 L8,2 L12,6" />
+                                          Data="M4,12 L8,8.4 L12,12 M4,7.4 L8,3.8 L12,7.4" />
                                 </Button>
                             </Grid>
 
@@ -533,7 +540,7 @@
 
                         <!-- 文件树 + 本地全文检索：搜索框与图标操作同行并排，节省空间 -->
                         <DockPanel x:Name="FolderPanel" Visibility="Collapsed">
-                            <Grid DockPanel.Dock="Top" Margin="1,0,1,6">
+                            <Grid DockPanel.Dock="Top" Margin="2,0,2,6">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
@@ -547,14 +554,16 @@
                                          ToolTip="搜索当前文件夹内所有 .md 文档正文，回车打开首条，Esc 清空" />
 
                                 <Button x:Name="PickFolderButton" Grid.Column="1"
-                                        Style="{StaticResource FlatIconButton}" Margin="4,0,0,0"
+                                        Style="{StaticResource FlatIconButton}" Width="28" Height="28"
+                                        Margin="4,0,0,0" VerticalAlignment="Center"
                                         Click="PickFolder_Click"
                                         ToolTip="选择文件夹" AutomationProperties.Name="选择文件夹">
                                     <Path Style="{StaticResource StatusIconPath}"
                                           Data="M2,4.4 A1,1 0 0 1 3,3.4 H6.1 L7.5,5 H13 A1,1 0 0 1 14,6 V11.8 A1,1 0 0 1 13,12.8 H3 A1,1 0 0 1 2,11.8 Z" />
                                 </Button>
                                 <Button x:Name="ReloadFolderButton" Grid.Column="2"
-                                        Style="{StaticResource FlatIconButton}" Margin="2,0,0,0"
+                                        Style="{StaticResource FlatIconButton}" Width="28" Height="28"
+                                        Margin="1,0,0,0" VerticalAlignment="Center"
                                         Click="ReloadFolder_Click"
                                         ToolTip="刷新文件树" AutomationProperties.Name="刷新">
                                     <Path Style="{StaticResource StatusIconPath}"
@@ -929,6 +938,22 @@
                     <Border Width="1" Height="12" Margin="6,0,4,0" VerticalAlignment="Center"
                             Background="{DynamicResource ThemeDivider}" />
 
+                    <!-- 日 / 夜快切 -->
+                    <Button x:Name="ThemeQuickButton" Style="{StaticResource StatusIconButton}"
+                            Click="ThemeQuickToggle_Click" ToolTip="切换浅色 / 深色 (Ctrl+Shift+D)"
+                            AutomationProperties.Name="切换深浅色">
+                        <Path Style="{StaticResource StatusIconPath}"
+                              Data="M8,4.2 A3.8,3.8 0 1 0 8,11.8 A3.8,3.8 0 1 0 8,4.2 M8,1.5 V3 M8,13 V14.5 M1.5,8 H3 M13,8 H14.5 M3.4,3.4 L4.5,4.5 M11.5,11.5 L12.6,12.6 M12.6,3.4 L11.5,4.5 M4.5,11.5 L3.4,12.6" />
+                    </Button>
+
+                    <!-- 朗读 / 暂停 / 继续 -->
+                    <Button x:Name="SpeakStatusButton" Style="{StaticResource StatusIconButton}"
+                            Click="SpeakStatus_Click" ToolTip="朗读 / 暂停 / 继续 (Ctrl+Shift+R)"
+                            AutomationProperties.Name="朗读">
+                        <Path Style="{StaticResource StatusIconPath}"
+                              Data="M3,6 H5.5 L9,3 V13 L5.5,10 H3 Z M11,6.2 A3,3 0 0 1 11,9.8 M12.6,4.6 A5,5 0 0 1 12.6,11.4" />
+                    </Button>
+
                     <!-- 阅读外观 Aa 快捷浮层 -->
                     <Button x:Name="AppearanceButton" Style="{StaticResource StatusIconButton}" Width="28"
                             Click="AppearanceButton_Click" ToolTip="阅读外观（主题 / 字号 / 行高 / 段距 / 栏宽）"
@@ -1278,6 +1303,7 @@
                             <TextBlock Text="Ctrl+Shift+P    命令面板（含主题直切）" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
                             <TextBlock Text="Ctrl+E          最近打开" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
                             <TextBlock Text="Ctrl+F          页内查找（含区分大小写）" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                            <TextBlock Text="Ctrl+G          跳转到指定行" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
                             <TextBlock Text="Ctrl+N / Ctrl+O 新建 / 打开文档" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
                             <TextBlock Text="Ctrl+W          关闭当前标签" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
                             <TextBlock Text="Ctrl+Shift+T    恢复刚关闭的标签" Style="{StaticResource MutedText}" Margin="0,0,0,4" />

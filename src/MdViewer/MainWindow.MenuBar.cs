@@ -24,6 +24,8 @@ namespace MdViewer
 
         // ── 编辑 ──
         private void MenuInsertImage_Click(object sender, RoutedEventArgs e) => InsertImage_Click(sender, e);
+        private void MenuInsertToc_Click(object sender, RoutedEventArgs e) => InsertStaticToc();
+        private void MenuGotoLine_Click(object sender, RoutedEventArgs e) => HandleShortcut("gotoLine");
         private void MenuDiscard_Click(object sender, RoutedEventArgs e) => _ = DiscardCurrentChangesAsync();
         private void MenuCopyRich_Click(object sender, RoutedEventArgs e) => _ = CopyRichTextAsync();
         private void MenuExternal_Click(object sender, RoutedEventArgs e) => OpenInExternalEditor();
@@ -34,6 +36,7 @@ namespace MdViewer
         private void MenuToc_Click(object sender, RoutedEventArgs e) => HandleShortcut("toc");
         private void MenuWide_Click(object sender, RoutedEventArgs e) => HandleShortcut("wide");
         private void MenuZen_Click(object sender, RoutedEventArgs e) => HandleShortcut("zen");
+        private void MenuFocusReading_Click(object sender, RoutedEventArgs e) => ToggleFocusReading();
         private void MenuPin_Click(object sender, RoutedEventArgs e) => ToggleTopmost();
         private void MenuFontUp_Click(object sender, RoutedEventArgs e) => HandleShortcut("fontUp");
         private void MenuFontDown_Click(object sender, RoutedEventArgs e) => HandleShortcut("fontDown");

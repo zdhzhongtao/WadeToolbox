@@ -131,6 +131,7 @@ namespace MdViewer
         public MainWindow(string initialPath)
         {
             InitializeComponent();
+            BuildTemplateMenu();
             _web = new WebViewHost(View);
             _initialPath = initialPath;
 
@@ -350,6 +351,7 @@ namespace MdViewer
                         PostAnnotationsToPage();
                         RestoreScrollIfPending();
                         PostToPage("splitRatio", App.Settings.SplitRatio.ToString("0.00", CultureInfo.InvariantCulture));
+                        PostToPage("focusReading", _focusReading ? "1" : "0");
 
                     }
                     else if (kind == "shortcut")

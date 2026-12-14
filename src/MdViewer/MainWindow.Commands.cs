@@ -122,6 +122,34 @@ namespace MdViewer
             ApplyThemeChoice(MarkdownThemes.FamilyFallback(App.EffectiveMarkdownTheme.Id, wantDark));
         }
 
+        /// <summary>状态栏的日 / 夜快切按钮，和 Ctrl+Shift+D 走同一条路径。</summary>
+        private void ThemeQuickToggle_Click(object sender, RoutedEventArgs e) => Theme_Click(sender, e);
+
+        /// <summary>状态栏的朗读按钮，和 Ctrl+Shift+R 走同一条路径。</summary>
+        private void SpeakStatus_Click(object sender, RoutedEventArgs e) => ToggleSpeak();
+
+        private bool _focusReading;
+
+        /// <summary>专注段落：只保留鼠标悬停段落的清晰度，其余淡化。只影响阅读态。</summary>
+        private void ToggleFocusReading()
+        {
+            if (!_session.HasDocument)
+            {
+                StatusRight.Text = "还没有打开文档";
+                if (FocusReadingMenuItem != null) FocusReadingMenuItem.IsChecked = _focusReading;
+                return;
+            }
+
+            _focusReading = !_focusReading;
+            if (FocusReadingMenuItem != null) FocusReadingMenuItem.IsChecked = _focusReading;
+            PostToPage("focusReading", _focusReading ? "1" : "0");
+            StatusRight.Text = !_focusReading
+                ? "专注段落：已关闭"
+                : _currentMode == ModeRead
+                    ? "专注段落：已开启，鼠标悬停的段落保持清晰"
+                    : "专注段落：已开启，切回阅读模式后生效";
+        }
+
         /// <summary>
         /// 主题面板从顶部「工具 → 主题…」打开：锚在标题栏下方，延迟一拍等菜单关闭。
         /// </summary>

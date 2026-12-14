@@ -328,6 +328,8 @@ namespace MdViewer
             {
                 Cmd("新建空白 Markdown 文档", "文件", "Ctrl+N", () => _ = NewDocumentAsync()),
                 Cmd("打开文件…", "文件", "Ctrl+O", () => Open_Click(null, new RoutedEventArgs())),
+                Cmd("跳转到行…", "编辑", "Ctrl+G", () => HandleShortcut("gotoLine")),
+                Cmd("插入静态目录", "编辑", "", InsertStaticToc),
                 Cmd("打开文件夹（书库）…", "文件", "", () => PickFolder()),
                 Cmd("最近打开的文件", "文件", "Ctrl+E", () => Recent_Click(null, new RoutedEventArgs())),
                 Cmd("保存当前文档", "文件", "Ctrl+S", () => _ = SaveAsync(false)),
@@ -343,6 +345,7 @@ namespace MdViewer
                 Cmd("显示 / 隐藏左侧栏", "视图", "Ctrl+T", () => HandleShortcut("toc")),
                 Cmd("切换宽屏模式", "视图", "Ctrl+Shift+W", () => HandleShortcut("wide")),
                 Cmd("切换无干扰全屏模式", "视图", "F11", () => HandleShortcut("zen")),
+                Cmd("专注段落模式（淡化非当前段落）", "视图", "", ToggleFocusReading),
                 Cmd(Topmost ? "取消窗口置顶" : "窗口置顶（Always on Top）", "视图", "Alt+P", () => ToggleTopmost()),
                 Cmd("浅色 / 深色主题快切", "外观", "Ctrl+Shift+D", () => HandleShortcut("theme")),
                 Cmd("正文字号增大", "外观", "Ctrl++", () => ChangeFontSize(1)),
@@ -368,6 +371,13 @@ namespace MdViewer
                 Cmd("打开设置窗口", "设置", "Ctrl+,", () => Settings_Click(null, new RoutedEventArgs())),
                 Cmd("查看快捷键速查表", "帮助", "Ctrl+/", () => OpenShortcutsPopup())
             };
+
+            // 模板库：每个模板一条命令，和「文件 → 从模板新建」共用同一条新建链路
+            foreach (var template in DocumentTemplates.All)
+            {
+                var t = template;
+                list.Add(Cmd("从模板新建：" + t.Name, "文件", "", () => _ = NewDocumentFromTemplateAsync(t)));
+            }
 
             // 把 20 套主题全部纳入命令面板，支持模糊直切
             foreach (var theme in MarkdownThemes.All)
@@ -697,7 +707,8 @@ namespace MdViewer
                 PinButton.SetResourceReference(Control.ForegroundProperty, Topmost ? "ThemeAccent" : "ThemeTextSecondary");
                 PinButton.ToolTip = Topmost ? "已置顶窗口，点击取消 (Alt+P)" : "置顶窗口 (Alt+P)";
             }
-            StatusRight.Text = Topmost ? "窗口已置顶" : "已取消窗口置顶";
+            // 置顶状态标题栏图钉图标 + 菜单勾选已经表达清楚，状态栏再回显一遍就是冗余信息，
+            // 让状态栏继续显示文档统计更有用。
         }
 
         private void PinButton_Click(object sender, RoutedEventArgs e) => ToggleTopmost();
@@ -802,7 +813,7 @@ namespace MdViewer
 
                 if (hasSelection && !isEditable)
                 {
-                    items.Add(MakeWebMenuItem(env, "复制为富文本（贴 Word / 飞书）", () => _ = CopyRichTextAsync()));
+                    items.Add(MakeWebMenuItem(env, "复制为富文本", () => _ = CopyRichTextAsync()));
                     items.Add(MakeWebMenuItem(env, "高亮选中文字", () =>
                         _ = _web.ExecuteScriptAsync("(function(){var b=document.querySelector('.bubble .swatch[data-color=\"yellow\"]');if(b)b.click();})()")));
                     items.Add(MakeWebMenuItem(env, "从此处朗读", () => ToggleSpeak()));

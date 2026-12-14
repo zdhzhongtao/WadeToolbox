@@ -247,6 +247,43 @@ test('超长代码块自动提供折叠按钮且任务列表可点击勾选', ()
   assert.equal(toggles[0].payload.index, 0);
 });
 
+test('Ctrl+G 转发 gotoLine 并打开行号浮层，回车后关闭', () => {
+  const dom = makePage(
+    'mode-split',
+    '<div class="markdown-body"><h1 id="a">A</h1><p data-source-line="0">第一行</p>' +
+      '<p data-source-line="3">第四行</p></div><textarea id="source"># A\n\n第一行\n第四行</textarea>'
+  );
+  const w = dom.window;
+  w.scrollTo = () => {};
+
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'g', ctrlKey: true, bubbles: true }));
+  assert.deepEqual(messages(w, 'shortcut').map((m) => m.payload), ['gotoLine']);
+
+  sendHostMessage(w, { kind: 'gotoLine', payload: '' });
+  const panel = w.document.getElementById('goto-panel');
+  assert.ok(panel);
+  assert.equal(panel.hidden, false);
+
+  const input = w.document.getElementById('goto-input');
+  input.value = '4';
+  input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  assert.equal(panel.hidden, true);
+
+  const box = w.document.getElementById('source');
+  assert.equal(box.selectionStart, box.value.indexOf('第四行'));
+});
+
+test('专注段落消息切换 body 类，关闭后复原', () => {
+  const dom = makePage('read', '<div class="markdown-body"><p>一段正文</p><p>另一段</p></div>');
+  const w = dom.window;
+
+  sendHostMessage(w, { kind: 'focusReading', payload: '1' });
+  assert.equal(w.document.body.classList.contains('focus-reading'), true);
+
+  sendHostMessage(w, { kind: 'focusReading', payload: '0' });
+  assert.equal(w.document.body.classList.contains('focus-reading'), false);
+});
+
 test('多色标注正确渲染配色类且 v0.7.0 新增快捷键全部转发', () => {
   const dom = makePage('read', '<div class="markdown-body"><p>这是一段用于高亮测试的正文内容</p></div>');
   const w = dom.window;

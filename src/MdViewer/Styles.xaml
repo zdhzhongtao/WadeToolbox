@@ -618,6 +618,21 @@
         <Setter Property="Margin" Value="4,3" />
     </Style>
 
+    <!-- 菜单里的分隔线由 WPF 的 MenuItem.SeparatorStyleKey 这把专用椅管，隐式 Separator 样式管不到它。
+         这里不改「线段样式」（仍是缩进的短线，不通到两边），只是让它起点跟菜单文字对齐，
+         因为左侧留白调窄了，主题默认那条 30px 左缩进会显得和文字错位 -->
+    <Style x:Key="{x:Static MenuItem.SeparatorStyleKey}" TargetType="Separator">
+        <Setter Property="Margin" Value="0,2" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Separator">
+                    <Border Height="1" Margin="16,0,4,0"
+                            Background="{DynamicResource ThemeDivider}" SnapsToDevicePixels="True" />
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <Style TargetType="ToolTip">
         <Setter Property="Background" Value="{DynamicResource ThemeCardBg}" />
         <Setter Property="Foreground" Value="{DynamicResource ThemeTextPrimary}" />
@@ -1004,7 +1019,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="MenuItem">
                     <Grid>
-                        <Border x:Name="Bd" Background="Transparent" CornerRadius="6" Padding="10,6">
+                        <Border x:Name="Bd" Background="Transparent" CornerRadius="6" Padding="6,6">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <!-- 固定勾选栏：小圆点在这一栏里居中，文字左边缘不随勾选状态移动 -->
@@ -1020,7 +1035,7 @@
                                         VerticalAlignment="Center" Visibility="Collapsed"
                                         Background="{DynamicResource ThemeSuccess}" />
                                 <ContentPresenter x:Name="IconHost" Grid.Column="1" ContentSource="Icon"
-                                                  Margin="0,0,8,0" VerticalAlignment="Center" />
+                                                  Margin="0,0,6,0" VerticalAlignment="Center" />
                                 <ContentPresenter Grid.Column="2" ContentSource="Header" RecognizesAccessKey="True"
                                                   VerticalAlignment="Center"
                                                   TextElement.Foreground="{TemplateBinding Foreground}" />

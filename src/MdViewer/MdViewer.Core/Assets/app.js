@@ -2269,6 +2269,138 @@
         document.body.classList.toggle('zen', enabled);
     }
 
+    // ───────────────────────── 专注段落 ─────────────────────────
+
+    function setFocusReading(on) {
+        var enabled = on === true || on === 1 || on === '1' || on === 'true';
+        document.body.classList.toggle('focus-reading', enabled && !splitMode && !irMode);
+    }
+
+    // ───────────────────────── 跳转到行（Ctrl+G） ─────────────────────────
+
+    var gotoPanel = null;
+    var gotoInput = null;
+    var gotoTotalLines = 0;
+
+    function makeGotoPanel() {
+        if (exporting || gotoPanel) return;
+        gotoPanel = document.createElement('div');
+        gotoPanel.id = 'goto-panel';
+        gotoPanel.hidden = true;
+        gotoPanel.innerHTML =
+            '<label for="goto-input">跳转到行</label>' +
+            '<input id="goto-input" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="行号">' +
+            '<button type="button" class="primary" id="goto-go">跳转</button>' +
+            '<button type="button" id="goto-cancel">取消</button>';
+        gotoInput = gotoPanel.querySelector('#goto-input');
+        gotoPanel.querySelector('#goto-go').addEventListener('click', function () {
+            jumpToLine(gotoInput.value);
+        });
+        gotoPanel.querySelector('#goto-cancel').addEventListener('click', closeGotoPanel);
+        gotoInput.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                e.stopPropagation();
+                jumpToLine(gotoInput.value);
+            } else if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                closeGotoPanel();
+            }
+        });
+        document.addEventListener('mousedown', function (e) {
+            if (gotoPanel && !gotoPanel.hidden && !gotoPanel.contains(e.target)) closeGotoPanel();
+        });
+        document.body.appendChild(gotoPanel);
+    }
+
+    function openGotoPanel(payload) {
+        if (exporting) return;
+        makeGotoPanel();
+        if (!gotoPanel) return;
+
+        var total = payload && typeof payload === 'object'
+            ? parseInt(payload.totalLines, 10)
+            : NaN;
+        gotoTotalLines = isFinite(total) && total > 0 ? total : 0;
+
+        var line = 1;
+        if (sourceBox) {
+            var pos = sourceBox.selectionStart || 0;
+            line = 1;
+            for (var i = 0; i < pos && i < sourceBox.value.length; i++) {
+                if (sourceBox.value.charCodeAt(i) === 10) line++;
+            }
+        }
+        gotoPanel.hidden = false;
+        gotoInput.value = String(line);
+        setTimeout(function () {
+            try { gotoInput.focus(); gotoInput.select(); } catch (e) { }
+        }, 0);
+    }
+
+    function closeGotoPanel() {
+        if (gotoPanel) gotoPanel.hidden = true;
+    }
+
+    // 阅读态：找源码行号不大于目标行的最后一个块，滚过去并闪一下。
+    function scrollPreviewToLine(oneBasedLine) {
+        var targetLine = Math.max(0, oneBasedLine - 1);
+        var nodes = root.querySelectorAll('[data-source-line]');
+        var best = null;
+        var bestLine = -1;
+        for (var i = 0; i < nodes.length; i++) {
+            var line = parseInt(nodes[i].getAttribute('data-source-line'), 10);
+            if (!isFinite(line) || line > targetLine) continue;
+            if (line >= bestLine) { best = nodes[i]; bestLine = line; }
+        }
+        if (!best) return false;
+
+        var top = best.getBoundingClientRect().top + (window.scrollY || 0) - 24;
+        window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+        best.classList.remove('mdv-goto-flash');
+        void best.offsetWidth;
+        best.classList.add('mdv-goto-flash');
+        setTimeout(function () { best.classList.remove('mdv-goto-flash'); }, 1200);
+        return true;
+    }
+
+    function jumpToLine(raw) {
+        var line = parseInt(String(raw == null ? '' : raw).replace(/[^0-9]/g, ''), 10);
+        if (!isFinite(line) || line < 1) {
+            post('notice', '请输入有效的行号');
+            return;
+        }
+
+        if (splitMode && sourceBox) {
+            var text = sourceBox.value || '';
+            var current = 1;
+            var pos = 0;
+            for (var i = 0; i < text.length && current < line; i++) {
+                if (text.charCodeAt(i) === 10) { current++; pos = i + 1; }
+            }
+            if (current < line) pos = text.length;
+            try {
+                sourceBox.focus();
+                sourceBox.setSelectionRange(pos, pos);
+            } catch (e) { }
+            var lineHeight = parseFloat(window.getComputedStyle(sourceBox).lineHeight) || 21;
+            sourceBox.scrollTop = Math.max(0, (line - 1) * lineHeight - sourceBox.clientHeight / 3);
+            scrollPreviewToLine(line);
+        } else if (!scrollPreviewToLine(line)) {
+            // 阅读态没有 data-source-line：按总行数把目标行折算成滚动比例，仍可大致直达。
+            if (gotoTotalLines > 1) {
+                var ratio = Math.max(0, Math.min(1, (line - 1) / (gotoTotalLines - 1)));
+                var maxY = Math.max(0, (document.documentElement.scrollHeight || 0) - window.innerHeight);
+                window.scrollTo({ top: ratio * maxY, behavior: 'smooth' });
+            } else {
+                post('notice', '当前模式没有行号锚点：请切到分屏编辑后再跳转');
+            }
+        }
+
+        closeGotoPanel();
+    }
+
     function listenHost() {
         if (!window.chrome || !window.chrome.webview) return;
         window.chrome.webview.addEventListener('message', function (e) {
@@ -2321,6 +2453,10 @@
                 restoreScroll(Number(data.y) || 0, Number(data.ratio) || 0);
             } else if (msg.kind === 'zen') {
                 setZen(payload);
+            } else if (msg.kind === 'focusReading') {
+                setFocusReading(payload);
+            } else if (msg.kind === 'gotoLine') {
+                openGotoPanel(payload);
             } else if (msg.kind === 'annotations') {
                 annotationsForVditor = payload || [];
                 // 编辑态（IR）不向 contenteditable 注入 <mark>，防止打断输入与污染源码
@@ -2427,7 +2563,7 @@
             }
 
             var junk = clone.querySelectorAll(
-                'script, link[rel="stylesheet"], .bubble, .annot-pop, #readbar, #back-top, .heading-anchor, .code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .lightbox, .source-pane, #split-grip, .ir-tip, #source.ir-source, #source.ir-fallback-source');
+                'script, link[rel="stylesheet"], .bubble, .annot-pop, #readbar, #back-top, #goto-panel, .heading-anchor, .code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .lightbox, .source-pane, #split-grip, .ir-tip, #source.ir-source, #source.ir-fallback-source');
             for (var i = 0; i < junk.length; i++) {
                 if (junk[i].parentNode) junk[i].parentNode.removeChild(junk[i]);
             }
@@ -2486,7 +2622,7 @@
 
             var body = clone.querySelector('body');
             if (body) {
-                body.classList.remove('zen', 'capturing', 'tts-active', 'mode-split', 'mode-ir');
+                body.classList.remove('zen', 'capturing', 'tts-active', 'mode-split', 'mode-ir', 'focus-reading');
                 body.classList.add('for-export');
             }
 
@@ -2531,6 +2667,7 @@
             if (!shift && (key === 's' || key === 'S')) return 'save';
             if (!shift && (key === 'o' || key === 'O')) return 'open';
             if (!shift && (key === 'f' || key === 'F')) return 'find';
+            if (!shift && (key === 'g' || key === 'G')) return 'gotoLine';
             if (!shift && (key === 'p' || key === 'P')) return 'exportPdf';
             if (!shift && !vditor && (key === 'e' || key === 'E')) return 'recent';
             if (key === ',' || key === '，') return 'settings';

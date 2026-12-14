@@ -261,7 +261,11 @@ namespace MdViewer.Core
             string clean = NormalizeTaskLists(raw);
             clean = HtmlSanitizer.Clean(clean);
             clean = TransformAlerts(clean);
+            // 图注在消毒之后生成：插入的 figure/figcaption 都是静态标签，alt 已做 HTML 编码。
+            clean = FigureCaptions.Wrap(clean);
             HeadingScan scan = HeadingAnchors.Process(clean, tocMaxLevel);
+            // [TOC] / [[toc]] 需要标题 id，必须等 HeadingAnchors 处理完再回填。
+            scan.Html = TocPlaceholder.Render(scan.Html, scan.Toc);
 
             // 信息卡放在正文最前面。它不属于 Markdown 语法，但读文档的人需要它。
             string card = frontMatter.ToHtml();

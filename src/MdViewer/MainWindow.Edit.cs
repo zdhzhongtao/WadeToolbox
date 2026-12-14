@@ -2,9 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
 using MdViewer.Core;
 using Microsoft.Win32;
 
@@ -53,7 +55,19 @@ namespace MdViewer
         private int _previewVersion;
 
         /// <summary>新建空白 Markdown 草稿（Ctrl+N），直接进入分屏编辑，按 Ctrl+S 时选保存位置。</summary>
-        private async Task NewDocumentAsync()
+        private Task NewDocumentAsync()
+        {
+            return NewDocumentInternalAsync("# 未命名文档\n\n", false, null);
+        }
+
+        /// <summary>从内置模板新建：内容预填并标脏，保存时再选落盘位置。</summary>
+        private Task NewDocumentFromTemplateAsync(DocumentTemplate template)
+        {
+            if (template == null) return Task.CompletedTask;
+            return NewDocumentInternalAsync(template.Content ?? string.Empty, true, template);
+        }
+
+        private async Task NewDocumentInternalAsync(string initialText, bool dirty, DocumentTemplate template)
         {
             if (!await ConfirmDiscardChangesAsync()) return;
             StopWatching();
@@ -72,10 +86,11 @@ namespace MdViewer
             _session.IsUntitled = true;
             _currentKind = KindMarkdown;
             _currentMode = ModeSplit;
-            _currentText = "# 未命名文档\n\n";
+            _currentText = string.IsNullOrEmpty(initialText) ? "# 未命名文档\n\n" : initialText;
             _draftId = ImageStore.NewDraftId();
-            // 刚建好空白模板时不标脏：误点新建后直接点 × 可以无打扰关闭；一旦开始输入即标脏。
-            _editDirty = false;
+            // 空白草稿不标脏：误点新建后直接点 × 可以无打扰关闭。模板带有内容，必须标脏，
+            // 否则误关时会把预填内容丢掉；一旦开始输入也同样标脏。
+            _editDirty = dirty;
 
             _doc = MarkdownRenderer.Render(_currentText, true);
             WelcomePanel.Visibility = Visibility.Collapsed;
@@ -91,6 +106,75 @@ namespace MdViewer
             UpdateStatus();
             UpdateEditChrome();
             RefreshTabBar();
+            if (template != null)
+                StatusRight.Text = "已从模板新建：" + template.Name + "，Ctrl+S 保存";
+        }
+
+        /// <summary>文件 → 从模板新建：菜单项在构造时按 Core 里的模板表动态生成。</summary>
+        private void BuildTemplateMenu()
+        {
+            if (TemplateMenu == null) return;
+            TemplateMenu.Items.Clear();
+            foreach (var template in DocumentTemplates.All)
+            {
+                var item = new MenuItem
+                {
+                    Header = template.Name,
+                    ToolTip = template.Description,
+                    Tag = template
+                };
+                item.Click += TemplateMenuItem_Click;
+                TemplateMenu.Items.Add(item);
+            }
+        }
+
+        private void TemplateMenuItem_Click(object sender, RoutedEventArgs e)
+        {
+            var item = sender as MenuItem;
+            var template = item == null ? null : item.Tag as DocumentTemplate;
+            if (template != null) _ = NewDocumentFromTemplateAsync(template);
+        }
+
+        /// <summary>编辑 → 插入静态目录：把当前渲染出的标题树写成 Markdown 列表，插到光标处。</summary>
+        private void InsertStaticToc()
+        {
+            if (_currentMode == ModeRead || !_session.HasDocument)
+            {
+                StatusRight.Text = "切到分屏或即时渲染后可以插入目录";
+                return;
+            }
+            if (_currentKind == KindEpub)
+            {
+                StatusRight.Text = "EPUB 只读，不能插入目录";
+                return;
+            }
+
+            var toc = _doc == null ? null : _doc.Toc;
+            if (toc == null || toc.Count == 0)
+            {
+                StatusRight.Text = "当前文档还没有标题，无法生成目录";
+                return;
+            }
+
+            var sb = new StringBuilder(toc.Count * 48);
+            sb.Append("<!-- 由 MdViewer 插入的静态目录 -->\n");
+            foreach (var item in toc)
+            {
+                int level = item.Level < 1 ? 1 : (item.Level > 6 ? 6 : item.Level);
+                sb.Append(' ', (level - 1) * 2);
+                string text = (item.Text ?? string.Empty)
+                    .Replace("\\", "\\\\")
+                    .Replace("[", "\\[")
+                    .Replace("]", "\\]");
+                string id = (item.Id ?? string.Empty).Replace(")", "%29");
+                sb.Append("- [").Append(text).Append("](#").Append(id).Append(")\n");
+            }
+
+            PostToPage("insertText", sb.ToString());
+            _editDirty = true;
+            UpdateEditChrome();
+            SyncWatchForEdit();
+            StatusRight.Text = "已插入静态目录（" + toc.Count + " 项）";
         }
 
         // ───────────────────────── 模式 ─────────────────────────
@@ -157,6 +241,7 @@ namespace MdViewer
             if (SaveMenuItem != null) SaveMenuItem.IsEnabled = canSave;
             if (SaveAsMenuItem != null) SaveAsMenuItem.IsEnabled = open;
             if (InsertImageMenuItem != null) InsertImageMenuItem.IsEnabled = editing && open;
+            if (InsertTocMenuItem != null) InsertTocMenuItem.IsEnabled = editing && open;
 
             bool canDiscard = open && (_editDirty || _session.IsUntitled);
             if (DiscardMenuItem != null)

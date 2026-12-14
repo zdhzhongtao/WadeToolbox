@@ -45,7 +45,13 @@ namespace MdViewer.UiTests
                         && window.FindName("ModeStatusButton") != null
                         && window.FindName("FolderSearchBox") != null
                         && window.FindName("FolderSearchList") != null
-                        && window.FindName("WindowOuterBorder") != null;
+                        && window.FindName("WindowOuterBorder") != null
+                        && window.FindName("InsertTocMenuItem") != null
+                        && window.FindName("FocusReadingMenuItem") != null
+                        && window.FindName("ThemeQuickButton") != null
+                        && window.FindName("SpeakStatusButton") != null
+                        && window.FindName("TemplateMenu") is System.Windows.Controls.MenuItem templateMenu
+                        && templateMenu.Items.Count >= 5;
                     window.Close();
                     app.Shutdown();
                 }

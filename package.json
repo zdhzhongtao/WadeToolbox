@@ -1,0 +1,14 @@
+{
+  "name": "wadetoolbox",
+  "private": true,
+  "version": "0.2.0",
+  "workspaces": [
+    "web"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=wadetoolbox-web",
+    "build": "npm run build --workspace=wadetoolbox-web",
+    "lint": "npm run lint --workspace=wadetoolbox-web",
+    "preview": "npm run preview --workspace=wadetoolbox-web"
+  }
+}

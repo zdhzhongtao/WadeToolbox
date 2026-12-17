@@ -31,13 +31,16 @@ namespace MdViewer.Core
         private static readonly Regex HrefAttr = new Regex(@"(?<![\w:-])href\s*=\s*(?:""([^""]*)""|'([^']*)')",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-        public static string Rewrite(string html, string baseDir, string virtualHost)
+        public static string Rewrite(string html, string baseDir, string virtualHost, string cacheBustToken = null)
         {
             if (string.IsNullOrEmpty(html)) return string.Empty;
             if (string.IsNullOrWhiteSpace(virtualHost)) return html;
             if (string.IsNullOrWhiteSpace(baseDir)) return html;
 
             string root = "https://" + virtualHost.Trim().Trim('/') + "/";
+            string bust = string.IsNullOrWhiteSpace(cacheBustToken)
+                ? string.Empty
+                : "?_mdv=" + Uri.EscapeDataString(cacheBustToken.Trim());
 
             return ImgTag.Replace(html, tag => ReplaceAttr(tag.Value, SrcAttr, value =>
             {
@@ -45,7 +48,7 @@ namespace MdViewer.Core
                 if (ImagePathResolver.IsRemote(value)) return null;
 
                 string relative = ImagePathResolver.ToVirtualRelative(value, baseDir);
-                if (relative != null) return root + EncodePath(relative);
+                if (relative != null) return root + EncodePath(relative) + bust;
 
                 string full = ImagePathResolver.Resolve(value, baseDir);
                 if (full != null && File.Exists(full)) return ToDataUri(full);

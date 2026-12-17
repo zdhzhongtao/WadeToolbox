@@ -486,3 +486,233 @@ test('点击已有标注弹出操作菜单并可删除', () => {
   assert.equal(deleted[0].payload.act, 'delete');
   assert.equal(deleted[0].payload.id, 'n1');
 });
+
+test('无 Mermaid 文档在 DOMContentLoaded 当次同步通知宿主 ready', () => {
+  const dom = makePage('read', '<div class="markdown-body"><h1>快速首屏</h1><p>纯正文</p></div>');
+  const w = dom.window;
+  assert.equal(messages(w, 'ready').length, 1);
+});
+
+test('多代码块渐进高亮：前 4 块同步高亮，其余分帧高亮并保持行号与工具栏完整', () => {
+  const rafQueue = [];
+  const highlighted = [];
+  const blocksHtml = Array.from({ length: 7 }, (_, i) =>
+    `<pre><code class="language-js">const x${i} = ${i};\nconsole.log(x${i});</code></pre>`
+  ).join('');
+
+  const dom = makePage(
+    'read',
+    `<div class="markdown-body">${blocksHtml}</div>`,
+    '',
+    (w) => {
+      w.requestAnimationFrame = (cb) => {
+        rafQueue.push(cb);
+        return rafQueue.length;
+      };
+      w.hljs = {
+        highlightElement(el) {
+          highlighted.push(el);
+          el.classList.add('hljs');
+          el.innerHTML = `<span class="hljs-keyword">const</span> x = 1;\n<span class="hljs-built_in">console</span>.log(x);`;
+        }
+      };
+    }
+  );
+  const w = dom.window;
+  const d = w.document;
+
+  // 所有 7 块的工具栏必须首帧全部同步就绪
+  assert.equal(d.querySelectorAll('.code-block').length, 7);
+  assert.equal(d.querySelectorAll('.code-block .copy-btn').length, 7);
+  assert.equal(d.querySelectorAll('.code-block .wrap-btn').length, 7);
+
+  // 首屏仅同步高亮前 4 块，其余 3 块排队到下一帧
+  assert.equal(highlighted.length, 4);
+  assert.equal(d.querySelectorAll('code.hljs').length, 4);
+
+  // 开启行号，验证后续分帧高亮也会补齐 .cl 行号包装
+  sendHostMessage(w, {
+    kind: 'typography',
+    payload: { lineHeight: 1.75, paraSpacing: 0.9, cjkAutoSpace: false, codeLineNumbers: true }
+  });
+
+  // 逐帧清空 rAF 队列（排除 onScroll 的 rAF 回调，直到全部 7 块完成高亮）
+  let guard = 0;
+  while (rafQueue.length > 0 && guard++ < 20) {
+    const fn = rafQueue.shift();
+    fn(16 * guard);
+  }
+
+  assert.equal(highlighted.length, 7);
+  assert.equal(d.querySelectorAll('code.hljs').length, 7);
+  for (const code of d.querySelectorAll('.code-block pre code')) {
+    assert.equal(code.classList.contains('has-lines'), true);
+    assert.equal(code.querySelectorAll('.cl').length, 2);
+  }
+});
+
+test('单壳页复用 swapDoc：原地换正文并触发 ready，不重复绑定任务勾选，终止旧文档延后高亮', () => {
+  const rafQueue = [];
+  let hlCount = 0;
+  const oldBlocks = Array.from({ length: 6 }, (_, i) =>
+    `<pre><code class="language-js">const old${i} = ${i};</code></pre>`
+  ).join('');
+
+  const dom = makePage(
+    'read',
+    `<div class="markdown-body"><h1 id="old">旧文档</h1>${oldBlocks}</div>`,
+    'data-doc-id="1" data-vendor-base="https://mdviewer.tmp/vendor/"',
+    (w) => {
+      w.scrollTo = () => {};
+      w.requestAnimationFrame = (cb) => {
+        rafQueue.push(cb);
+        return rafQueue.length;
+      };
+      w.hljs = {
+        highlightElement(el) {
+          hlCount++;
+          el.classList.add('hljs');
+        }
+      };
+    }
+  );
+  const w = dom.window;
+  const d = w.document;
+  assert.equal(messages(w, 'ready').length, 1);
+  assert.equal(hlCount, 4);
+
+  // 追加旧文档反向链接，验证 swapDoc 会清理
+  sendHostMessage(w, {
+    kind: 'backlinks',
+    payload: '<section id="wiki-backlinks"><a class="wiki-backlink" data-path="x.md">X</a></section>'
+  });
+  assert.ok(d.getElementById('wiki-backlinks'));
+
+  // 热切到第二篇文档（含待办项 + 代码块 + 表格）
+  sendHostMessage(w, {
+    kind: 'swapDoc',
+    payload: {
+      docId: '2',
+      title: '第二篇.md',
+      wide: true,
+      bodyHtml:
+        '<h1 id="new-title">新文档</h1>' +
+        '<ul><li><span class="task-box todo" data-task-index="0" role="checkbox" aria-checked="false">☐</span> 待办</li></ul>' +
+        '<pre><code class="language-ts">const b = 2;</code></pre>' +
+        '<table><thead><tr><th>A</th></tr></thead><tbody><tr><td>2</td></tr><tr><td>1</td></tr></tbody></table>',
+      needMath: false,
+      needMermaid: false,
+      needHighlight: true
+    }
+  });
+
+  assert.equal(d.title, '第二篇.md');
+  assert.equal(d.body.getAttribute('data-doc-id'), '2');
+  assert.equal(d.body.classList.contains('wide'), true);
+  assert.equal(d.getElementById('wiki-backlinks'), null);
+  assert.equal(d.querySelectorAll('.code-block').length, 1);
+  assert.equal(d.querySelectorAll('.table-wrap').length, 1);
+  assert.equal(messages(w, 'ready').length, 2);
+
+  // 跑完队列里残留的旧文档延后高亮 rAF：docGen 变化后绝不重复高亮旧块
+  const hlAfterSwap = hlCount;
+  assert.equal(hlAfterSwap, 5);
+  let guard = 0;
+  while (rafQueue.length > 0 && guard++ < 20) {
+    const fn = rafQueue.shift();
+    fn(16 * guard);
+  }
+  assert.equal(hlCount, hlAfterSwap, '旧文档残留的延后高亮必须被取消');
+
+  // 任务复选框委托只应绑定一次，点击只发 1 条 toggleTask
+  const box = d.querySelector('.task-box');
+  box.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
+  assert.equal(messages(w, 'toggleTask').length, 1);
+  assert.equal(messages(w, 'toggleTask')[0].payload.index, 0);
+
+  // clearDoc 应清空正文且保持壳页存活
+  sendHostMessage(w, { kind: 'clearDoc', payload: '' });
+  assert.equal(d.querySelector('.markdown-body').innerHTML, '');
+});
+
+test('单壳页热切按需加载 KaTeX 与 highlight.js（首屏纯文本 -> 二篇含公式和代码）', async () => {
+  const appendedScripts = [];
+  const appendedLinks = [];
+
+  const dom = makePage(
+    'read',
+    '<div class="markdown-body"><h1>纯文本</h1><p>没有公式也没有代码</p></div>',
+    'data-doc-id="1" data-vendor-base="https://mdviewer.tmp/vendor/"',
+    (w) => {
+      w.scrollTo = () => {};
+      const origAppend = w.document.head.appendChild.bind(w.document.head);
+      w.document.head.appendChild = (node) => {
+        const res = origAppend(node);
+        if (node.tagName === 'LINK') appendedLinks.push(node.href);
+        if (node.tagName === 'SCRIPT') {
+          appendedScripts.push(node.src);
+          queueMicrotask(() => {
+            if (node.src.includes('katex')) {
+              w.katex = {
+                render(tex, el) {
+                  el.innerHTML = `<span class="katex">${tex}</span>`;
+                }
+              };
+            } else if (node.src.includes('highlight')) {
+              w.hljs = {
+                highlightElement(el) {
+                  el.classList.add('hljs');
+                }
+              };
+            }
+            if (typeof node.onload === 'function') node.onload();
+          });
+        }
+        return res;
+      };
+    }
+  );
+  const w = dom.window;
+  const d = w.document;
+  assert.equal(messages(w, 'ready').length, 1);
+
+  sendHostMessage(w, {
+    kind: 'swapDoc',
+    payload: {
+      docId: '2',
+      title: '公式与代码.md',
+      wide: false,
+      bodyHtml: '<p><span class="math">\\(E=mc^2\\)</span></p><pre><code class="language-js">const x = 1;</code></pre>',
+      needMath: true,
+      needMermaid: false,
+      needHighlight: true
+    }
+  });
+
+  // 等待动态脚本微任务与 Promise.all 结算
+  await new Promise((r) => setTimeout(r, 20));
+
+  assert.ok(appendedLinks.some((u) => u.endsWith('/katex.min.css')));
+  assert.ok(appendedScripts.some((u) => u.endsWith('/katex.min.js')));
+  assert.ok(appendedScripts.some((u) => u.endsWith('/highlight.min.js')));
+  assert.ok(d.querySelector('.katex'), '动态加载 KaTeX 后应完成公式渲染');
+  assert.ok(d.querySelector('code.hljs'), '动态加载 highlight.js 后应补齐代码高亮');
+  assert.equal(messages(w, 'ready').length, 2, '动态加载 KaTeX 完成后应通知宿主 ready');
+});
+
+test('exportHtml 会剥离 md-doc.local 虚拟域与 _mdv 缓存版本号', () => {
+  const dom = makePage(
+    'read',
+    '<div class="markdown-body">' +
+      '<p><img src="https://md-doc.local/img/demo.png?_mdv=7" alt="图"></p>' +
+      '<p><a href="https://md-doc.local/sub/a.md">链接</a></p>' +
+    '</div>'
+  );
+  const exported = dom.window.__mdviewer.exportHtml();
+  assert.match(exported, /src="img\/demo\.png"/);
+  assert.doesNotMatch(exported, /_mdv=/);
+  assert.doesNotMatch(exported, /md-doc\.local/);
+  assert.match(exported, /href="sub\/a\.md"/);
+});
+
+

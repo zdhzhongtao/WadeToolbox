@@ -87,6 +87,7 @@ namespace MdViewer
         private void MenuExportNotes_Click(object sender, RoutedEventArgs e) => ExportNotesMarkdown();
 
         // ── 工具 ──
+        private void ToolsMenu_SubmenuOpened(object sender, RoutedEventArgs e) => RefreshAssocMenuItem();
         private void MenuCommandPalette_Click(object sender, RoutedEventArgs e) => OpenPalette(">");
         private void MenuSpeak_Click(object sender, RoutedEventArgs e) => ToggleSpeak();
         private void MenuBookmark_Click(object sender, RoutedEventArgs e) => AddBookmark();
@@ -98,6 +99,7 @@ namespace MdViewer
                 Unassoc_Click(sender, e);
             else
                 Assoc_Click(sender, e);
+            RefreshAssocMenuItem();
         }
         private void MenuSettings_Click(object sender, RoutedEventArgs e) => Settings_Click(sender, e);
 

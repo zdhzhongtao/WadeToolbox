@@ -5,13 +5,14 @@
   "type": "module",
   "description": "WadeToolbox Web - 前端 / 开发者工具箱，纯浏览器本地运行",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --host 0.0.0.0 --port 3000",
     "typecheck": "tsc --noEmit",
     "check": "node scripts/check-consistency.mjs",
+    "lint": "tsc --noEmit && node scripts/check-consistency.mjs",
     "build": "tsc --noEmit && node scripts/check-consistency.mjs && vite build",
     "build:standalone": "tsc --noEmit && node scripts/check-consistency.mjs && node scripts/build-standalone.mjs",
     "build:all": "npm run build && node scripts/build-standalone.mjs",
-    "preview": "vite preview"
+    "preview": "vite preview --host 0.0.0.0 --port 3000"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

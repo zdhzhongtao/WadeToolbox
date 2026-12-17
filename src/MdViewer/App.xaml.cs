@@ -5,9 +5,17 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
 using MdViewer.Core;
+using Microsoft.Web.WebView2.Core;
 
 namespace MdViewer
 {
+    /// <summary>启动并行预读/预解析的 Markdown 缓存，仅消费一次。</summary>
+    public sealed class PreloadedMarkdown
+    {
+        public string FullPath { get; set; }
+        public string Text { get; set; }
+        public RenderedMarkdown Rendered { get; set; }
+    }
     public partial class App : Application
     {
         /// <summary>
@@ -58,10 +66,50 @@ namespace MdViewer
         /// </summary>
         public static string VendorDir { get; private set; }
 
-        /// <summary>第三方库能不能用（少一个文件就当作不能用）。</summary>
+        /// <summary>外部静态资源（style.css / themes.css / app.js）目录；null 时页面回退内联模式。</summary>
+        public static string AssetsDir { get; private set; }
+
+        private static volatile bool _vendorReady;
+        private static volatile bool _assetsReady;
+
+        /// <summary>第三方库能不能用（启动时初始化并缓存结果，避免每次渲染重复 8 次磁盘 stat）。</summary>
         public static bool VendorReady
         {
-            get { return VendorAssets.IsUsable(VendorDir); }
+            get { return _vendorReady; }
+        }
+
+        /// <summary>外链静态资源（style.css / themes.css / app.js）是否就绪。</summary>
+        public static bool AssetsReady
+        {
+            get { return _assetsReady; }
+        }
+
+        /// <summary>后台释放/校验 vendor 与静态资源的任务；Render 前 await 确保就绪。</summary>
+        public static Task AssetsInitTask { get; private set; } = Task.CompletedTask;
+
+        /// <summary>启动后台预读的标注与书签，避免首屏打开文档时在 UI 线程同步读 notes.json。</summary>
+        public static NoteBook PreloadedNotes { get; private set; }
+
+        /// <summary>启动时并行预热的 WebView2 环境任务。</summary>
+        public static Task<CoreWebView2Environment> PrewarmWebViewEnvTask { get; private set; }
+
+        private static readonly object PreloadGate = new object();
+        private static string _preloadedPath;
+        private static Task<PreloadedMarkdown> _preloadedDocTask;
+
+        /// <summary>消费与指定路径匹配的并行预解析任务（仅生效一次，防止后续 F5 刷新误用旧内容）。</summary>
+        public static Task<PreloadedMarkdown> ConsumePreloadedDocTask(string fullPath)
+        {
+            if (string.IsNullOrWhiteSpace(fullPath)) return null;
+            lock (PreloadGate)
+            {
+                if (_preloadedDocTask == null || string.IsNullOrEmpty(_preloadedPath)) return null;
+                if (!NoteStore.SamePath(_preloadedPath, fullPath)) return null;
+                var task = _preloadedDocTask;
+                _preloadedDocTask = null;
+                _preloadedPath = null;
+                return task;
+            }
         }
 
         /// <summary>
@@ -164,8 +212,14 @@ namespace MdViewer
             Log.Error("后台线程未处理异常", e.ExceptionObject as Exception);
         }
 
+        private static readonly object DeferredSaveGate = new object();
+        private static Timer _deferredSaveTimer;
+        private static bool _deferredSavePending;
+        private static int _maintenanceTriggered;
+
         protected override void OnStartup(StartupEventArgs e)
         {
+            StartupPerf.Begin();
             base.OnStartup(e);
 
             try
@@ -185,40 +239,6 @@ namespace MdViewer
 
             Log.Init(DataDir);
             AtomicFile.ErrorHandler = (where, error) => Log.Error(where, error);
-            CleanupOldExecutables();
-
-            // 渲染缓存只留最近 20 个，别让 %APPDATA% 无限长
-            try { CacheStore.Trim(CacheDir); } catch (Exception ex) { Log.Error("清理渲染缓存失败", ex); }
-
-            // 第三方库：首次运行从 exe 里释放出来（3.2MB），之后就走缓存。
-            // 失败不致命 —— 页面会退化成「公式显示原始 TeX、图表显示代码块」。
-            try
-            {
-                VendorDir = VendorAssets.Ensure(CacheDir);
-                if (!VendorAssets.IsUsable(VendorDir))
-                    Log.Error("第三方渲染库释放不完整，数学公式与图表将降级显示", null);
-            }
-            catch (Exception ex)
-            {
-                VendorDir = null;
-                Log.Error("释放第三方渲染库失败", ex);
-            }
-
-            Settings = SettingsStore.Load(DataDir);
-            // 历史单独存 history.json；第一次运行会从老 settings.json 里迁移出来
-            Settings.History = HistoryStore.Load(DataDir);
-            SettingsStore.Normalize(Settings);
-            EnsureHistoryFiles();
-            ApplyTheme(Theme.ForMarkdownTheme(EffectiveMarkdownTheme));
-            HookSystemThemeChange();
-
-            try
-            {
-                if (!File.Exists(SettingsStore.PathIn(DataDir))) SettingsStore.Save(DataDir, Settings);
-            }
-            catch (Exception ex) { Log.Error("写入默认设置失败", ex); }
-
-            CleanCache();
 
             CommandLineOptions options = CommandLine.Parse(e.Args);
 
@@ -231,13 +251,6 @@ namespace MdViewer
                     "  MdViewer.exe --snapshot <图片路径> [文件]  把界面存成 PNG（自检用）\n\n" +
                     "也支持把一个或多个 .md 文件拖到 exe 或窗口上。");
                 Shutdown(0);
-                return;
-            }
-
-            // 自检模式：渲染窗口 → 存图 → 退出。不走单实例，免得被转发到已在运行的窗口里。
-            if (options.IsSnapshot)
-            {
-                RunSnapshot(options);
                 return;
             }
 
@@ -266,29 +279,67 @@ namespace MdViewer
                 }
             }
 
-            // 单实例：第二个进程把路径（或唤醒信号）转给已有窗口后自己退出
-            _instance = new MutexHolder();
-            if (!_instance.IsFirst)
+            // 单实例尽早短路：第二个实例不必读配置、应用主题、校验资源，直接转发路径后秒退。
+            // --snapshot 自检模式不走单实例，免得被转发到已在运行的窗口里。
+            if (!options.IsSnapshot)
             {
-                bool sent = SingleInstance.TrySend(initialPath);
-                // 冷启动时第一个实例可能还没把管道服务器起好，多等几次
-                for (int i = 0; i < 6 && !sent; i++)
+                _instance = new MutexHolder();
+                if (!_instance.IsFirst)
                 {
-                    System.Threading.Thread.Sleep(250);
-                    sent = SingleInstance.TrySend(initialPath);
-                }
-
-                if (!sent)
-                {
-                    Log.Info("已有实例在运行，转发失败，直接退出。");
-                    if (!string.IsNullOrWhiteSpace(initialPath))
+                    bool sent = SingleInstance.TrySend(initialPath);
+                    // 冷启动时第一个实例可能还没把管道服务器起好，多等几次
+                    for (int i = 0; i < 6 && !sent; i++)
                     {
-                        AppDialog.Info(null,
-                            "本程序已经在运行，但暂时没能把文件交给它。\n请稍等一秒再双击一次，或从任务栏切到已打开的窗口。",
-                            "Markdown 阅读器");
+                        Thread.Sleep(250);
+                        sent = SingleInstance.TrySend(initialPath);
                     }
+
+                    if (!sent)
+                    {
+                        Log.Info("已有实例在运行，转发失败，直接退出。");
+                        if (!string.IsNullOrWhiteSpace(initialPath))
+                        {
+                            AppDialog.Info(null,
+                                "本程序已经在运行，但暂时没能把文件交给它。\n请稍等一秒再双击一次，或从任务栏切到已打开的窗口。",
+                                "Markdown 阅读器");
+                        }
+                    }
+                    Shutdown(0);
+                    return;
                 }
-                Shutdown(0);
+            }
+
+            Settings = SettingsStore.Load(DataDir);
+            // 历史单独存 history.json；第一次运行会从老 settings.json 里迁移出来
+            Settings.History = HistoryStore.Load(DataDir);
+            SettingsStore.Normalize(Settings);
+            ApplyTheme(Theme.ForMarkdownTheme(EffectiveMarkdownTheme));
+            HookSystemThemeChange();
+            StartupPerf.Mark("SettingsTheme");
+
+            // 后台并行校验/释放 vendor 与外链静态资源（热启动仅读两个 version.txt，<2ms；
+            // 首次安装时后台解压与窗口创建、WebView2 预热完全并行，不阻塞主窗口显示）。
+            AssetsInitTask = Task.Run(InitVendorAndAssets);
+
+            // 预测本次启动要打开的首篇文档，提前并行启动 WebView2 环境 + 读取解析 Markdown
+            string effectiveInitial = initialPath;
+            if (string.IsNullOrWhiteSpace(effectiveInitial) && !options.IsSnapshot && Settings.RestoreLastDocument)
+            {
+                string last = Settings.LastDocument;
+                if (!string.IsNullOrWhiteSpace(last)) effectiveInitial = last;
+            }
+
+            if (!string.IsNullOrWhiteSpace(effectiveInitial))
+            {
+                PrewarmWebViewEnvTask = WebViewHost.PrewarmEnvironmentAsync(
+                    WebViewDataDir, WebViewHost.DefaultBrowserArgs);
+                StartPreloadMarkdownIfApplicable(effectiveInitial, Settings.TocMaxLevel);
+            }
+
+            // 自检模式：渲染窗口 → 存图 → 退出。
+            if (options.IsSnapshot)
+            {
+                RunSnapshot(options);
                 return;
             }
 
@@ -309,10 +360,122 @@ namespace MdViewer
             MainWindow = main;
             _isOwner = true;
             main.Show();
+            StartupPerf.Mark("WinShown");
+
+            // 低优先级启动维护（清旧缓存 / 清理 .new / 历史迁移 / 清理旧草稿）：
+            // 首屏就绪后由 MainWindow 主动唤醒，外加 2.5 秒兜底触发，不抢占首屏 CPU/磁盘 IO。
+            _ = ScheduleFallbackMaintenanceAsync();
 
             // 启动时静默看一眼有没有新版本（默认关闭，设置里可以打开）
             if (Settings.CheckUpdateOnStart)
                 _ = CheckUpdateInBackgroundAsync(main);
+        }
+
+        private static void InitVendorAndAssets()
+        {
+            try
+            {
+                VendorDir = VendorAssets.Ensure(CacheDir);
+                _vendorReady = VendorAssets.IsUsable(VendorDir);
+                if (!_vendorReady)
+                    Log.Error("第三方渲染库释放不完整，数学公式与图表将降级显示", null);
+            }
+            catch (Exception ex)
+            {
+                VendorDir = null;
+                _vendorReady = false;
+                Log.Error("释放第三方渲染库失败", ex);
+            }
+
+            try
+            {
+                AssetsDir = Assets.EnsureExternal(CacheDir);
+                _assetsReady = Assets.IsExternalUsable(AssetsDir);
+            }
+            catch (Exception ex)
+            {
+                AssetsDir = null;
+                _assetsReady = false;
+                Log.Error("释放页面静态资源失败，将回退内联模式", ex);
+            }
+
+            try
+            {
+                PreloadedNotes = NoteStore.Load(DataDir);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("后台预读标注失败", ex);
+            }
+            StartupPerf.Mark("AssetsReady");
+        }
+
+        private static void StartPreloadMarkdownIfApplicable(string rawPath, int tocMaxLevel)
+        {
+            string full;
+            try { full = Path.GetFullPath(rawPath.Trim().Trim('"')); }
+            catch (Exception) { return; }
+
+            if (EpubReader.IsEpubFile(full)) return;
+
+            lock (PreloadGate)
+            {
+                _preloadedPath = full;
+                _preloadedDocTask = Task.Run(() =>
+                {
+                    try
+                    {
+                        if (!File.Exists(full)) return null;
+                        string text = TextLoader.ReadAllText(full);
+                        RenderedMarkdown rendered = MarkdownRenderer.Render(text, false, tocMaxLevel);
+                        StartupPerf.Mark("DocPreloaded");
+                        return new PreloadedMarkdown
+                        {
+                            FullPath = full,
+                            Text = text,
+                            Rendered = rendered
+                        };
+                    }
+                    catch (Exception)
+                    {
+                        // 预读失败时静默返回 null，交由主流程 OpenFileAsync 走完整的错误提示分支
+                        return null;
+                    }
+                });
+            }
+        }
+
+        /// <summary>首屏就绪后触发低优先级后台维护（幂等，只跑一次）。</summary>
+        public static void TriggerDeferredMaintenance()
+        {
+            if (Interlocked.Exchange(ref _maintenanceTriggered, 1) != 0) return;
+            _ = Task.Run(RunDeferredMaintenance);
+        }
+
+        private static async Task ScheduleFallbackMaintenanceAsync()
+        {
+            try
+            {
+                await Task.Delay(2500).ConfigureAwait(false);
+                TriggerDeferredMaintenance();
+            }
+            catch (Exception) { }
+        }
+
+        private static void RunDeferredMaintenance()
+        {
+            CleanupOldExecutables();
+            CleanCache();
+            ImageStore.CleanupOldDrafts();
+            if (_isOwner)
+            {
+                EnsureHistoryFiles();
+                try
+                {
+                    if (!File.Exists(SettingsStore.PathIn(DataDir))) SettingsStore.Save(DataDir, Settings);
+                }
+                catch (Exception ex) { Log.Error("写入默认设置失败", ex); }
+            }
         }
 
         /// <summary>
@@ -545,11 +708,62 @@ namespace MdViewer
             // （Window_Closing 也会调这里，光靠 OnExit 里的判断拦不住。）
             if (!_isOwner) return;
 
+            CancelDeferredSave();
+
             try { SettingsStore.Save(DataDir, Settings); }
             catch (Exception ex) { Log.Error("保存设置失败", ex); }
 
             try { HistoryStore.Save(DataDir, Settings.History); }
             catch (Exception ex) { Log.Error("保存历史失败", ex); }
+        }
+
+        /// <summary>
+        /// 防抖合并保存设置与历史：打开文档时 AddRecent + TouchTab 会连续触发保存，
+        /// 合并成一次后台写盘避免卡住首屏渲染；退出前 SaveSettings 会立刻落盘并取消防抖定时器。
+        /// </summary>
+        public static void SaveSettingsDeferred(int delayMs = 450)
+        {
+            if (!_isOwner) return;
+            lock (DeferredSaveGate)
+            {
+                _deferredSavePending = true;
+                if (_deferredSaveTimer == null)
+                {
+                    _deferredSaveTimer = new Timer(_ => FlushDeferredSave(), null, delayMs, Timeout.Infinite);
+                }
+                else
+                {
+                    _deferredSaveTimer.Change(delayMs, Timeout.Infinite);
+                }
+            }
+        }
+
+        private static void CancelDeferredSave()
+        {
+            lock (DeferredSaveGate)
+            {
+                _deferredSavePending = false;
+                if (_deferredSaveTimer != null)
+                {
+                    _deferredSaveTimer.Change(Timeout.Infinite, Timeout.Infinite);
+                }
+            }
+        }
+
+        private static void FlushDeferredSave()
+        {
+            lock (DeferredSaveGate)
+            {
+                if (!_deferredSavePending) return;
+                _deferredSavePending = false;
+            }
+            if (!_isOwner) return;
+
+            try { SettingsStore.Save(DataDir, Settings); }
+            catch (Exception ex) { Log.Error("延迟保存设置失败", ex); }
+
+            try { HistoryStore.Save(DataDir, Settings.History); }
+            catch (Exception ex) { Log.Error("延迟保存历史失败", ex); }
         }
 
         /// <summary>清空最近打开、阅读位置、会话标签（设置本身不动）。</summary>
@@ -614,6 +828,10 @@ namespace MdViewer
             {
                 bool historyExists = File.Exists(HistoryStore.PathIn(DataDir));
                 if (!historyExists) HistoryStore.Save(DataDir, Settings.History);
+
+                // 已有 history.json 且配置已是最新版本时，无需每次启动再把 settings.json 全文读一遍
+                if (historyExists && Settings != null && Settings.Version >= SettingsStore.CurrentVersion)
+                    return;
 
                 string settingsPath = SettingsStore.PathIn(DataDir);
                 bool legacy = false;

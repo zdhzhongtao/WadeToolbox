@@ -40,6 +40,7 @@ namespace MdViewer
     {
         private NoteBook _notes;
         private bool _notesScopeAll;
+        private bool _notesPanelDirty;
 
         private NoteBook Notes
         {
@@ -47,10 +48,16 @@ namespace MdViewer
             {
                 if (_notes == null)
                 {
-                    _notes = NoteStore.Load(App.DataDir);
+                    _notes = App.PreloadedNotes ?? NoteStore.Load(App.DataDir);
                 }
                 return _notes;
             }
+        }
+
+        private void EnsureNotesPanelFilled()
+        {
+            if (!_notesPanelDirty) return;
+            FillNotesPanel();
         }
 
         private void SaveNotes()
@@ -423,6 +430,7 @@ namespace MdViewer
         private void FillNotesPanel()
         {
             if (BookmarkList == null) return;
+            _notesPanelDirty = false;
 
             var bookmarks = new List<NoteRow>();
             var annotations = new List<NoteRow>();
@@ -614,11 +622,48 @@ namespace MdViewer
             DeleteSelectedNote(sender as ListBox);
         }
 
-        /// <summary>换文档时清空并重填。</summary>
+        private void UpdateNoteCountBadge()
+        {
+            if (NoteCount == null) return;
+            int totalNotes = 0;
+            if (_notesScopeAll)
+            {
+                totalNotes = (Notes.Bookmarks == null ? 0 : Notes.Bookmarks.Count)
+                    + (Notes.Annotations == null ? 0 : Notes.Annotations.Count);
+            }
+            else if (!string.IsNullOrEmpty(_currentPath))
+            {
+                if (Notes.Bookmarks != null)
+                {
+                    foreach (var item in Notes.Bookmarks)
+                    {
+                        if (item != null && NoteStore.SamePath(item.Path, _currentPath)) totalNotes++;
+                    }
+                }
+                if (Notes.Annotations != null)
+                {
+                    foreach (var item in Notes.Annotations)
+                    {
+                        if (item != null && NoteStore.SamePath(item.Path, _currentPath)) totalNotes++;
+                    }
+                }
+            }
+            NoteCount.Text = totalNotes == 0 ? string.Empty : totalNotes.ToString();
+            NoteCount.Visibility = totalNotes == 0 ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        /// <summary>换文档时刷新笔记面板；面板未展开时只更新徽章计数，切过去时再按需构建列表。</summary>
         private void RefreshNotesForDocument()
         {
-            FillNotesPanel();
-            PostAnnotationsToPage();
+            if (NotesPanel != null && NotesPanel.Visibility == Visibility.Visible)
+            {
+                FillNotesPanel();
+            }
+            else
+            {
+                _notesPanelDirty = true;
+                UpdateNoteCountBadge();
+            }
         }
     }
 }

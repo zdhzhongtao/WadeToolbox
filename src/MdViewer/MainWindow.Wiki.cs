@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using MdViewer.Core;
@@ -14,6 +15,16 @@ namespace MdViewer
     public partial class MainWindow
     {
         private string _pendingWikiAnchor;
+        private CancellationTokenSource _backlinksCts;
+
+        private void CancelBacklinks()
+        {
+            var cts = _backlinksCts;
+            _backlinksCts = null;
+            if (cts == null) return;
+            try { cts.Cancel(); } catch (Exception) { }
+            try { cts.Dispose(); } catch (Exception) { }
+        }
 
         private string CurrentDocumentDirectory()
         {
@@ -115,6 +126,7 @@ namespace MdViewer
 
         private async Task RefreshBacklinksAsync()
         {
+            CancelBacklinks();
             if (_currentMode != ModeRead || _currentKind != KindMarkdown || string.IsNullOrEmpty(_currentPath))
             {
                 PostToPage("backlinks", string.Empty);
@@ -126,10 +138,22 @@ namespace MdViewer
                 ? App.Settings.FolderRoot
                 : (Path.GetDirectoryName(path) ?? App.DataDir);
 
+            var cts = new CancellationTokenSource();
+            _backlinksCts = cts;
+            CancellationToken token = cts.Token;
+
             IReadOnlyList<Backlink> links;
             try
             {
-                links = await Task.Run(() => WikiLinks.FindBacklinks(path, root, 200));
+                // 防抖 280ms：快速连续切换标签时直接取消上一篇的全盘扫描，不抢占首屏 CPU/IO
+                await Task.Delay(280, token);
+                if (token.IsCancellationRequested || !NoteStore.SamePath(path, _currentPath) || _currentMode != ModeRead)
+                    return;
+                links = await Task.Run(() => WikiLinks.FindBacklinks(path, root, 200, token), token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
             }
             catch (Exception ex)
             {
@@ -137,7 +161,7 @@ namespace MdViewer
                 return;
             }
 
-            if (!NoteStore.SamePath(path, _currentPath) || _currentMode != ModeRead) return;
+            if (token.IsCancellationRequested || !NoteStore.SamePath(path, _currentPath) || _currentMode != ModeRead) return;
             PostToPage("backlinks", WikiLinks.RenderBacklinksHtml(links));
         }
     }

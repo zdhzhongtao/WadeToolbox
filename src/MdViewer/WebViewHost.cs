@@ -11,6 +11,26 @@ namespace MdViewer
     /// </summary>
     public sealed class WebViewHost : IDisposable
     {
+        /// <summary>
+        /// 传给 WebView2 的启动参数：只保留"渲染静态 HTML"需要的东西，把联网、后台更新、
+        /// 崩溃上报、智能提示这类常驻组件全关掉，少开进程、少占内存。
+        /// 没有加 --disable-gpu：那会退化成软件渲染，滚动发涩，省内存不值。
+        /// </summary>
+        public const string DefaultBrowserArgs =
+            "--renderer-process-limit=1 "
+            + "--disable-background-networking "
+            + "--disable-component-update "
+            + "--disable-sync "
+            + "--disable-default-apps "
+            + "--disable-extensions "
+            + "--disable-breakpad "
+            + "--disable-domain-reliability "
+            + "--disable-client-side-phishing-detection "
+            + "--no-first-run "
+            + "--no-default-browser-check "
+            + "--disable-features=TranslateUI,OptimizationHints,MediaRouter "
+            + "--js-flags=--max-old-space-size=128";
+
         private bool _disposed;
 
         public WebViewHost(WebView2 view)
@@ -30,16 +50,52 @@ namespace MdViewer
             get { return !_disposed && View.CoreWebView2 != null; }
         }
 
-        /// <summary>第一次需要渲染时才创建 Chromium；创建参数（用户数据目录 / 离线参数）也收在这里。</summary>
-        public async Task<CoreWebView2> EnsureAsync(string userDataFolder, string browserArgs)
+        /// <summary>
+        /// 提前在窗口创建之前预热 WebView2 环境（CoreWebView2Environment 不依赖 HWND），
+        /// 让 Chromium 浏览器进程启动与 WPF 窗口建树、Markdown 读取解析并行执行。
+        /// </summary>
+        public static async Task<CoreWebView2Environment> PrewarmEnvironmentAsync(
+            string userDataFolder, string browserArgs)
+        {
+            var options = new CoreWebView2EnvironmentOptions(browserArgs);
+            CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(
+                null, userDataFolder, options);
+            StartupPerf.Mark("EnvReady");
+            return env;
+        }
+
+        /// <summary>第一次需要渲染时才创建 Chromium；优先复用预热好的 CoreWebView2Environment。</summary>
+        public async Task<CoreWebView2> EnsureAsync(
+            string userDataFolder,
+            string browserArgs,
+            Task<CoreWebView2Environment> prewarmedEnvTask = null)
         {
             if (IsReady) return View.CoreWebView2;
-            View.CreationProperties = new CoreWebView2CreationProperties
+
+            CoreWebView2Environment env = null;
+            if (prewarmedEnvTask != null)
             {
-                UserDataFolder = userDataFolder,
-                AdditionalBrowserArguments = browserArgs
-            };
-            await View.EnsureCoreWebView2Async();
+                try { env = await prewarmedEnvTask; }
+                catch (Exception ex)
+                {
+                    Log.Error("预热 WebView2 环境失败，回退常规初始化", ex);
+                    env = null;
+                }
+            }
+
+            if (env != null)
+            {
+                await View.EnsureCoreWebView2Async(env);
+            }
+            else
+            {
+                View.CreationProperties = new CoreWebView2CreationProperties
+                {
+                    UserDataFolder = userDataFolder,
+                    AdditionalBrowserArguments = browserArgs
+                };
+                await View.EnsureCoreWebView2Async();
+            }
             return View.CoreWebView2;
         }
 

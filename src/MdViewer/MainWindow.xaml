@@ -330,7 +330,7 @@
                         <Separator />
                         <MenuItem Header="导出笔记为 Markdown" Click="MenuExportNotes_Click" />
                     </MenuItem>
-                    <MenuItem x:Name="ToolsMenuItem" Header="工具" Style="{StaticResource MenuBarItem}">
+                    <MenuItem x:Name="ToolsMenuItem" Header="工具" Style="{StaticResource MenuBarItem}" SubmenuOpened="ToolsMenu_SubmenuOpened">
                         <MenuItem Header="命令面板…" InputGestureText="Ctrl+Shift+P" Click="MenuCommandPalette_Click" />
                         <Separator />
                         <MenuItem x:Name="SpeakMenuItem" Header="朗读" InputGestureText="Ctrl+Shift+R" Click="MenuSpeak_Click" />

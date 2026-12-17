@@ -36,6 +36,7 @@
     var editing = splitMode || irMode;
     var sourceInputBound = false;
     var readySent = false;
+    var docGen = 0;
 
     // ───────────────────────── 动态按需加载 vendor（分屏新增公式/图表/代码用） ─────────────────────────
 
@@ -634,6 +635,7 @@
 
     function renderMermaid() {
         var blocks = root.querySelectorAll('pre > code.language-mermaid, pre > code.lang-mermaid');
+        if (blocks.length === 0) return null;
         var containers = [];
         for (var i = 0; i < blocks.length; i++) {
             var code = blocks[i];
@@ -748,14 +750,69 @@
         return m ? m[1].toLowerCase() : '';
     }
 
+    function scheduleDeferredHighlight(queue) {
+        if (!queue || queue.length === 0) return;
+        var idx = 0;
+        var gen = docGen;
+        var schedule = typeof window.requestAnimationFrame === 'function'
+            ? window.requestAnimationFrame
+            : function (fn) { return setTimeout(fn, 0); };
+
+        function step() {
+            if (gen !== docGen) return;
+            var end = Math.min(idx + 4, queue.length);
+            for (; idx < end; idx++) {
+                var item = queue[idx];
+                if (!item.el || !item.el.isConnected) continue;
+                item.el.removeAttribute('data-hl-pending');
+                if (item.el.classList.contains('has-lines')) {
+                    item.el.textContent = readCodeText(item.el);
+                    item.el.classList.remove('has-lines');
+                }
+                highlightBlock(item.el, item.lang);
+                if (document.body && document.body.classList.contains('code-line-numbers')) {
+                    applyCodeLineNumbers(item.el);
+                }
+            }
+            if (idx < queue.length && gen === docGen) schedule(step);
+        }
+        schedule(step);
+    }
+
+    function needsSyntaxHighlight(codeEl, lang) {
+        if (!window.hljs || !codeEl || !lang) return false;
+        if (codeEl.getAttribute('data-hl') === '1') return false;
+        if (lang === 'text' || lang === 'txt' || lang === 'plain' || lang === 'plaintext') return false;
+        return true;
+    }
+
     function setupCodeBlocks() {
         var blocks = root.querySelectorAll('pre');
+        var syncHighlightBudget = 4;
+        var deferredHighlights = [];
+
         for (var i = 0; i < blocks.length; i++) {
             var pre = blocks[i];
             if (pre.classList.contains('plain-fallback') || pre.classList.contains('mermaid-failed')) continue;
             if (pre.parentNode && pre.parentNode.classList && pre.parentNode.classList.contains('code-block')) {
                 var existingCode = pre.querySelector('code');
-                highlightBlock(existingCode, langOf(existingCode));
+                var existingLang = langOf(existingCode);
+                if (needsSyntaxHighlight(existingCode, existingLang)) {
+                    if (syncHighlightBudget > 0) {
+                        syncHighlightBudget--;
+                        if (existingCode.classList.contains('has-lines')) {
+                            existingCode.textContent = readCodeText(existingCode);
+                            existingCode.classList.remove('has-lines');
+                        }
+                        highlightBlock(existingCode, existingLang);
+                        if (document.body && document.body.classList.contains('code-line-numbers')) {
+                            applyCodeLineNumbers(existingCode);
+                        }
+                    } else {
+                        existingCode.setAttribute('data-hl-pending', '1');
+                        deferredHighlights.push({ el: existingCode, lang: existingLang });
+                    }
+                }
                 continue;
             }
             var codeEl = pre.querySelector('code');
@@ -779,9 +836,22 @@
                 toolbar.appendChild(label);
             }
 
-            highlightBlock(codeEl, lang);
-            if (document.body && document.body.classList.contains('code-line-numbers')) {
-                applyCodeLineNumbers(codeEl);
+            if (needsSyntaxHighlight(codeEl, lang)) {
+                if (syncHighlightBudget > 0) {
+                    syncHighlightBudget--;
+                    highlightBlock(codeEl, lang);
+                    if (document.body && document.body.classList.contains('code-line-numbers')) {
+                        applyCodeLineNumbers(codeEl);
+                    }
+                } else {
+                    codeEl.setAttribute('data-hl-pending', '1');
+                    deferredHighlights.push({ el: codeEl, lang: lang });
+                }
+            } else {
+                highlightBlock(codeEl, lang);
+                if (document.body && document.body.classList.contains('code-line-numbers')) {
+                    applyCodeLineNumbers(codeEl);
+                }
             }
 
             // 超长代码块（> 30 行）提供一键折叠/展开按钮，长文档扫读更清爽
@@ -844,6 +914,10 @@
                     }
                 });
             })(wrapper, wrapBtn, btn);
+        }
+
+        if (deferredHighlights.length > 0) {
+            scheduleDeferredHighlight(deferredHighlights);
         }
     }
 
@@ -1005,8 +1079,8 @@
             } catch (e) {
                 // 掉下去，用纯文本显示
             }
+            codeEl.setAttribute('data-hl', '1');
         }
-        codeEl.setAttribute('data-hl', '1');
     }
 
     // ───────────────────────── 表格 ─────────────────────────
@@ -2447,7 +2521,7 @@
         renderSlide();
     }
 
-    function closeSlideshow() {
+    function closeSlideshow(silent) {
         if (!slideshowOpen) return;
         slideshowOpen = false;
         document.body.classList.remove('slideshow-open');
@@ -2456,7 +2530,7 @@
         slideshowStage = null;
         slideshowCounter = null;
         slideshowGroups = [];
-        post('slideshowClosed', '');
+        if (!silent) post('slideshowClosed', '');
     }
 
     function startSlideshow() {
@@ -2629,12 +2703,130 @@
         closeGotoPanel();
     }
 
+    // ───────────────────────── 单壳页复用（热切文档不重新 Navigate） ─────────────────────────
+
+    function resetTransientDocState() {
+        docGen++;
+        cancelRestore();
+        stopAutoScroll(false);
+        closeSlideshow(true);
+        resetSpeech();
+        hideBubble();
+        hideAnnotPop();
+        closeGotoPanel();
+        if (lightboxApi && lightboxApi.isOpen()) lightboxApi.close();
+        if (ratioFlushTimer) {
+            clearTimeout(ratioFlushTimer);
+            ratioFlushTimer = null;
+        }
+        anchorSections = null;
+        anchorHeadings = null;
+        lastAnchor = null;
+        lastRatioValue = -1;
+        lastRatioPost = 0;
+        readySent = false;
+        annotations = [];
+        annotationsForVditor = [];
+        var oldBacklinks = document.getElementById('wiki-backlinks');
+        if (oldBacklinks && oldBacklinks.parentNode) oldBacklinks.parentNode.removeChild(oldBacklinks);
+    }
+
+    function clearDocument() {
+        if (editing || exporting) return;
+        resetTransientDocState();
+        root.innerHTML = '';
+        window.scrollTo(0, 0);
+        if (barFill) barFill.style.width = '0%';
+        if (bar) bar.classList.remove('on');
+        if (backTopBtn) backTopBtn.classList.remove('on');
+    }
+
+    function swapDocument(payload) {
+        if (editing || exporting) return;
+        var data = payload || {};
+        if (typeof data === 'string') {
+            try { data = JSON.parse(data) || {}; } catch (err) { data = {}; }
+        }
+
+        resetTransientDocState();
+        var gen = docGen;
+
+        if (data.title != null) document.title = String(data.title || 'Markdown');
+        if (document.body) {
+            document.body.setAttribute('data-doc-id', String(data.docId == null ? '' : data.docId));
+            if (typeof data.wide === 'boolean') {
+                document.body.classList.toggle('wide', data.wide);
+            }
+        }
+
+        root.innerHTML = String(data.bodyHtml == null ? '' : data.bodyHtml);
+        window.scrollTo(0, 0);
+        if (barFill) barFill.style.width = '0%';
+        if (bar) bar.classList.remove('on');
+        if (backTopBtn) backTopBtn.classList.remove('on');
+
+        var hasVendor = !!vendorBaseUrl();
+        var needMath = hasVendor && !window.katex && (!!data.needMath || !!root.querySelector('.math'));
+        var needMermaid = hasVendor && !window.mermaid && (!!data.needMermaid || !!root.querySelector('pre > code.language-mermaid, pre > code.lang-mermaid'));
+        var needHljs = hasVendor && !window.hljs && (!!data.needHighlight || !!root.querySelector('pre > code[class*="language-"], pre > code[class*="lang-"]'));
+        var pending = [];
+
+        if (needMath) {
+            loadVendorCss(['vditor', 'dist', 'js', 'katex', 'katex.min.css'].join('/'));
+            pending.push(
+                loadVendorScript(['vditor', 'dist', 'js', 'katex', 'katex' + '.min.js'].join('/')).then(function () {
+                    if (gen === docGen) renderMath();
+                })
+            );
+        } else {
+            renderMath();
+        }
+
+        setupCodeBlocks();
+        if (needHljs) {
+            loadVendorScript(['vditor', 'dist', 'js', 'highlight.js', 'highlight' + '.min.js'].join('/')).then(function (ok) {
+                if (ok && gen === docGen) setupCodeBlocks();
+            });
+        }
+
+        setupHeadingAnchors();
+
+        if (needMermaid) {
+            pending.push(
+                loadVendorScript(['mermaid', 'mermaid' + '.min.js'].join('/')).then(function () {
+                    if (gen === docGen) return renderMermaid();
+                })
+            );
+        } else {
+            var mermaidReady = renderMermaid();
+            if (mermaidReady && typeof mermaidReady.then === 'function') pending.push(mermaidReady);
+        }
+
+        wrapTables();
+        markFailedImages();
+        setupLightbox();
+        onScroll();
+
+        if (pending.length > 0) {
+            Promise.all(pending).then(
+                function () { if (gen === docGen) notifyReady(); },
+                function () { if (gen === docGen) notifyReady(); }
+            );
+        } else {
+            notifyReady();
+        }
+    }
+
     function listenHost() {
         if (!window.chrome || !window.chrome.webview) return;
         window.chrome.webview.addEventListener('message', function (e) {
             var msg = e.data || {};
             var payload = msg.payload;
-            if (msg.kind === 'fontSize') {
+            if (msg.kind === 'swapDoc') {
+                swapDocument(payload);
+            } else if (msg.kind === 'clearDoc') {
+                clearDocument();
+            } else if (msg.kind === 'fontSize') {
                 var size = parseInt(payload, 10);
                 if (size >= 12 && size <= 32) {
                     document.documentElement.style.setProperty('--md-font-size', size + 'px');
@@ -2836,7 +3028,7 @@
             var nonced = clone.querySelectorAll('[nonce]');
             for (var n = 0; n < nonced.length; n++) nonced[n].removeAttribute('nonce');
 
-            var mdHost = /^https:\/\/md\d+\.local\//i;
+            var mdHost = /^https:\/\/md(?:\d+|-doc)\.local\//i;
             var epubHost = /^https:\/\/epub\d+\.local\//i;
             var elements = clone.querySelectorAll('[src], [href]');
             for (var e = 0; e < elements.length; e++) {
@@ -2847,7 +3039,10 @@
                     if (!value) continue;
                     try {
                         if (mdHost.test(value)) {
-                            el.setAttribute(attr, decodeURIComponent(value.replace(mdHost, '')));
+                            var rel = value.replace(mdHost, '')
+                                .replace(/\?_mdv=[^&#]*(?=&)/i, '?')
+                                .replace(/[?&]_mdv=[^&#]*/i, '');
+                            el.setAttribute(attr, decodeURIComponent(rel));
                         } else if (epubRoot && epubHost.test(value)) {
                             el.setAttribute(attr, epubRoot + decodeURIComponent(value.replace(epubHost, '')));
                         }

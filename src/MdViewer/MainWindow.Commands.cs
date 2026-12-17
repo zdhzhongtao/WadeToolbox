@@ -574,11 +574,43 @@ namespace MdViewer
                     });
             }
 
+            // 实时阅读页走外链静态资源时，exportHtml() 会剥离 <link rel="stylesheet">，
+            // 导出成独立 HTML / Word 前把内置基础样式与主题变量补回 <head>（排在自定义皮肤之前）。
+            page = EnsureExportBaseCss(page);
+
             // 导出页里公式是 KaTeX 的 DOM，必须把 KaTeX 的样式（含字体的 data URI）一起带上
             if (HasMathInCurrentDocument())
                 page = InjectKatexCss(page);
 
             return page;
+        }
+
+        private static string EnsureExportBaseCss(string html)
+        {
+            if (string.IsNullOrEmpty(html)) return html;
+
+            int headEnd = html.IndexOf("</head>", StringComparison.OrdinalIgnoreCase);
+            if (headEnd < 0) return html;
+
+            string headSection = html.Substring(0, headEnd);
+            bool hasCoreCss = headSection.IndexOf(".markdown-body", StringComparison.Ordinal) >= 0;
+            bool hasThemesCss = string.IsNullOrEmpty(MarkdownThemes.Css)
+                || headSection.IndexOf("data-theme=\"github-light\"", StringComparison.Ordinal) >= 0;
+
+            if (hasCoreCss && hasThemesCss) return html;
+
+            var inject = new System.Text.StringBuilder(
+                (hasCoreCss ? 0 : (Assets.StyleCss != null ? Assets.StyleCss.Length : 0) + 24)
+                + (hasThemesCss ? 0 : (MarkdownThemes.Css != null ? MarkdownThemes.Css.Length : 0) + 24));
+
+            if (!hasCoreCss)
+                inject.Append("<style>\n").Append(Assets.StyleCss).Append("\n</style>\n");
+            if (!hasThemesCss)
+                inject.Append("<style>\n").Append(MarkdownThemes.Css).Append("\n</style>\n");
+
+            int firstStyle = headSection.IndexOf("<style", StringComparison.OrdinalIgnoreCase);
+            int insertAt = firstStyle >= 0 ? firstStyle : headEnd;
+            return html.Substring(0, insertAt) + inject.ToString() + html.Substring(insertAt);
         }
 
         private bool HasMathInCurrentDocument()

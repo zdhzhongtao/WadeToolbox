@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     编译 Markdown 阅读器（MdViewer）的两个发布版本，产物放到 dist\。
 
@@ -48,6 +48,7 @@ if ($match) { $version = $match.Matches[0].Groups[1].Value }
 
 $common = @(
     'publish', $project, '-c', 'Release', '-r', 'win-x64',
+    '-p:PublishReadyToRun=true',
     '-p:PublishSingleFile=true',
     '-p:IncludeNativeLibrariesForSelfExtract=true',
     '-p:DebugType=none',

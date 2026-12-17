@@ -48,7 +48,7 @@ namespace MdViewer
         }
 
         /// <summary>打开文档时登记一个标签（已存在就只更新标题）。</summary>
-        private void TouchTab(string path, bool isEpub)
+        private void TouchTab(string path, bool isEpub, bool deferSave = false)
         {
             if (string.IsNullOrEmpty(path)) return;
 
@@ -67,11 +67,11 @@ namespace MdViewer
             tab.Title = Path.GetFileNameWithoutExtension(path);
             tab.IsEpub = isEpub;
 
-            PersistTabs();
+            PersistTabs(deferSave);
             RefreshTabBar();
         }
 
-        private void PersistTabs()
+        private void PersistTabs(bool deferSave = false)
         {
             var paths = new List<string>();
             var pinned = new List<string>();
@@ -82,7 +82,8 @@ namespace MdViewer
             }
             App.Settings.OpenTabs = paths;
             App.Settings.PinnedTabs = pinned;
-            App.SaveSettings();
+            if (deferSave) App.SaveSettingsDeferred();
+            else App.SaveSettings();
         }
 
         /// <summary>启动时按上次的标签列表铺好标签栏，并把上次看的那篇激活。</summary>

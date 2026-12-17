@@ -85,6 +85,8 @@ namespace MdViewer
         private DispatcherTimer _folderRefreshTimer;
         private DispatcherTimer _folderSearchTimer;
         private CancellationTokenSource _folderSearchCts;
+        private bool _folderTreePending;
+        private int _folderLoadSeq;
 
         /// <summary>当前树里展开着的目录，刷新后按这个恢复（不然每次改文件树都塌回去）。</summary>
         private readonly HashSet<string> _expandedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -155,48 +157,106 @@ namespace MdViewer
             SwitchSidebarTab("files");
         }
 
-        /// <summary>重建整棵树，尽量恢复展开状态。</summary>
+        /// <summary>
+        /// 启动时延迟加载文件树：如果用户停留在「文件」页签，放后台线程扫描不卡主线程；
+        /// 否则仅打标记，等切到「文件」页签时再按需加载。
+        /// </summary>
+        private void ScheduleInitialFolderLoad()
+        {
+            if (string.IsNullOrWhiteSpace(App.Settings.FolderRoot)) return;
+            if (string.Equals(App.Settings.SidebarTab, "files", StringComparison.OrdinalIgnoreCase))
+            {
+                _folderTreePending = false;
+                _ = ReloadFolderTreeAsync();
+            }
+            else
+            {
+                _folderTreePending = true;
+            }
+        }
+
+        /// <summary>切到「文件」侧栏页签时确保书库树已加载。</summary>
+        private void EnsureFolderTreeLoaded()
+        {
+            if (!_folderTreePending) return;
+            _folderTreePending = false;
+            _ = ReloadFolderTreeAsync();
+        }
+
+        /// <summary>重建整棵树，尽量恢复展开状态（目录扫描放后台线程，不阻塞界面）。</summary>
         private void ReloadFolderTree()
+        {
+            _folderTreePending = false;
+            _ = ReloadFolderTreeAsync();
+        }
+
+        private async Task ReloadFolderTreeAsync()
         {
             if (FileTree == null) return;
 
+            int seq = ++_folderLoadSeq;
             CaptureExpanded(_folderRoots);
-            _folderRoots.Clear();
-
             string root = App.Settings.FolderRoot;
+            string rootTitle = FolderTitleText();
+            string currentDoc = _currentPath;
+            var expandedSnapshot = new HashSet<string>(_expandedFolders, StringComparer.OrdinalIgnoreCase);
+
             UpdateFolderHint();
 
-            if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
+            if (string.IsNullOrWhiteSpace(root))
             {
+                _folderRoots.Clear();
                 StopFolderWatcher();
                 return;
             }
 
+            FileNode built = null;
+            bool exists = false;
             try
             {
-                var node = new FileNode
+                built = await Task.Run(() =>
                 {
-                    Name = FolderTitleText(),
-                    Path = root,
-                    IsFolder = true,
-                    IsExpanded = true
-                };
-                LoadChildren(node);
-                _folderRoots.Add(node);
-
-                RestoreExpanded(_folderRoots);
-                ExpandToCurrentDocument(root);
-                StartFolderWatcher(root);
+                    if (!Directory.Exists(root)) return null;
+                    exists = true;
+                    var node = new FileNode
+                    {
+                        Name = rootTitle,
+                        Path = root,
+                        IsFolder = true,
+                        IsExpanded = true
+                    };
+                    LoadChildrenStatic(node);
+                    RestoreExpandedStatic(new[] { node }, expandedSnapshot);
+                    ExpandToDocumentStatic(node, root, currentDoc);
+                    return node;
+                });
             }
             catch (Exception ex)
             {
-                Log.Error("读取文件夹失败：" + root, ex);
-                StatusRight.Text = "读文件夹失败：" + ex.Message;
+                if (seq == _folderLoadSeq)
+                {
+                    Log.Error("读取文件夹失败：" + root, ex);
+                    StatusRight.Text = "读文件夹失败：" + ex.Message;
+                }
+                return;
             }
+
+            if (seq != _folderLoadSeq) return;
+            if (!string.Equals(root, App.Settings.FolderRoot, StringComparison.OrdinalIgnoreCase)) return;
+
+            _folderRoots.Clear();
+            if (!exists || built == null)
+            {
+                StopFolderWatcher();
+                UpdateFolderHint();
+                return;
+            }
+
+            _folderRoots.Add(built);
+            StartFolderWatcher(root);
         }
 
-        /// <summary>只用于根节点：把根的直接子项读出来。</summary>
-        private void LoadChildren(FileNode parent)
+        private static void LoadChildrenStatic(FileNode parent)
         {
             if (parent == null || !parent.IsFolder || parent.Loaded) return;
 
@@ -209,16 +269,14 @@ namespace MdViewer
                 var folders = new List<FileNode>();
                 var files = new List<FileNode>();
 
-                foreach (DirectoryInfo sub in dir.GetDirectories())
+                foreach (DirectoryInfo sub in dir.EnumerateDirectories())
                 {
-                    // 跳过隐藏 / 系统目录（.git、node_modules 也不是给人读的）
                     if ((sub.Attributes & FileAttributes.Hidden) != 0) continue;
                     if (string.Equals(sub.Name, "node_modules", StringComparison.OrdinalIgnoreCase)) continue;
-
                     folders.Add(new FileNode { Name = sub.Name, Path = sub.FullName, IsFolder = true });
                 }
 
-                foreach (FileInfo file in dir.GetFiles())
+                foreach (FileInfo file in dir.EnumerateFiles())
                 {
                     string ext = file.Extension.ToLowerInvariant();
                     if (Array.IndexOf(BrowsableExtensions, ext) < 0) continue;
@@ -231,7 +289,6 @@ namespace MdViewer
                 foreach (var item in folders) parent.Children.Add(item);
                 foreach (var item in files) parent.Children.Add(item);
 
-                // 给文件夹塞一个占位子项：TreeView 才会画展开箭头
                 foreach (var item in folders)
                 {
                     if (HasBrowsableContent(item.Path)) item.Children.Add(new FileNode());
@@ -243,18 +300,75 @@ namespace MdViewer
             }
         }
 
+        private static void LoadChildrenIntoStatic(FileNode node)
+        {
+            node.Loaded = false;
+            LoadChildrenStatic(node);
+        }
+
+        private static void RestoreExpandedStatic(IEnumerable<FileNode> nodes, HashSet<string> expanded)
+        {
+            foreach (var node in nodes)
+            {
+                if (!node.IsFolder) continue;
+                if (!expanded.Contains(node.Path)) continue;
+
+                if (!node.Loaded) LoadChildrenIntoStatic(node);
+                node.IsExpanded = true;
+                RestoreExpandedStatic(node.Children, expanded);
+            }
+        }
+
+        private static void ExpandToDocumentStatic(FileNode rootNode, string root, string currentPath)
+        {
+            if (string.IsNullOrEmpty(currentPath) || rootNode == null || string.IsNullOrEmpty(root)) return;
+
+            string rootTrimmed = root.TrimEnd('\\', '/');
+            string rootPrefix = rootTrimmed + Path.DirectorySeparatorChar;
+            if (!currentPath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)) return;
+
+            var chain = new List<string>();
+            string dir = Path.GetDirectoryName(currentPath);
+            while (!string.IsNullOrEmpty(dir)
+                   && dir.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)
+                   && !string.Equals(dir.TrimEnd('\\', '/'), rootTrimmed, StringComparison.OrdinalIgnoreCase))
+            {
+                chain.Insert(0, dir);
+                dir = Path.GetDirectoryName(dir);
+            }
+
+            FileNode current = rootNode;
+            foreach (string folder in chain)
+            {
+                FileNode next = null;
+                foreach (var child in current.Children)
+                {
+                    if (child.IsFolder && string.Equals(child.Path, folder, StringComparison.OrdinalIgnoreCase))
+                    {
+                        next = child;
+                        break;
+                    }
+                }
+                if (next == null) break;
+                if (!next.Loaded) LoadChildrenIntoStatic(next);
+                next.IsExpanded = true;
+                current = next;
+            }
+        }
+
+
         private static bool HasBrowsableContent(string dir)
         {
             try
             {
-                foreach (string sub in Directory.GetDirectories(dir))
+                foreach (string sub in Directory.EnumerateDirectories(dir))
                 {
                     var info = new DirectoryInfo(sub);
                     if ((info.Attributes & FileAttributes.Hidden) != 0) continue;
                     if (string.Equals(info.Name, "node_modules", StringComparison.OrdinalIgnoreCase)) continue;
                     return true;
                 }
-                foreach (string file in Directory.GetFiles(dir))
+                foreach (string file in Directory.EnumerateFiles(dir))
                 {
                     if (Array.IndexOf(BrowsableExtensions, System.IO.Path.GetExtension(file).ToLowerInvariant()) >= 0)
                         return true;
@@ -281,23 +395,7 @@ namespace MdViewer
             // 先清掉占位子项，再真读
             node.Loaded = true;
             node.Children.Clear();
-            LoadChildrenInto(node);
-        }
-
-        /// <summary>展开时加载子项（LoadChildren 会自己判 Loaded，这里单独提出来是为了语义清楚）。</summary>
-        private void LoadChildrenInto(FileNode node)
-        {
-            node.Loaded = false;
-            LoadChildren(node);
-
-            foreach (var child in node.Children)
-            {
-                if (child.IsFolder && HasBrowsableContent(child.Path))
-                {
-                    // LoadChildren 只给「当前层」塞占位，孙层要再补一次
-                    if (child.Children.Count == 0) child.Children.Add(new FileNode());
-                }
-            }
+            LoadChildrenIntoStatic(node);
         }
 
         private void CaptureExpanded(IEnumerable<FileNode> nodes)
@@ -311,56 +409,6 @@ namespace MdViewer
             }
         }
 
-        private void RestoreExpanded(IEnumerable<FileNode> nodes)
-        {
-            foreach (var node in nodes)
-            {
-                if (!node.IsFolder) continue;
-                if (!_expandedFolders.Contains(node.Path)) continue;
-
-                if (!node.Loaded) LoadChildrenInto(node);
-                node.IsExpanded = true;
-                RestoreExpanded(node.Children);
-            }
-        }
-
-        /// <summary>打开文档后把树展开到它所在的位置。</summary>
-        private void ExpandToCurrentDocument(string root)
-        {
-            if (string.IsNullOrEmpty(_currentPath) || _folderRoots.Count == 0 || string.IsNullOrEmpty(root)) return;
-
-            string rootTrimmed = root.TrimEnd('\\', '/');
-            string rootPrefix = rootTrimmed + Path.DirectorySeparatorChar;
-            if (!_currentPath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)) return;
-
-            var chain = new List<string>();
-            string dir = Path.GetDirectoryName(_currentPath);
-            while (!string.IsNullOrEmpty(dir)
-                   && dir.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)
-                   && !string.Equals(dir.TrimEnd('\\', '/'), rootTrimmed, StringComparison.OrdinalIgnoreCase))
-            {
-                chain.Insert(0, dir);
-                dir = Path.GetDirectoryName(dir);
-            }
-
-            FileNode current = _folderRoots[0];
-            foreach (string folder in chain)
-            {
-                FileNode next = null;
-                foreach (var child in current.Children)
-                {
-                    if (child.IsFolder && string.Equals(child.Path, folder, StringComparison.OrdinalIgnoreCase))
-                    {
-                        next = child;
-                        break;
-                    }
-                }
-                if (next == null) break;
-                if (!next.Loaded) LoadChildrenInto(next);
-                next.IsExpanded = true;
-                current = next;
-            }
-        }
 
         private void FileTree_MouseDoubleClick(object sender, MouseButtonEventArgs e)
         {

@@ -44,10 +44,35 @@ namespace MdViewer.Core
             }
         }
 
-        /// <summary>正文里有代码块 —— 决定要不要把 highlight.js 加载进来。</summary>
+        private static readonly Regex HighlightLangRegex = new Regex(
+            @"<code\b[^>]*class\s*=\s*""[^""]*\b(?:language|lang)-([a-zA-Z0-9_+#.-]+)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        /// <summary>正文里有代码块（含普通无语言代码块与 mermaid）。</summary>
         public bool HasCodeBlock
         {
             get { return !string.IsNullOrEmpty(BodyHtml) && BodyHtml.Contains("<pre"); }
+        }
+
+        /// <summary>
+        /// 正文里是否有需要 highlight.js 语法着色的带语言代码块。
+        /// 排除无语言纯文本块、mermaid（由 mermaid.js 处理）以及 text/txt/plain/plaintext，
+        /// 避免为了普通命令行/目录树白白加载 1MB 的 highlight.min.js。
+        /// </summary>
+        public bool HasHighlightedCodeBlock
+        {
+            get
+            {
+                if (string.IsNullOrEmpty(BodyHtml) || !BodyHtml.Contains("<pre")) return false;
+                foreach (Match m in HighlightLangRegex.Matches(BodyHtml))
+                {
+                    string lang = m.Groups[1].Value.ToLowerInvariant();
+                    if (lang == "mermaid" || lang == "text" || lang == "txt" || lang == "plain" || lang == "plaintext")
+                        continue;
+                    return true;
+                }
+                return false;
+            }
         }
     }
 
@@ -128,6 +153,15 @@ namespace MdViewer.Core
         /// 留空则不注入任何外部资源（导出用）。
         /// </summary>
         public string VendorBase { get; set; }
+
+        /// <summary>
+        /// 页面核心静态资源（style.css / themes.css / app.js）所在的虚拟域名目录，形如 <c>https://mdviewer.tmp/assets/</c>。
+        /// 留空或 ForExport=true 时全部内联（保持导出 HTML 完全独立以及单测兼容）。
+        /// </summary>
+        public string AssetsBase { get; set; }
+
+        /// <summary>外链静态资源的内容哈希版本号，用作查询参数 ?v=... 保证版本更新时自动刷新缓存。</summary>
+        public string AssetsVersion { get; set; }
 
         /// <summary>用户自定义皮肤 css（空 = 不用）。排在 style.css 之后，好让它覆盖变量。</summary>
         public string CustomCss { get; set; }
@@ -526,7 +560,32 @@ namespace MdViewer.Core
             if (options.CodeLineNumbers)
                 bodyClass = bodyClass.Length == 0 ? "code-line-numbers" : bodyClass + " code-line-numbers";
 
-            int estimatedCap = 144 * 1024
+            // 第三方库（KaTeX / Mermaid / highlight.js）从虚拟域按需加载：
+            // 内联进每一页会把每篇文档都拖上 3MB，而绝大多数文档根本用不到它们。
+            string vendorBase = null;
+            string vendorOrigin = null;
+            if (!string.IsNullOrWhiteSpace(options.VendorBase))
+            {
+                vendorBase = options.VendorBase.TrimEnd('/') + "/";
+                try { vendorOrigin = new Uri(vendorBase).GetLeftPart(UriPartial.Authority); }
+                catch (UriFormatException) { vendorBase = null; vendorOrigin = null; }
+            }
+
+            // 阅读器页面可选外链核心静态资源（style.css / themes.css / app.js），大幅缩小每次落盘 HTML
+            // 体积（~210KB → ~几 KB）并让 Chromium 复用磁盘缓存与 V8 CodeCache。导出页始终保持内联。
+            string assetsBase = null;
+            string assetsOrigin = null;
+            if (!options.ForExport && !string.IsNullOrWhiteSpace(options.AssetsBase))
+            {
+                assetsBase = options.AssetsBase.TrimEnd('/') + "/";
+                try { assetsOrigin = new Uri(assetsBase).GetLeftPart(UriPartial.Authority); }
+                catch (UriFormatException) { assetsBase = null; assetsOrigin = null; }
+            }
+            string assetsQuery = string.IsNullOrWhiteSpace(options.AssetsVersion)
+                ? string.Empty
+                : "?v=" + Uri.EscapeDataString(options.AssetsVersion.Trim());
+
+            int estimatedCap = (assetsBase != null ? 8 * 1024 : 144 * 1024)
                 + (doc.BodyHtml != null ? doc.BodyHtml.Length : 0)
                 + (options.SourceText != null ? options.SourceText.Length : 0);
             var sb = new StringBuilder(estimatedCap);
@@ -551,16 +610,11 @@ namespace MdViewer.Core
                 }
             }
 
-            // 第三方库（KaTeX / Mermaid / highlight.js）从虚拟域按需加载：
-            // 内联进每一页会把每篇文档都拖上 3MB，而绝大多数文档根本用不到它们。
-            string vendorBase = null;
-            string vendorOrigin = null;
-            if (!string.IsNullOrWhiteSpace(options.VendorBase))
-            {
-                vendorBase = options.VendorBase.TrimEnd('/') + "/";
-                try { vendorOrigin = new Uri(vendorBase).GetLeftPart(UriPartial.Authority); }
-                catch (UriFormatException) { vendorBase = null; vendorOrigin = null; }
-            }
+            // 合并允许加载样式与脚本的静态源（去重，避免同为 https://mdviewer.tmp 时写两遍）
+            var staticOrigins = new List<string>(2);
+            if (vendorOrigin != null) staticOrigins.Add(vendorOrigin);
+            if (assetsOrigin != null && !staticOrigins.Contains(assetsOrigin)) staticOrigins.Add(assetsOrigin);
+            string staticOriginList = staticOrigins.Count > 0 ? " " + string.Join(" ", staticOrigins.ToArray()) : string.Empty;
 
             // 有 ContentOrigin = 阅读器里的页面，最严格；没有 = 导出给别人看的页面，
             // 只锁脚本，图片/字体照常放行（导出的 md 经常挂着在线图片）。
@@ -569,8 +623,7 @@ namespace MdViewer.Core
             {
                 sb.Append("default-src 'none'; base-uri 'none'; img-src ");
                 sb.Append(WebUtility.HtmlEncode(string.Join(" ", origins.ToArray())));
-                sb.Append(" data:; style-src 'unsafe-inline'");
-                if (vendorOrigin != null) sb.Append(' ').Append(vendorOrigin);
+                sb.Append(" data:; style-src 'unsafe-inline'").Append(staticOriginList);
                 sb.Append("; font-src data:");
                 if (vendorOrigin != null) sb.Append(' ').Append(vendorOrigin);
                 sb.Append("; ");
@@ -579,8 +632,7 @@ namespace MdViewer.Core
             {
                 sb.Append("base-uri 'none'; ");
             }
-            sb.Append("script-src 'nonce-").Append(nonce).Append('\'');
-            if (vendorOrigin != null) sb.Append(' ').Append(vendorOrigin);
+            sb.Append("script-src 'nonce-").Append(nonce).Append('\'').Append(staticOriginList);
             sb.Append(";\">\r\n");
 
             // IR 模式由 Vditor 接管正文：它的样式表先加载，MdViewer 的 style.css 后加载，
@@ -590,11 +642,23 @@ namespace MdViewer.Core
                 sb.Append("<link rel=\"stylesheet\" href=\"").Append(WebUtility.HtmlEncode(vendorBase))
                   .Append("vditor/dist/index.css\">\r\n");
 
-            sb.Append("<style>\r\n").Append(Assets.StyleCss).Append("\r\n</style>\r\n");
+            if (assetsBase != null)
+            {
+                string encodedAssets = WebUtility.HtmlEncode(assetsBase);
+                sb.Append("<link rel=\"stylesheet\" href=\"").Append(encodedAssets)
+                  .Append("style.css").Append(assetsQuery).Append("\">\r\n");
+                if (!string.IsNullOrEmpty(MarkdownThemes.Css))
+                    sb.Append("<link rel=\"stylesheet\" href=\"").Append(encodedAssets)
+                      .Append("themes.css").Append(assetsQuery).Append("\">\r\n");
+            }
+            else
+            {
+                sb.Append("<style>\r\n").Append(Assets.StyleCss).Append("\r\n</style>\r\n");
 
-            // 主题变量由 themes.json 单一数据源生成，放在排版骨架之后（打印浅色覆盖也在里面）。
-            if (!string.IsNullOrEmpty(MarkdownThemes.Css))
-                sb.Append("<style>\r\n").Append(MarkdownThemes.Css).Append("\r\n</style>\r\n");
+                // 主题变量由 themes.json 单一数据源生成，放在排版骨架之后（打印浅色覆盖也在里面）。
+                if (!string.IsNullOrEmpty(MarkdownThemes.Css))
+                    sb.Append("<style>\r\n").Append(MarkdownThemes.Css).Append("\r\n</style>\r\n");
+            }
 
             // 数学公式的样式表必须在 style.css 之后（KaTeX 自带一套排版规则）
             if (options.IncludeMath && vendorBase != null)
@@ -642,7 +706,7 @@ namespace MdViewer.Core
             // 先把 style 属性闭合，再加 data-editable / data-vendor-base / data-doc-origin
             sb.Append('"');
             if (pageMode == "split" || pageMode == "ir") sb.Append(" data-editable=\"1\"");
-            if (vendorBase != null && (pageMode == "ir" || pageMode == "split"))
+            if (vendorBase != null && !options.ForExport)
                 sb.Append(" data-vendor-base=\"").Append(WebUtility.HtmlEncode(vendorBase)).Append('"');
             if (!string.IsNullOrWhiteSpace(options.ContentOrigin) && (pageMode == "ir" || pageMode == "split"))
                 sb.Append(" data-doc-origin=\"").Append(WebUtility.HtmlEncode(options.ContentOrigin.TrimEnd('/') + "/")).Append('"');
@@ -686,21 +750,26 @@ namespace MdViewer.Core
                 sb.Append("<div class=\"markdown-body\">\r\n").Append(doc.BodyHtml).Append("\r\n</div>\r\n");
             }
 
-            // 外部库先加载，app.js 在 DOMContentLoaded 里才用得上它们的全局变量
+            // 外部库使用 defer 非阻塞并行解析，并在 DOMContentLoaded 前按声明顺序执行；
+            // app.js 所有初始化均在 DOMContentLoaded 内执行，因此无论外链 defer 还是内联都能拿到全部全局变量。
             if (irEditor)
-                sb.Append("<script src=\"").Append(WebUtility.HtmlEncode(vendorBase))
+                sb.Append("<script defer src=\"").Append(WebUtility.HtmlEncode(vendorBase))
                   .Append("vditor/dist/index.min.js\"></script>\r\n");
             if (options.IncludeMath && vendorBase != null)
-                sb.Append("<script src=\"").Append(WebUtility.HtmlEncode(vendorBase))
+                sb.Append("<script defer src=\"").Append(WebUtility.HtmlEncode(vendorBase))
                   .Append("vditor/dist/js/katex/katex.min.js\"></script>\r\n");
             if (options.IncludeMermaid && vendorBase != null)
-                sb.Append("<script src=\"").Append(WebUtility.HtmlEncode(vendorBase))
+                sb.Append("<script defer src=\"").Append(WebUtility.HtmlEncode(vendorBase))
                   .Append("mermaid/mermaid.min.js\"></script>\r\n");
             if (options.IncludeCodeHighlight && vendorBase != null)
-                sb.Append("<script src=\"").Append(WebUtility.HtmlEncode(vendorBase))
+                sb.Append("<script defer src=\"").Append(WebUtility.HtmlEncode(vendorBase))
                   .Append("vditor/dist/js/highlight.js/highlight.min.js\"></script>\r\n");
 
-            sb.Append("<script nonce=\"").Append(nonce).Append("\">\r\n").Append(Assets.AppJs).Append("\r\n</script>\r\n");
+            if (assetsBase != null)
+                sb.Append("<script defer src=\"").Append(WebUtility.HtmlEncode(assetsBase))
+                  .Append("app.js").Append(assetsQuery).Append("\"></script>\r\n");
+            else
+                sb.Append("<script nonce=\"").Append(nonce).Append("\">\r\n").Append(Assets.AppJs).Append("\r\n</script>\r\n");
             sb.Append("</body>\r\n</html>\r\n");
             return sb.ToString();
         }

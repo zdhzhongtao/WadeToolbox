@@ -219,6 +219,9 @@ namespace MdViewer
             RenderedMarkdown prepared = await Task.Run(() => MarkdownRenderer.Render(text, needLines, tocLevel));
             if (seq != _openSeq) return;
 
+            if (prepared != null && prepared.Error == null)
+                DocumentCache.Put(path, needLines, tocLevel, text, prepared);
+
             _currentText = text;
             _editRenderAllowed = true;
             try { Render(prepared); }
@@ -251,7 +254,7 @@ namespace MdViewer
         private async Task<bool> OpenEpubAsync(string full, bool addToRecent, bool keepScroll = false, int? openSeq = null)
         {
             int seq = openSeq ?? _openSeq;
-            await EnsureWebViewAsync();
+            await Task.WhenAll(EnsureWebViewAsync(), App.AssetsInitTask);
             if (seq != _openSeq) return false;
             if (_webFailed)
             {
@@ -266,7 +269,7 @@ namespace MdViewer
                 {
                     await CaptureScrollAsync(false);
                     if (seq != _openSeq) return false;
-                    SaveScrollPosition(_currentPath, _liveRatio);
+                    SaveScrollPosition(_currentPath, _liveRatio, deferSave: true);
                 }
             }
 

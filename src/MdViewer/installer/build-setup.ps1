@@ -1,4 +1,4 @@
-﻿#Requires -Version 7.0
+#Requires -Version 7.0
 <#
 .SYNOPSIS
     一键构建 MdViewer Windows 安装包（Inno Setup），可选立即静默重新安装并关联 .md / .epub。
@@ -53,11 +53,11 @@ $stage = Join-Path $env:TEMP ("mdviewer-setup-stage-" + (Get-Date -Format 'HHmms
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 
 try {
-    # 1. 发布单文件 Release exe
+    # 1. 发布 Release 产物（安装版直接落盘多文件 + ReadyToRun 预编译，省去单文件自解压与冷启动 JIT 耗时）
     $pubArgs = @(
         'publish', $project, '-c', 'Release', '-r', 'win-x64',
-        '-p:PublishSingleFile=true',
-        '-p:IncludeNativeLibrariesForSelfExtract=true',
+        '-p:PublishReadyToRun=true',
+        '-p:PublishSingleFile=false',
         '-p:DebugType=none',
         '-p:SatelliteResourceLanguages=zh-Hans',
         '-p:AllowedReferenceRelatedFileExtensions=.pdb',
@@ -65,7 +65,7 @@ try {
         '-o', $stage
     )
     if ($Portable) {
-        $pubArgs += '--self-contained', 'true', '-p:EnableCompressionInSingleFile=true'
+        $pubArgs += '--self-contained', 'true'
     }
     else {
         $pubArgs += '--self-contained', 'false'

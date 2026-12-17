@@ -41,7 +41,9 @@ namespace MdViewer
             TocBody.Visibility = tab == "toc" ? Visibility.Visible : Visibility.Collapsed;
             FolderPanel.Visibility = tab == "files" ? Visibility.Visible : Visibility.Collapsed;
             NotesPanel.Visibility = tab == "notes" ? Visibility.Visible : Visibility.Collapsed;
+            if (tab == "notes") EnsureNotesPanelFilled();
             UpdateSidebarContextLabel(tab);
+            if (tab == "files") EnsureFolderTreeLoaded();
 
             if (App.Settings.SidebarTab != tab)
             {

@@ -65,12 +65,12 @@ namespace MdViewer
             return value as Brush ?? fallback;
         }
 
-        private void AddRecent(string path)
+        private void AddRecent(string path, bool save = true)
         {
             App.Settings.RecentEntries = RecentFiles.Add(App.Settings.RecentEntries, path, DateTimeOffset.Now);
-            App.SaveSettings();
-            UpdateWelcomeRecent();
-            if (RecentPopup.IsOpen) RefreshRecentList();
+            if (save) App.SaveSettings();
+            if (WelcomePanel != null && WelcomePanel.Visibility == Visibility.Visible) UpdateWelcomeRecent();
+            if (RecentPopup != null && RecentPopup.IsOpen) RefreshRecentList();
         }
 
         /// <summary>文件打不开时顺手把它从最近列表里摘掉，不打扰用户。</summary>

@@ -201,16 +201,23 @@ namespace MdViewer.Core
 
         private static string ScanTags(string input)
         {
+            int firstLt = input.IndexOf('<');
+            if (firstLt < 0) return input;
+
             var sb = new StringBuilder(input.Length);
             int i = 0;
             while (i < input.Length)
             {
-                char c = input[i];
-                if (c != '<')
+                int lt = input.IndexOf('<', i);
+                if (lt < 0)
                 {
-                    sb.Append(c);
-                    i++;
-                    continue;
+                    sb.Append(input, i, input.Length - i);
+                    break;
+                }
+                if (lt > i)
+                {
+                    sb.Append(input, i, lt - i);
+                    i = lt;
                 }
 
                 int end = FindTagEnd(input, i);
@@ -226,7 +233,7 @@ namespace MdViewer.Core
                     }
                     else
                     {
-                        sb.Append(c);
+                        sb.Append('<');
                     }
                     i++;
                     continue;
@@ -515,12 +522,16 @@ namespace MdViewer.Core
             int i = 0;
             while (i < html.Length)
             {
-                char ch = html[i];
-                if (ch != '<')
+                int lt = html.IndexOf('<', i);
+                if (lt < 0)
                 {
-                    sb.Append(ch);
-                    i++;
-                    continue;
+                    sb.Append(html, i, html.Length - i);
+                    break;
+                }
+                if (lt > i)
+                {
+                    sb.Append(html, i, lt - i);
+                    i = lt;
                 }
 
                 int end = FindTagEnd(html, i);
@@ -528,7 +539,7 @@ namespace MdViewer.Core
                 {
                     if (i + 1 < html.Length && LooksLikeTagStart(html[i + 1]) && html.IndexOf('>', i + 1) < 0)
                         break;
-                    sb.Append(ch);
+                    sb.Append('<');
                     i++;
                     continue;
                 }

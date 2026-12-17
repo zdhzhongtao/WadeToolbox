@@ -4,6 +4,7 @@ using System.IO;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 
 namespace MdViewer.Core
 {
@@ -71,9 +72,14 @@ namespace MdViewer.Core
         }
 
         /// <summary>扫描目录找引用当前文档的 Markdown 文件。</summary>
-        public static IReadOnlyList<Backlink> FindBacklinks(string currentPath, string scanRoot, int maxFiles = 200)
+        public static IReadOnlyList<Backlink> FindBacklinks(
+            string currentPath,
+            string scanRoot,
+            int maxFiles = 200,
+            CancellationToken cancellationToken = default)
         {
             var result = new List<Backlink>();
+            if (cancellationToken.IsCancellationRequested) return result;
             if (string.IsNullOrWhiteSpace(currentPath) || string.IsNullOrWhiteSpace(scanRoot)) return result;
             if (!File.Exists(currentPath) || !Directory.Exists(scanRoot)) return result;
 
@@ -91,6 +97,7 @@ namespace MdViewer.Core
 
             foreach (string file in EnumerateMarkdownFiles(root, maxFiles))
             {
+                if (cancellationToken.IsCancellationRequested) return result;
                 if (NoteStore.SamePath(file, currentFull)) continue;
 
                 string text;
@@ -101,6 +108,9 @@ namespace MdViewer.Core
                     text = TextLoader.ReadAllText(file);
                 }
                 catch (Exception) { continue; }
+
+                // 绝大多数普通 Markdown 不含 [[双链]]，先用 IndexOf 短路跳过正则匹配
+                if (text.IndexOf("[[", StringComparison.Ordinal) < 0) continue;
 
                 Match match = WikiPattern.Match(text);
                 while (match.Success)

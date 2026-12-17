@@ -48,28 +48,11 @@ namespace MdViewer
         /// <summary>渲染出来的 html 放在这个虚拟域名下（映射到 %APPDATA%\MdViewer\cache）。</summary>
         private const string CacheHost = "mdviewer.tmp";
 
+        /// <summary>阅读态单壳页复用的固定文档虚拟域名：热切文档只切换目录映射，不重新 Navigate。</summary>
+        private const string DocHost = "md-doc.local";
+
         private const string KindMarkdown = "markdown";
         private const string KindEpub = "epub";
-
-        /// <summary>
-        /// 传给 WebView2 的启动参数：只保留"渲染静态 HTML"需要的东西，把联网、后台更新、
-        /// 崩溃上报、智能提示这类常驻组件全关掉，少开进程、少占内存。
-        /// 没有加 --disable-gpu：那会退化成软件渲染，滚动发涩，省内存不值。
-        /// </summary>
-        private const string BrowserArgs =
-            "--renderer-process-limit=1 "
-            + "--disable-background-networking "
-            + "--disable-component-update "
-            + "--disable-sync "
-            + "--disable-default-apps "
-            + "--disable-extensions "
-            + "--disable-breakpad "
-            + "--disable-domain-reliability "
-            + "--disable-client-side-phishing-detection "
-            + "--no-first-run "
-            + "--no-default-browser-check "
-            + "--disable-features=TranslateUI,OptimizationHints,MediaRouter "
-            + "--js-flags=--max-old-space-size=128";
 
         private readonly string _initialPath;
         /// <summary>文档会话状态集中在 Core 的 DocumentSession；这里只保留 partial 之间共用的转发属性。</summary>
@@ -88,6 +71,8 @@ namespace MdViewer
 
         private bool _webReady;
         private bool _webFailed;
+        private bool _shellReady;
+        private string _shellCustomCssKey;
         private Task _webInit;
         private readonly WebViewHost _web;
 
@@ -138,7 +123,13 @@ namespace MdViewer
             Width = Math.Max(780, App.Settings.WindowWidth);
             Height = Math.Max(460, App.Settings.WindowHeight);
             RestoreWindowPlacement();
-            SourceInitialized += (s, e) => HookWindowMessages();
+            SourceInitialized += (s, e) =>
+            {
+                HookWindowMessages();
+                // 只要明确要打开首篇文档，HWND 就绪立刻启动 WebView2 控制器初始化，
+                // 与 Window_Loaded 及文档解析并行，不必等到 LoadDocumentAsync 末尾才串行创建。
+                if (HasStartupDocument()) _ = EnsureWebViewAsync();
+            };
             TocColumn.Width = new GridLength(Math.Max(140, Math.Min(420, App.Settings.TocWidth)));
             TocToggle.IsChecked = App.Settings.TocVisible;
             WideToggle.IsChecked = App.Settings.WideMode;
@@ -189,6 +180,16 @@ namespace MdViewer
                 _sourceTimer.Stop();
                 await RefreshPreviewAsync();
             };
+
+            StartupPerf.Mark("WinCtor");
+        }
+
+        private bool HasStartupDocument()
+        {
+            if (!string.IsNullOrWhiteSpace(_initialPath)) return true;
+            return App.Settings != null
+                && App.Settings.RestoreLastDocument
+                && !string.IsNullOrWhiteSpace(App.Settings.LastDocument);
         }
 
         private void View_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
@@ -205,6 +206,8 @@ namespace MdViewer
 
         private void Window_Loaded(object sender, RoutedEventArgs e)
         {
+            StartupPerf.Mark("WinLoaded");
+
             // 低级键盘钩子：正文（WebView2）拿到焦点后 WPF 收不到键，只能在这里兜
             WebViewKeyboardHook.Install(this, HandlePageShortcut, () => _currentMode == ModeIr);
             InitToastLifecycle();
@@ -216,8 +219,6 @@ namespace MdViewer
             UpdateEditChrome();
             RefreshMaxIcon();          // 启动时可能直接是最大化，图标要显示「还原」
             UpdateResponsiveChrome();
-            ImageStore.CleanupOldDrafts();
-            UpdateWelcomeRecent();
             StartAutoDimTimer();
 
             // 启动顺序：命令行给的路径 > 上次看的那篇（会话恢复可在设置里关掉）
@@ -228,8 +229,8 @@ namespace MdViewer
                 if (!string.IsNullOrWhiteSpace(last) && File.Exists(last)) initial = last;
             }
 
-            // 不在启动时就建 WebView2：它一建就是 7 个进程、三四百 MB。
-            // 等真要显示内容时再建（见 OpenFile 里的 EnsureWebView）。
+            // 有首篇文档时立即进入加载（并复用预热的 WebView2 环境和预解析 Markdown）；
+            // 无文档时走欢迎页，避免白白拉起 Chromium 多进程。
             if (!string.IsNullOrWhiteSpace(initial))
             {
                 OpenFile(initial, true);
@@ -237,9 +238,11 @@ namespace MdViewer
             else
             {
                 ShowWelcome();
+                StartupPerf.FlushSummary("WelcomeReady");
+                App.TriggerDeferredMaintenance();
             }
 
-            if (!string.IsNullOrWhiteSpace(App.Settings.FolderRoot)) ReloadFolderTree();
+            ScheduleInitialFolderLoad();
             ApplyAutoDim();
         }
 
@@ -258,7 +261,7 @@ namespace MdViewer
         {
             try
             {
-                await _web.EnsureAsync(App.WebViewDataDir, BrowserArgs);
+                await _web.EnsureAsync(App.WebViewDataDir, WebViewHost.DefaultBrowserArgs, App.PrewarmWebViewEnvTask);
             }
             catch (Exception ex)
             {
@@ -304,11 +307,12 @@ namespace MdViewer
             _webReady = true;
             _webFailed = false;
             FallbackPanel.Visibility = Visibility.Collapsed;
+            StartupPerf.Mark("WebViewReady");
 
             // 深色主题下，页面加载前 WebView2 的默认底色是白的，会闪一下
             ApplyViewBackground();
-
-            if (!string.IsNullOrWhiteSpace(_currentPath) || _session.IsUntitled) Render();
+            // 不在这里触发 Render()：所有调用 EnsureWebViewAsync 的入口（LoadDocumentAsync / OpenEpubAsync /
+            // NewDocumentInternalAsync）都会在 await 返回后立即渲染，避免首次打开被二次渲染、二次导航打断。
         }
 
         /// <summary>让浏览器控件的底色跟着主题走，加载/刷新瞬间不再闪白。</summary>
@@ -323,6 +327,7 @@ namespace MdViewer
         {
             _webFailed = true;
             _webReady = false;
+            _shellReady = false;
             View.Visibility = Visibility.Collapsed;
             FallbackPanel.Visibility = Visibility.Visible;
             FallbackReason.Text = reason;
@@ -345,9 +350,13 @@ namespace MdViewer
                     }
                     else if (kind == "ready")
                     {
+                        _shellReady = _currentMode == ModeRead && _currentKind == KindMarkdown;
+                        StartupPerf.FlushSummary("PageReady");
+                        App.TriggerDeferredMaintenance();
+
                         // 页面 DOM 好了才还原滚动位置，早了会算错。
-                        // 标注也在这里再推一次：Mermaid 是异步渲染的，第一次推送时
-                        // 偏移量可能还是「源码文本」的坐标系。
+                        // 标注也在这里统一推送：Mermaid/KaTeX 均已完成，偏移量坐标系准确，
+                        // 同时避免 Render / RefreshNotesForDocument 阶段重复序列化与抢跑推送。
                         PostAnnotationsToPage();
                         RestoreScrollIfPending();
                         PostToPage("splitRatio", App.Settings.SplitRatio.ToString("0.00", CultureInfo.InvariantCulture));
@@ -790,14 +799,14 @@ namespace MdViewer
                 return;
             }
 
-            await LoadDocumentAsync(full, addToRecent);
+            await LoadDocumentAsync(full, addToRecent, forceReload);
         }
 
         /// <summary>
         /// 真正把文档读进视图。打开文件、切标签、前进后退都走这里。
         /// 标签的登记不在这里做 —— 切标签时不该更新「最近打开」和标签顺序。
         /// </summary>
-        private async Task LoadDocumentAsync(string full, bool addToRecent)
+        private async Task LoadDocumentAsync(string full, bool addToRecent, bool forceReload = false)
         {
             Log.Info("加载文档：" + full);
             // 连着点两个文件时，先发起的那次可能在 await 之后才回来。发个号，回来对不上就作废。
@@ -824,17 +833,55 @@ namespace MdViewer
 
             bool keepEditMode = _currentMode != ModeRead && _editRenderAllowed;
             bool needSourceLines = keepEditMode && _currentMode == ModeSplit;
+            int tocLevel = App.Settings.TocMaxLevel;
 
-            string text;
-            RenderedMarkdown prepared;
+            if (forceReload) DocumentCache.Invalidate(full);
+
+            string text = null;
+            RenderedMarkdown prepared = null;
             try
             {
-                // 读盘和 Markdig 解析都不占 UI 线程；大文档打开时窗口不会白屏半秒。
-                // 先读成功再切会话状态，避免文件被锁或权限报错时把当前正在编辑的文档清空。
-                text = await Task.Run(() => TextLoader.ReadAllText(full));
-                if (seq != _openSeq) return;
-                int tocLevel = App.Settings.TocMaxLevel;
-                prepared = await Task.Run(() => MarkdownRenderer.Render(text, needSourceLines, tocLevel));
+                // 1) 启动并行预解析缓存（仅首次冷启动消费一次）；
+                // 2) 进程内 LRU 文档缓存（按文件 mtime + 字节数校验，未改动时切标签 0ms 读盘与解析）；
+                // 3) 未命中时在单次后台任务里完成读盘 + Markdig 解析。
+                Task<PreloadedMarkdown> preloadedTask = !needSourceLines && !forceReload
+                    ? App.ConsumePreloadedDocTask(full)
+                    : null;
+                if (preloadedTask != null)
+                {
+                    PreloadedMarkdown preloaded = await preloadedTask;
+                    if (seq != _openSeq) return;
+                    if (preloaded != null && preloaded.Rendered != null)
+                    {
+                        text = preloaded.Text;
+                        prepared = preloaded.Rendered;
+                    }
+                }
+
+                if (prepared == null && !forceReload &&
+                    DocumentCache.TryGet(full, needSourceLines, tocLevel, out DocumentCache.CachedEntry cached))
+                {
+                    text = cached.Text;
+                    prepared = cached.Rendered;
+                }
+
+                if (prepared == null)
+                {
+                    var loaded = await Task.Run(() =>
+                    {
+                        string t = TextLoader.ReadAllText(full);
+                        RenderedMarkdown doc = MarkdownRenderer.Render(t, needSourceLines, tocLevel);
+                        return Tuple.Create(t, doc);
+                    });
+                    if (seq != _openSeq) return;
+                    text = loaded.Item1;
+                    prepared = loaded.Item2;
+                }
+
+                if (prepared != null && prepared.Error == null)
+                    DocumentCache.Put(full, needSourceLines, tocLevel, text, prepared);
+
+                StartupPerf.Mark("DocReady");
             }
             catch (Exception ex)
             {
@@ -857,9 +904,9 @@ namespace MdViewer
                 UpdateEditChrome();
             }
 
-            // 换文档前把上一份读到的位置同步落盘（_liveRatio 由页面定期回报）。
+            // 换文档前记录上一份读到的位置并走防抖延迟写盘，避免每次切标签在 UI 线程同步写两份 JSON。
             if (!string.IsNullOrEmpty(_currentPath) && !NoteStore.SamePath(_currentPath, full))
-                SaveScrollPosition(_currentPath, _liveRatio);
+                SaveScrollPosition(_currentPath, _liveRatio, deferSave: true);
 
             if (!string.IsNullOrEmpty(_epubHost))
             {
@@ -877,7 +924,7 @@ namespace MdViewer
 
             if (addToRecent)
             {
-                AddRecent(full);
+                AddRecent(full, save: false);
                 PushHistory(full);
             }
 
@@ -885,14 +932,14 @@ namespace MdViewer
             ShowDocumentView();
             ApplyTocVisibility();   // 打开了文件，目录栏该出来了
 
-            await EnsureWebViewAsync();
+            await Task.WhenAll(EnsureWebViewAsync(), App.AssetsInitTask);
             if (seq != _openSeq) return;   // 这期间又打开了别的文件，这里的结果已经过期
             _restorePending = App.Settings.RememberScroll && TryRecallScroll(full);
             _liveRatio = _restorePending ? _restoreRatio : 0;
             Render(prepared);
             StartWatching();
 
-            TouchTab(full, false);
+            TouchTab(full, false, deferSave: true);
             RefreshNotesForDocument();
         }
 
@@ -929,9 +976,13 @@ namespace MdViewer
                 return;
             }
 
+            bool isReadMarkdown = _currentMode == ModeRead && _currentKind == KindMarkdown;
+            string customCss = CurrentSkinCss();
+            string skinKey = customCss ?? string.Empty;
+
             string previousDocHost = _docHost;
             _docSeq++;
-            _docHost = "md" + _docSeq + ".local";
+            _docHost = isReadMarkdown ? DocHost : ("md" + _docSeq + ".local");
             _currentDocId = _docSeq.ToString(CultureInfo.InvariantCulture);
 
             string dir;
@@ -949,22 +1000,19 @@ namespace MdViewer
                 pageTitle = Path.GetFileName(_currentPath);
             }
 
-            string body = ImageRewriter.Rewrite(_doc.BodyHtml, dir, _docHost);
+            string body = isReadMarkdown
+                ? ImageRewriter.Rewrite(_doc.BodyHtml, dir, _docHost, _currentDocId)
+                : ImageRewriter.Rewrite(_doc.BodyHtml, dir, _docHost);
             body = ImageRewriter.RewriteLinks(body, dir, _docHost);
 
-            var pageOptions = BuildPageOptions(pageTitle, "https://" + _docHost);
-            pageOptions.DocId = _currentDocId;
-            pageOptions.Mode = _currentMode;
-            pageOptions.Editable = _currentMode == ModeSplit || _currentMode == ModeIr;
-            pageOptions.SourceText = pageOptions.Editable ? _currentText : null;
-            var page = MarkdownRenderer.BuildPage(
-                new RenderedMarkdown { BodyHtml = body, Toc = _doc.Toc, Stats = _doc.Stats },
-                pageOptions);
+            bool canHotSwap = isReadMarkdown
+                && _shellReady
+                && string.Equals(skinKey, _shellCustomCssKey, StringComparison.Ordinal);
 
             try
             {
-                // 旧文档的虚拟域名用完就撤掉，避免一次会话里映射无限增长，
-                // 也避免前一篇文档的目录一直暴露给页面。
+                // 旧文档的虚拟域名与本次不同时立即撤掉，避免映射累积或暴露上一篇文档目录；
+                // 单壳页复用时固定使用 DocHost，_web.Map 会原子覆盖目录映射。
                 if (!string.IsNullOrEmpty(previousDocHost) &&
                     !string.Equals(previousDocHost, _docHost, StringComparison.OrdinalIgnoreCase))
                 {
@@ -973,7 +1021,36 @@ namespace MdViewer
                 }
 
                 _web.Map(_docHost, dir);
-                NavigateTo(page);
+
+                if (canHotSwap)
+                {
+                    if (FindBar != null && FindBar.Visibility != Visibility.Visible) CancelFind();
+                    PostObjectToPage("swapDoc", new SwapDocPayload
+                    {
+                        docId = _currentDocId,
+                        title = pageTitle,
+                        bodyHtml = body,
+                        wide = App.Settings.WideMode,
+                        needMath = App.VendorReady && _doc.HasMath,
+                        needMermaid = App.VendorReady && _doc.HasMermaid,
+                        needHighlight = App.VendorReady && _doc.HasHighlightedCodeBlock
+                    });
+                }
+                else
+                {
+                    _shellReady = false;
+                    _shellCustomCssKey = isReadMarkdown ? skinKey : null;
+
+                    var pageOptions = BuildPageOptions(pageTitle, "https://" + _docHost);
+                    pageOptions.DocId = _currentDocId;
+                    pageOptions.Mode = _currentMode;
+                    pageOptions.Editable = _currentMode == ModeSplit || _currentMode == ModeIr;
+                    pageOptions.SourceText = pageOptions.Editable ? _currentText : null;
+                    var page = MarkdownRenderer.BuildPage(
+                        new RenderedMarkdown { BodyHtml = body, Toc = _doc.Toc, Stats = _doc.Stats },
+                        pageOptions);
+                    NavigateTo(page);
+                }
             }
             catch (Exception ex)
             {
@@ -986,7 +1063,6 @@ namespace MdViewer
             UpdateStatus();
             if (_doc != null && _doc.Error != null)
                 StatusRight.Text = "文档结构过于复杂，已按纯文本显示";
-            PostAnnotationsToPage();
         }
 
         /// <summary>
@@ -998,6 +1074,8 @@ namespace MdViewer
             RenderedMarkdown source = doc ?? _doc;
             bool vendor = App.VendorReady;
             string vendorBase = vendor ? "https://" + CacheHost + "/vendor/" : null;
+            bool extAssets = App.AssetsReady;
+            string assetsBase = extAssets ? "https://" + CacheHost + "/assets/" : null;
 
             return new PageOptions
             {
@@ -1016,8 +1094,10 @@ namespace MdViewer
                 BodyClass = App.Settings.WideMode ? "wide" : null,
                 IncludeMath = vendor && source != null && source.HasMath,
                 IncludeMermaid = vendor && source != null && source.HasMermaid,
-                IncludeCodeHighlight = vendor && source != null && source.HasCodeBlock,
+                IncludeCodeHighlight = vendor && source != null && source.HasHighlightedCodeBlock,
                 VendorBase = vendorBase,
+                AssetsBase = assetsBase,
+                AssetsVersion = extAssets ? Assets.AssetsVersion : null,
                 CustomCss = CurrentSkinCss()
             };
         }
@@ -1027,6 +1107,8 @@ namespace MdViewer
         {
             if (_epub == null || !_webReady) return;
 
+            _shellReady = false;
+            _shellCustomCssKey = null;
             _docSeq++;
             _currentDocId = _docSeq.ToString(CultureInfo.InvariantCulture);
 
@@ -1062,17 +1144,19 @@ namespace MdViewer
 
         private void NavigateTo(string page)
         {
-            // 序号由 Render 统一往前推，host 与缓存文件名用同一个号，排错时好对
+            // 序号由 Render 统一往前推，host 与缓存文件名用同一个号，排错时好对。
+            // 渲染缓存属于可重建临时文件，无需生成 .bak 副本；缓存清理改为后台周期执行，不阻塞首屏导航。
             string fileName = "view-" + _docSeq + ".html";
-            AtomicFile.WriteAllText(Path.Combine(App.CacheDir, fileName), page);
-            // 一次会话里开着几百个文档也不该把磁盘塞满
-            CacheStore.Trim(App.CacheDir, keep: 20);
+            AtomicFile.WriteAllText(Path.Combine(App.CacheDir, fileName), page, keepBackup: false);
+            if (_docSeq % 10 == 0)
+                _ = Task.Run(() => CacheStore.Trim(App.CacheDir, keep: 20));
 
             // 文件名的序号每次启动都从 1 开始，URL 会和上一次运行完全一样，
             // WebView2 有自己的磁盘缓存，可能直接把上次那篇的 html 拿回来，
             // 表现就是「打开 A 却显示上一次读的那篇」。带个唯一参数绕开缓存。
-            // （本地文件，每次重新读的成本可以忽略；vendor 那些静态库不受影响，照旧走缓存）
+            // （本地文件，每次重新读的成本可以忽略；assets / vendor 静态资源 URL 固定，照旧走缓存与 V8 CodeCache）
             string stamp = DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture);
+            StartupPerf.Mark("Navigate");
             _web.Navigate("https://" + CacheHost + "/" + fileName + "?v=" + stamp);
         }
 
@@ -1316,6 +1400,18 @@ namespace MdViewer
             public ScrollPayload payload { get; set; }
         }
 
+        /// <summary>阅读态单壳页热切文档载荷。</summary>
+        private sealed class SwapDocPayload
+        {
+            public string docId { get; set; }
+            public string title { get; set; }
+            public string bodyHtml { get; set; }
+            public bool wide { get; set; }
+            public bool needMath { get; set; }
+            public bool needMermaid { get; set; }
+            public bool needHighlight { get; set; }
+        }
+
         // ───────────────────────── 阅读位置 ─────────────────────────
 
         /// <summary>问页面现在滚到哪儿了。ExecuteScriptAsync 返回的是 JSON 字符串的 JSON。</summary>
@@ -1355,7 +1451,7 @@ namespace MdViewer
         }
 
         /// <summary>把某个文档的阅读比例存进 settings（同步，不碰页面）。</summary>
-        private void SaveScrollPosition(string path, double ratio)
+        private void SaveScrollPosition(string path, double ratio, bool deferSave = false)
         {
             if (!App.Settings.RememberScroll || string.IsNullOrEmpty(path)) return;
             if (double.IsNaN(ratio) || double.IsInfinity(ratio) || ratio < 0) ratio = 0;
@@ -1371,7 +1467,8 @@ namespace MdViewer
                 var keys = new List<string>(App.Settings.ScrollPositions.Keys);
                 for (int i = 0; i < keys.Count - 20; i++) App.Settings.ScrollPositions.Remove(keys[i]);
             }
-            App.SaveSettings();
+            if (deferSave) App.SaveSettingsDeferred();
+            else App.SaveSettings();
         }
 
         private bool TryRecallScroll(string path)
@@ -1408,6 +1505,7 @@ namespace MdViewer
         private void ShowWelcome()
         {
             ++_openSeq;   // 作废还在 await 的加载，防止它回头又把旧文档渲染回来
+            CancelBacklinks();
             Log.Info("回到欢迎页（标签已清空）");
 
             // WebView2 是原生窗口，WPF 的 WelcomePanel 盖不住它——只把面板设为 Visible，
@@ -1421,6 +1519,7 @@ namespace MdViewer
             StatusRight.Text = string.Empty;
             UpdateProgressIndicator(0);
             Title = "Markdown 阅读器";
+            if (_shellReady && _web.IsReady) PostToPage("clearDoc", string.Empty);
             UnmapCurrentHosts();
             ImageStore.CleanupDraft(_draftId);
             _session.ResetForWelcome();
@@ -1518,15 +1617,26 @@ namespace MdViewer
                   + ((int)App.Settings.MaxContentWidth).ToString(CultureInfo.InvariantCulture) + " px (Ctrl+Shift+W)"
                 : "宽屏：正文铺满窗口并收起目录，多列表格改成左右滚动 (Ctrl+Shift+W)";
 
-            bool associated = FileAssoc.IsAssociated(Environment.ProcessPath ?? string.Empty);
-            if (AssocMenuItem != null) AssocMenuItem.Header = associated ? "取消关联 .md" : "关联 .md 文件";
             if (TocMenuItem != null) TocMenuItem.IsChecked = TocToggle.IsChecked == true;
             if (WideMenuItem != null) WideMenuItem.IsChecked = App.Settings.WideMode;
             ApplyTocVisibility();
             UpdateNavButtons();
             UpdateWatchHint();
             UpdateResponsiveChrome();
-            RefreshThemeMenu();
+
+            // 主题面板与「Aa 外观浮层」在打开时都会主动调用 RefreshThemeMenu()，
+            // 启动阶段与未展开时不必提前创建 4 组主题色块列表。
+            bool popupOpen = (ThemePopup != null && ThemePopup.IsOpen)
+                || (AppearancePopup != null && AppearancePopup.IsOpen);
+            if (popupOpen) RefreshThemeMenu();
+        }
+
+        /// <summary>按需刷新「工具 → 关联 .md 文件」文案，避免启动阶段同步读注册表。</summary>
+        private void RefreshAssocMenuItem()
+        {
+            if (AssocMenuItem == null) return;
+            bool associated = FileAssoc.IsAssociated(Environment.ProcessPath ?? string.Empty);
+            AssocMenuItem.Header = associated ? "取消关联 .md" : "关联 .md 文件";
         }
 
         /// <summary>重建主题面板与「Aa 阅读外观」面板：浅色一组、深色一组，当前那套打勾。</summary>
@@ -1716,6 +1826,7 @@ namespace MdViewer
                 ImageStore.CleanupDraft(_draftId);   // 草稿别无限堆在临时目录里
                 ImageStore.CleanupOldDrafts();
 
+                CancelBacklinks();
                 CancelFolderSearch();
                 StopFolderWatcher();
                 _reloadTimer.Stop();

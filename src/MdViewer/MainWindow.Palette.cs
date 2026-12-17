@@ -768,6 +768,7 @@ namespace MdViewer
                 try
                 {
                     await Task.Run(() => AtomicFile.WriteAllText(_currentPath, updated, keepBackup: false));
+                    DocumentCache.Invalidate(_currentPath);
                     _currentText = updated;
                 }
                 finally

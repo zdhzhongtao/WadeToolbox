@@ -75,7 +75,7 @@ namespace MdViewer
             UnmapCurrentHosts();
             ImageStore.CleanupDraft(_draftId);
 
-            await EnsureWebViewAsync();
+            await Task.WhenAll(EnsureWebViewAsync(), App.AssetsInitTask);
             if (!_web.IsReady)
             {
                 StatusRight.Text = "WebView2 不可用，无法新建编辑草稿";
@@ -487,6 +487,8 @@ namespace MdViewer
                     }
 
                     AtomicFile.WriteAllText(target, text, false);
+                    DocumentCache.Invalidate(target);
+                    if (!string.IsNullOrEmpty(oldPath)) DocumentCache.Invalidate(oldPath);
                     ImageStore.CleanupDraft(_draftId);
                     _draftId = ImageStore.NewDraftId();
 

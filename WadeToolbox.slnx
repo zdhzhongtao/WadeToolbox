@@ -27,11 +27,8 @@
   </Folder>
   <Folder Name="/SolutionItems/">
     <File Path=".gitignore" />
+    <File Path="AGENTS.md" />
     <File Path="README.md" />
-  </Folder>
-  <Folder Name="/SolutionItems/Docs/">
-    <File Path="docs/共享约定.md" />
-    <File Path="docs/库结构说明.md" />
   </Folder>
   <Folder Name="/SolutionItems/Web/">
     <File Path="web/package.json" />

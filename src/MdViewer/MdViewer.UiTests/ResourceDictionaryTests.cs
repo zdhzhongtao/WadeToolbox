@@ -18,6 +18,17 @@ namespace MdViewer.UiTests
             bool hasPrimary = false;
             bool hasStatusIcon = false;
             bool hasThemedControls = false;
+            bool multilineContentFills = false;
+            bool singlelineContentCentered = false;
+            bool noteDialogTopAligned = false;
+            bool dataDirIsolated = false;
+            bool noUserDataWrites = false;
+
+            // 隔离数据目录：UI 测试会创建真实的 App / MainWindow，关窗时会走 Window_Closing → SaveSettings。
+            // 不隔离的话默认数据目录指向 %APPDATA%\MdViewer，一次测试就能把用户的设置和历史清空。
+            string dataDir = Path.Combine(Path.GetTempPath(), "mdviewer-uitest-" + Guid.NewGuid().ToString("N"));
+            string previousDataDir = Environment.GetEnvironmentVariable("MDVIEWER_DATA_DIR");
+            Environment.SetEnvironmentVariable("MDVIEWER_DATA_DIR", dataDir);
 
             var thread = new Thread(() =>
             {
@@ -26,6 +37,11 @@ namespace MdViewer.UiTests
                     // 只创建一个 App：WPF 一个进程只能有一个 Application。
                     var app = new MdViewer.App();
                     app.InitializeComponent();
+
+                    dataDirIsolated = string.Equals(
+                        Path.GetFullPath(MdViewer.App.DataDir),
+                        Path.GetFullPath(dataDir),
+                        StringComparison.OrdinalIgnoreCase);
 
                     hasPrimary = app.TryFindResource("PrimaryButton") != null
                         && app.TryFindResource("DangerButton") != null
@@ -40,6 +56,45 @@ namespace MdViewer.UiTests
                         && app.TryFindResource(typeof(System.Windows.Controls.RadioButton)) != null;
 
                     var window = new MdViewer.MainWindow(null);
+
+                    // 多行输入框（批注弹窗、纯文本降级页）的内容区必须撑满整个框，不能沿用单行输入框的垂直居中
+                    var multiBox = window.FindName("PlainText") as System.Windows.Controls.TextBox;
+                    if (multiBox != null) multiBox.ApplyTemplate();
+                    var multiHost = multiBox?.Template?.FindName("PART_ContentHost", multiBox)
+                        as System.Windows.Controls.ScrollViewer;
+                    multilineContentFills = multiHost != null
+                        && multiHost.VerticalAlignment == System.Windows.VerticalAlignment.Stretch;
+
+                    var singleBox = new System.Windows.Controls.TextBox();
+                    var probe = new System.Windows.Window { Content = singleBox };
+                    singleBox.ApplyTemplate();
+                    var singleHost = singleBox.Template?.FindName("PART_ContentHost", singleBox)
+                        as System.Windows.Controls.ScrollViewer;
+                    singlelineContentCentered = singleHost != null
+                        && singleHost.VerticalAlignment == System.Windows.VerticalAlignment.Center;
+
+                    // 批注弹窗：光看模板里 ScrollViewer 的 VerticalAlignment 不够 —— TextBoxView 还会按
+                    // VerticalContentAlignment 在内容区里上下居中排文字，这里直接验光标在第 0 个字符处的实际位置
+                    var noteDialog = new MdViewer.NoteDialog("测试引用")
+                    {
+                        WindowStartupLocation = System.Windows.WindowStartupLocation.Manual,
+                        Left = -2000,
+                        Top = -2000,
+                        ShowActivated = false
+                    };
+                    noteDialog.Show();
+                    noteDialog.UpdateLayout();
+                    var noteBox = (System.Windows.Controls.TextBox)typeof(MdViewer.NoteDialog)
+                        .GetField("_box", BindingFlags.NonPublic | BindingFlags.Instance)
+                        .GetValue(noteDialog);
+                    noteBox.ApplyTemplate();
+                    noteBox.UpdateLayout();
+                    var caret = noteBox.GetRectFromCharacterIndex(0);
+                    noteDialogTopAligned = noteBox.ActualHeight > 80
+                        && noteBox.VerticalContentAlignment == System.Windows.VerticalAlignment.Top
+                        && caret.Top < 24;
+                    noteDialog.Close();
+
                     loaded = window.FindName("StatusPath") != null
                         && window.FindName("TocToggle") != null
                         && window.FindName("SaveButton") != null
@@ -85,6 +140,10 @@ namespace MdViewer.UiTests
 
                     window.Close();
                     app.Shutdown();
+
+                    // 测试进程不是主实例：关窗不应把默认设置 / 空历史写盘
+                    noUserDataWrites = !File.Exists(Path.Combine(dataDir, "settings.json"))
+                        && !File.Exists(Path.Combine(dataDir, "history.json"));
                 }
                 catch (Exception ex)
                 {
@@ -94,11 +153,24 @@ namespace MdViewer.UiTests
 
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();
-            Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "MainWindow XAML 实例化超时");
+            bool finished = thread.Join(TimeSpan.FromSeconds(30));
+            Environment.SetEnvironmentVariable("MDVIEWER_DATA_DIR", previousDataDir);
+            try
+            {
+                if (Directory.Exists(dataDir)) Directory.Delete(dataDir, true);
+            }
+            catch (Exception) { }
+
+            Assert.True(finished, "MainWindow XAML 实例化超时");
             if (failure != null) throw new Xunit.Sdk.XunitException("MainWindow XAML 加载失败：" + failure);
+            Assert.True(dataDirIsolated, "UI 测试数据目录必须隔离到临时目录，不能指向真实 %APPDATA%");
+            Assert.True(noUserDataWrites, "测试关闭窗口时不应把设置 / 历史写盘");
             Assert.True(hasPrimary, "缺少 PrimaryButton 样式");
             Assert.True(hasStatusIcon, "缺少 StatusIconToggle 样式");
             Assert.True(hasThemedControls, "缺少深色/浅色 ComboBox/CheckBox/RadioButton 样式");
+            Assert.True(multilineContentFills, "多行输入框内容区没有撑满（仍会垂直居中）");
+            Assert.True(singlelineContentCentered, "单行输入框内容区应保持垂直居中");
+            Assert.True(noteDialogTopAligned, "批注弹窗输入框的光标没有从第一行顶部开始");
             Assert.True(loaded, "MainWindow 缺少状态栏 / 目录 / 保存 / 全文检索控件");
             Assert.True(findReplaceWorks, "查找替换行没有随 ShowFindBar 正确显示/隐藏");
             Assert.True(pinnedSortWorks, "固定标签没有被排到最左边");

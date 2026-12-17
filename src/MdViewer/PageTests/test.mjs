@@ -375,3 +375,114 @@ test('多色标注正确渲染配色类且 v0.7.0 新增快捷键全部转发', 
   const actions = messages(w, 'shortcut').map((m) => m.payload);
   assert.deepEqual(actions, ['quickSwitch', 'findReplace', 'commandPalette', 'reopenTab', 'shortcutsHelp', 'pinWindow']);
 });
+
+test('跨多个文本节点的选区能算出偏移并弹出划词菜单', async () => {
+  const dom = makePage(
+    'read',
+    '<div class="markdown-body"><p><strong>第一段加粗</strong>普通文字</p><p>第二段结尾</p></div>'
+  );
+  const w = dom.window;
+  const d = w.document;
+  const range = d.createRange();
+  range.setStart(d.querySelector('strong').firstChild, 1);
+  range.setEnd(d.querySelectorAll('p')[1].firstChild, 2);
+  range.getBoundingClientRect = () => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 });
+  const sel = { isCollapsed: false, rangeCount: 1, getRangeAt: () => range, removeAllRanges() {} };
+  w.getSelection = () => sel;
+
+  // 等页面初始 onScroll 的 requestAnimationFrame 先跑完（它会收起气泡）
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  w.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true }));
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  const bubble = d.querySelector('.bubble');
+  assert.ok(bubble && bubble.classList.contains('on'), '跨节点选区应弹出划词菜单');
+
+  bubble.querySelector('button[data-act="highlight"][data-color="green"]')
+    .dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const sent = messages(w, 'annotate');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].payload.text, '一段加粗普通文字第二');
+  assert.equal(sent[0].payload.start, 1);
+  assert.equal(sent[0].payload.end, 11);
+  dom.window.close();
+});
+
+test('边界落在元素节点上的选区（三击选段）也能弹出划词菜单', async () => {
+  const dom = makePage(
+    'read',
+    '<div class="markdown-body"><p><strong>第一段加粗</strong>普通文字</p><p>第二段结尾</p></div>'
+  );
+  const w = dom.window;
+  const d = w.document;
+  const p = d.querySelector('p');
+  const range = d.createRange();
+  range.setStart(p, 0);
+  range.setEnd(p, p.childNodes.length);
+  range.getBoundingClientRect = () => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 });
+  const sel = { isCollapsed: false, rangeCount: 1, getRangeAt: () => range, removeAllRanges() {} };
+  w.getSelection = () => sel;
+
+  // 等页面初始 onScroll 的 requestAnimationFrame 先跑完（它会收起气泡）
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  w.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true }));
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  const bubble = d.querySelector('.bubble');
+  assert.ok(bubble && bubble.classList.contains('on'), '元素边界选区应弹出划词菜单');
+
+  bubble.querySelector('button[data-act="copy"]').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  dom.window.close();
+});
+
+test('从文本节点选到元素边界时只截取选区内的文字', async () => {
+  const dom = makePage(
+    'read',
+    '<div class="markdown-body"><p><strong>第一段加粗</strong>普通文字</p><p>第二段结尾</p></div>'
+  );
+  const w = dom.window;
+  const d = w.document;
+  const p = d.querySelector('p');
+  const range = d.createRange();
+  range.setStart(p.querySelector('strong').firstChild, 2);
+  range.setEnd(p, p.childNodes.length);
+  range.getBoundingClientRect = () => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 });
+  const sel = { isCollapsed: false, rangeCount: 1, getRangeAt: () => range, removeAllRanges() {} };
+  w.getSelection = () => sel;
+
+  // 等页面初始 onScroll 的 requestAnimationFrame 先跑完（它会收起气泡）
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  w.dispatchEvent(new w.MouseEvent('mouseup', { bubbles: true }));
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  const bubble = d.querySelector('.bubble');
+  assert.ok(bubble && bubble.classList.contains('on'));
+
+  bubble.querySelector('button[data-act="highlight"][data-color="blue"]')
+    .dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const sent = messages(w, 'annotate');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].payload.text, '段加粗普通文字');
+  assert.equal(sent[0].payload.start, 2);
+  assert.equal(sent[0].payload.end, 9);
+  dom.window.close();
+});
+
+test('点击已有标注弹出操作菜单并可删除', () => {
+  const dom = makePage('read', '<div class="markdown-body"><p>这是一段用于点击菜单测试的正文</p></div>');
+  const w = dom.window;
+  const d = w.document;
+  sendHostMessage(w, {
+    kind: 'annotations',
+    payload: [{ id: 'n1', start: 2, end: 8, quote: '一段用于点击', kind: 'highlight', note: '', color: 'pink' }]
+  });
+  const mark = d.querySelector('mark.annot');
+  assert.ok(mark);
+
+  mark.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
+  const pop = d.querySelector('.annot-pop');
+  assert.ok(pop && pop.classList.contains('on'), '点击标注应弹出操作菜单');
+
+  pop.querySelector('button[data-act="delete"]').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  const deleted = messages(w, 'editAnnot');
+  assert.equal(deleted.length, 1);
+  assert.equal(deleted[0].payload.act, 'delete');
+  assert.equal(deleted[0].payload.id, 'n1');
+});

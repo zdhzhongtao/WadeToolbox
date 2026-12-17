@@ -229,5 +229,20 @@ namespace MdViewer.Tests
             Assert.False(NoteStore.SamePath(@"C:\docs", @"C:\docs2"));
             Assert.False(NoteStore.SamePath(null, @"C:\docs\a.md"));
         }
+
+        [Fact]
+        public void 标注增删改不覆盖状态栏字数统计()
+        {
+            string src = File.ReadAllText(
+                Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "MainWindow.Annotations.cs"));
+
+            // 标注结果只在左侧「笔记」页签展示；状态栏右侧保留字数 / 阅读时长
+            Assert.DoesNotContain("已高亮：", src);
+            Assert.DoesNotContain("已添加批注", src);
+            Assert.DoesNotContain("已删除标注", src);
+            Assert.DoesNotContain("已更新批注", src);
+            Assert.DoesNotContain("StatusRight.Text = \"已删除\"", src);
+            Assert.Contains("UpdateStatus();", src);
+        }
     }
 }

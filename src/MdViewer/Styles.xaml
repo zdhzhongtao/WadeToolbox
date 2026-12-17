@@ -309,6 +309,11 @@
                                       VerticalAlignment="Center" />
                     </Border>
                     <ControlTemplate.Triggers>
+                        <!-- 单行输入用 Center 让文字落在定高输入框正中；多行输入（AcceptsReturn）必须撑满，
+                             否则 PART_ContentHost 只有一行高，光标和文字会跑到框的垂直正中间 -->
+                        <Trigger Property="AcceptsReturn" Value="True">
+                            <Setter TargetName="PART_ContentHost" Property="VerticalAlignment" Value="Stretch" />
+                        </Trigger>
                         <Trigger Property="IsKeyboardFocusWithin" Value="True">
                             <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource ThemeAccent}" />
                         </Trigger>
@@ -319,6 +324,14 @@
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+        <Style.Triggers>
+            <!-- 多行输入（批注弹窗、纯文本降级页）不能沿用单行输入框的垂直居中：
+                 TextBoxView 本身会按 VerticalContentAlignment 在内容区里上下居中排文字，
+                 只把 PART_ContentHost 撑满还不够，这里必须一起改成 Top -->
+            <Trigger Property="AcceptsReturn" Value="True">
+                <Setter Property="VerticalContentAlignment" Value="Top" />
+            </Trigger>
+        </Style.Triggers>
     </Style>
 
     <!-- 现代搜索输入框：左侧内置搜索图标、Tag 作为占位提示、有内容时右侧自动出现清空 × 按钮 -->

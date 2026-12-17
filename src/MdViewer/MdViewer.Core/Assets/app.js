@@ -1590,7 +1590,15 @@
     // 选中文字后浮出来的小工具条：高亮 / 批注 / 朗读
     var bubble = null;
 
-    // 精确按 Range 边界换算字符区间（正确处理 Element 节点上的 startOffset / endOffset，例如三击选段）
+    // 精确按 Range 边界换算字符区间（正确处理跨文本节点与 Element 节点上的 startOffset / endOffset，例如三击选段）
+    //
+    // 注意 compareBoundaryPoints 的常量语义（按 this range 相对 nodeRange 的位置返回 -1/0/1）：
+    //   START_TO_START → this.start vs node.start
+    //   START_TO_END   → this.end   vs node.start
+    //   END_TO_END     → this.end   vs node.end
+    //   END_TO_START   → this.start vs node.end
+    // 跨多个文本节点选区（跨加粗 / 链接 / 段落）和边界落在元素上的选区（三击选段）
+    // 都要靠这四个比较逐个文本节点求交集，只按容器相等判断会漏算成空选区。
     function selectionInfo() {
         if (irMode) return null;
         var sel = window.getSelection();
@@ -1613,30 +1621,35 @@
             var nStart = pos;
             var nEnd = pos + len;
             pos = nEnd;
+            if (len === 0) continue;
 
-            if (n === range.startContainer) {
-                start = nStart + range.startOffset;
-            } else if (start < 0) {
-                nodeRange.selectNodeContents(n);
-                if (range.compareBoundaryPoints(Range.START_TO_END, nodeRange) > 0) {
-                    // node 终点在 range 起点之后：说明 range 起点落在此节点之前或之内
-                    if (range.compareBoundaryPoints(Range.START_TO_START, nodeRange) <= 0) start = nStart;
+            if (start < 0) {
+                if (n === range.startContainer) {
+                    start = nStart + range.startOffset;
+                } else {
+                    nodeRange.selectNodeContents(n);
+                    // 节点与选区有交集，且选区起点不在节点内部：起点就从节点开头算起
+                    if (range.compareBoundaryPoints(Range.END_TO_START, nodeRange) < 0 &&
+                        range.compareBoundaryPoints(Range.START_TO_END, nodeRange) > 0) {
+                        start = nStart;
+                    }
                 }
             }
 
             if (n === range.endContainer) {
                 end = nStart + range.endOffset;
                 break;
-            } else {
-                nodeRange.selectNodeContents(n);
-                if (range.compareBoundaryPoints(Range.END_TO_START, nodeRange) <= 0) {
-                    // range 终点落在此节点起点或之前
-                    if (end < 0) end = nStart;
-                    break;
-                }
-                if (range.compareBoundaryPoints(Range.END_TO_END, nodeRange) >= 0) {
-                    end = nEnd;
-                }
+            }
+
+            nodeRange.selectNodeContents(n);
+            if (range.compareBoundaryPoints(Range.START_TO_END, nodeRange) <= 0) {
+                // 选区终点在节点开头或之前（node.start >= range.end）
+                if (end < 0) end = nStart;
+                break;
+            }
+            if (range.compareBoundaryPoints(Range.END_TO_END, nodeRange) >= 0) {
+                // 整个节点都在选区内（node.end <= range.end）
+                end = nEnd;
             }
         }
         if (start < 0 || end < 0 || end <= start) return null;
@@ -1691,7 +1704,7 @@
             } else if (act === 'copy') {
                 var txt = cur ? (cur.note ? cur.quote + '\n批注：' + cur.note : cur.quote) : '';
                 if (txt) {
-                    var done = function () { post('notice', '已复制标注引文'); };
+                    var done = function () { post('toast', '已复制标注引文'); };
                     if (navigator.clipboard && navigator.clipboard.writeText) {
                         navigator.clipboard.writeText(txt).then(done, function () { fallbackCopy(txt, done); });
                     } else {
@@ -1776,7 +1789,7 @@
             if (act === 'speak') {
                 speakText(info.text);
             } else if (act === 'copy') {
-                var done = function () { post('notice', '已复制选中文本'); };
+                var done = function () { post('toast', '已复制选中文本'); };
                 if (navigator.clipboard && navigator.clipboard.writeText) {
                     navigator.clipboard.writeText(info.text).then(done, function () { fallbackCopy(info.text, done); });
                 } else {

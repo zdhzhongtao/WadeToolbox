@@ -454,6 +454,13 @@ namespace MdViewer
                             : null;
                         if (!string.IsNullOrWhiteSpace(message)) StatusRight.Text = message;
                     }
+                    else if (kind == "toast")
+                    {
+                        string message = json.RootElement.TryGetProperty("payload", out var tp)
+                            ? tp.GetString()
+                            : null;
+                        if (!string.IsNullOrWhiteSpace(message)) ShowToast(message);
+                    }
                     else if (kind == "annotationsMoved")
                     {
                         string payloadJson = json.RootElement.TryGetProperty("payload", out var am)

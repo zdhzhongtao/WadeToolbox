@@ -10,9 +10,23 @@ namespace MdViewer
 {
     public partial class App : Application
     {
-        /// <summary>数据目录：%APPDATA%\MdViewer。配置 / 日志 / WebView2 缓存 / 样例都写这里。</summary>
-        public static readonly string DataDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MdViewer");
+        /// <summary>
+        /// 数据目录：默认 %APPDATA%\MdViewer。配置 / 日志 / WebView2 缓存 / 样例都写这里。
+        /// 设置环境变量 MDVIEWER_DATA_DIR 可重定向（UI 测试必须指到临时目录，绝不能碰用户真实数据）。
+        /// </summary>
+        public static readonly string DataDir = ResolveDataDir();
+
+        private static string ResolveDataDir()
+        {
+            string overrideDir = Environment.GetEnvironmentVariable("MDVIEWER_DATA_DIR");
+            if (!string.IsNullOrWhiteSpace(overrideDir))
+            {
+                try { return Path.GetFullPath(overrideDir.Trim()); }
+                catch (Exception) { }
+            }
+            return Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MdViewer");
+        }
 
         /// <summary>WebView2 用户数据目录（规范 8.1 指定）。</summary>
         public static string WebViewDataDir
@@ -122,7 +136,7 @@ namespace MdViewer
         private static MutexHolder _instance;
 
         /// <summary>本进程是否拥有主窗口。第二个实例只做转发，退出时绝对不能回写 settings.json。</summary>
-        private bool _isOwner;
+        private static bool _isOwner;
 
         public App()
         {
@@ -527,6 +541,10 @@ namespace MdViewer
 
         public static void SaveSettings()
         {
+            // 只有真正的主实例才能落盘：--snapshot 自检、单实例转发进程、UI 测试都不该覆盖用户的设置和历史。
+            // （Window_Closing 也会调这里，光靠 OnExit 里的判断拦不住。）
+            if (!_isOwner) return;
+
             try { SettingsStore.Save(DataDir, Settings); }
             catch (Exception ex) { Log.Error("保存设置失败", ex); }
 

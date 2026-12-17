@@ -62,7 +62,8 @@ namespace MdViewer
             catch (Exception ex)
             {
                 Log.Error("保存标注失败", ex);
-                StatusRight.Text = "保存标注失败：" + ex.Message;
+                ShowToast("保存标注失败", ex.Message);
+                UpdateStatus();
             }
         }
 
@@ -111,9 +112,8 @@ namespace MdViewer
                     PostAnnotationsToPage();
                     FillNotesPanel();
 
-                    StatusRight.Text = kind == "note"
-                        ? "已添加批注（" + Shorten(quote, 18) + "）"
-                        : "已高亮：" + Shorten(quote, 24);
+                    // 标注改由左侧「笔记」页签展示，状态栏右侧始终保留字数 / 阅读时长
+                    UpdateStatus();
                 }
             }
             catch (Exception ex)
@@ -254,7 +254,7 @@ namespace MdViewer
                 Notes.Bookmarks.Add(item);
                 SaveNotes();
                 FillNotesPanel();
-                StatusRight.Text = "已加书签：" + label;
+                UpdateStatus();
             }
             catch (Exception ex)
             {
@@ -293,7 +293,7 @@ namespace MdViewer
                             SaveNotes();
                             FillNotesPanel();
                             PostAnnotationsToPage();
-                            StatusRight.Text = "已删除标注";
+                            UpdateStatus();
                         }
                         return;
                     }
@@ -346,7 +346,7 @@ namespace MdViewer
                 SaveNotes();
                 FillNotesPanel();
                 PostAnnotationsToPage();
-                StatusRight.Text = "已更新批注";
+                UpdateStatus();
             }
         }
 
@@ -597,7 +597,7 @@ namespace MdViewer
             SaveNotes();
             FillNotesPanel();
             PostAnnotationsToPage();
-            StatusRight.Text = "已删除";
+            UpdateStatus();
         }
 
         private void DeleteSelectedNote(ListBox list)

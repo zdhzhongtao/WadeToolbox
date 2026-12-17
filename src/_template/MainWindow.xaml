@@ -19,7 +19,7 @@
 
         <TextBlock Grid.Row="1" Margin="0,6,0,0" TextWrapping="Wrap"
                    Foreground="{StaticResource MutedBrush}"
-                   Text="这是一个可编译的最小起点。复制 src/_template 为 src/你的工具名，改掉命名空间和产品名即可开工。详见 docs/新增工具指南.md。" />
+                   Text="这是一个可编译的最小起点。复制 src/_template 为 src/你的工具名，改掉命名空间和产品名即可开工。详见 docs/库结构说明.md 与 docs/共享约定.md。" />
 
         <!-- 内容区：换成你工具的真正界面 -->
         <Border Grid.Row="2" Margin="0,16,0,0" Padding="16"

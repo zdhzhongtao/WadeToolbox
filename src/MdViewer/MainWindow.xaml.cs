@@ -72,6 +72,8 @@ namespace MdViewer
         private bool _webReady;
         private bool _webFailed;
         private bool _shellReady;
+        private bool _webFirstPaintDone;
+        private System.Windows.Threading.DispatcherTimer _firstPaintFallbackTimer;
         private string _shellCustomCssKey;
         private Task _webInit;
         private readonly WebViewHost _web;
@@ -126,9 +128,13 @@ namespace MdViewer
             SourceInitialized += (s, e) =>
             {
                 HookWindowMessages();
-                // 只要明确要打开首篇文档，HWND 就绪立刻启动 WebView2 控制器初始化，
-                // 与 Window_Loaded 及文档解析并行，不必等到 LoadDocumentAsync 末尾才串行创建。
-                if (HasStartupDocument()) _ = EnsureWebViewAsync();
+                // 延迟到首帧绘制（Render 之后、Input 之前）启动 WebView2 控制器，
+                // 避免 msedgewebview2 多进程初始化在 main.Show() 首帧呈现前争抢 CPU/GPU。
+                if (HasStartupDocument())
+                {
+                    Dispatcher.BeginInvoke(new Action(() => _ = EnsureWebViewAsync()),
+                        System.Windows.Threading.DispatcherPriority.Loaded);
+                }
             };
             TocColumn.Width = new GridLength(Math.Max(140, Math.Min(420, App.Settings.TocWidth)));
             TocToggle.IsChecked = App.Settings.TocVisible;
@@ -141,8 +147,8 @@ namespace MdViewer
                 TocToggle.IsChecked = false;
             }
 
-            // Ctrl + 滚轮 = 缩放正文字号（不改变页面本身的缩放，避免图片跟着糊）
-            View.PreviewMouseWheel += View_PreviewMouseWheel;
+            // Ctrl + 滚轮 = 缩放正文字号（在首屏原生预览期也能响应，WebView2 接管后由页面内 forwardWheel 转发）
+            ContentGrid.PreviewMouseWheel += View_PreviewMouseWheel;
 
             _reloadTimer = new System.Windows.Threading.DispatcherTimer
             {
@@ -208,19 +214,6 @@ namespace MdViewer
         {
             StartupPerf.Mark("WinLoaded");
 
-            // 低级键盘钩子：正文（WebView2）拿到焦点后 WPF 收不到键，只能在这里兜
-            WebViewKeyboardHook.Install(this, HandlePageShortcut, () => _currentMode == ModeIr);
-            InitToastLifecycle();
-            InitFolderPanel();
-            RestoreTabsOnStartup();
-            SwitchSidebarTab(App.Settings.SidebarTab);
-            ApplyViewBackground();
-            UpdateChrome();
-            UpdateEditChrome();
-            RefreshMaxIcon();          // 启动时可能直接是最大化，图标要显示「还原」
-            UpdateResponsiveChrome();
-            StartAutoDimTimer();
-
             // 启动顺序：命令行给的路径 > 上次看的那篇（会话恢复可在设置里关掉）
             string initial = _initialPath;
             if (string.IsNullOrWhiteSpace(initial) && App.Settings.RestoreLastDocument)
@@ -228,10 +221,22 @@ namespace MdViewer
                 string last = App.Settings.LastDocument;
                 if (!string.IsNullOrWhiteSpace(last) && File.Exists(last)) initial = last;
             }
+            bool hasInitial = !string.IsNullOrWhiteSpace(initial);
 
-            // 有首篇文档时立即进入加载（并复用预热的 WebView2 环境和预解析 Markdown）；
+            InitToastLifecycle();
+            InitFolderPanel();
+            // 有首篇文档时先不在这里重绘标签栏，等 OpenFileAsync 里 TouchTab 一次性画完，避免双次重建
+            RestoreTabsOnStartup(refreshUi: !hasInitial);
+            SwitchSidebarTab(App.Settings.SidebarTab);
+            ApplyViewBackground();
+            UpdateChrome();
+            UpdateEditChrome();
+            RefreshMaxIcon();          // 启动时可能直接是最大化，图标要显示「还原」
+            UpdateResponsiveChrome();
+
+            // 有首篇文档时立即进入加载（复用预热的 WebView2 控制器与预解析/预构建 Markdown）；
             // 无文档时走欢迎页，避免白白拉起 Chromium 多进程。
-            if (!string.IsNullOrWhiteSpace(initial))
+            if (hasInitial)
             {
                 OpenFile(initial, true);
             }
@@ -242,8 +247,15 @@ namespace MdViewer
                 App.TriggerDeferredMaintenance();
             }
 
-            ScheduleInitialFolderLoad();
-            ApplyAutoDim();
+            // 非首屏必需的钩子与后台检查放到首帧之后的 Background 优先级，避免阻塞窗口与首屏预览渲染
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                WebViewKeyboardHook.Install(this, HandlePageShortcut, () => _currentMode == ModeIr);
+                StartAutoDimTimer();
+                ScheduleInitialFolderLoad();
+                SchedulePruneMissingTabs();
+                ApplyAutoDim();
+            }), System.Windows.Threading.DispatcherPriority.Background);
         }
 
         // ───────────────────────── WebView2 ─────────────────────────
@@ -261,7 +273,19 @@ namespace MdViewer
         {
             try
             {
-                await _web.EnsureAsync(App.WebViewDataDir, WebViewHost.DefaultBrowserArgs, App.PrewarmWebViewEnvTask);
+                int initW = ContentGrid != null && ContentGrid.ActualWidth > 200
+                    ? (int)Math.Round(ContentGrid.ActualWidth)
+                    : Math.Max(600, (int)Math.Round(Width));
+                int initH = ContentGrid != null && ContentGrid.ActualHeight > 200
+                    ? (int)Math.Round(ContentGrid.ActualHeight)
+                    : Math.Max(400, (int)Math.Round(Height));
+                await _web.EnsureAsync(
+                    App.WebViewDataDir,
+                    WebViewHost.DefaultBrowserArgs,
+                    App.PrewarmWebViewEnvTask,
+                    CurrentViewBackgroundColor(),
+                    initW,
+                    initH);
             }
             catch (Exception ex)
             {
@@ -289,6 +313,7 @@ namespace MdViewer
             }
 
             var core = _web.Core;
+            if (core == null) return;
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.IsZoomControlEnabled = false;
@@ -315,12 +340,84 @@ namespace MdViewer
             // NewDocumentInternalAsync）都会在 await 返回后立即渲染，避免首次打开被二次渲染、二次导航打断。
         }
 
+        private System.Drawing.Color CurrentViewBackgroundColor()
+        {
+            return IsDark
+                ? System.Drawing.Color.FromArgb(255, 0x1E, 0x29, 0x3B)
+                : System.Drawing.Color.FromArgb(255, 0xFF, 0xFF, 0xFF);
+        }
+
         /// <summary>让浏览器控件的底色跟着主题走，加载/刷新瞬间不再闪白。</summary>
         private void ApplyViewBackground()
         {
-            _web.SetBackground(IsDark
-                ? System.Drawing.Color.FromArgb(255, 0x1E, 0x29, 0x3B)
-                : System.Drawing.Color.FromArgb(255, 0xFF, 0xFF, 0xFF));
+            _web.SetBackground(CurrentViewBackgroundColor());
+        }
+
+        private void ShowFastPreview(string markdown, double initialScrollRatio)
+        {
+            if (FastPreviewHost == null || _webFirstPaintDone || _webFailed) return;
+            try
+            {
+                double viewportW = ContentGrid != null && ContentGrid.ActualWidth > 200
+                    ? ContentGrid.ActualWidth
+                    : Math.Max(600, Width - (TocToggle != null && TocToggle.IsChecked == true ? App.Settings.TocWidth : 0));
+                FastPreviewHost.Child = FastMarkdownPreview.Build(
+                    markdown, App.EffectiveMarkdownTheme, App.Settings, viewportW, initialScrollRatio);
+                FastPreviewHost.Visibility = Visibility.Visible;
+                View.Visibility = Visibility.Collapsed;
+                WelcomePanel.Visibility = Visibility.Collapsed;
+                FallbackPanel.Visibility = Visibility.Collapsed;
+                StartupPerf.Mark("PreviewShown");
+            }
+            catch (Exception ex)
+            {
+                Log.Error("构建首屏快速预览失败", ex);
+            }
+        }
+
+        private void HideFastPreview()
+        {
+            if (_firstPaintFallbackTimer != null)
+            {
+                _firstPaintFallbackTimer.Stop();
+            }
+            if (FastPreviewHost != null)
+            {
+                FastPreviewHost.Visibility = Visibility.Collapsed;
+                FastPreviewHost.Child = null;
+            }
+        }
+
+        private void CompleteFirstWebPaint()
+        {
+            if (_webFirstPaintDone) return;
+            _webFirstPaintDone = true;
+            StartupPerf.Mark("FirstPaint");
+
+            if (!_webFailed && !_busy && WelcomePanel.Visibility != Visibility.Visible)
+            {
+                View.Visibility = Visibility.Visible;
+            }
+            HideFastPreview();
+        }
+
+        private void ArmFirstPaintFallback()
+        {
+            if (_webFirstPaintDone) return;
+            if (_firstPaintFallbackTimer == null)
+            {
+                _firstPaintFallbackTimer = new System.Windows.Threading.DispatcherTimer
+                {
+                    Interval = TimeSpan.FromMilliseconds(2500)
+                };
+                _firstPaintFallbackTimer.Tick += (s, e) =>
+                {
+                    _firstPaintFallbackTimer.Stop();
+                    CompleteFirstWebPaint();
+                };
+            }
+            _firstPaintFallbackTimer.Stop();
+            _firstPaintFallbackTimer.Start();
         }
 
         private void ShowFallback(string reason)
@@ -328,6 +425,7 @@ namespace MdViewer
             _webFailed = true;
             _webReady = false;
             _shellReady = false;
+            HideFastPreview();
             View.Visibility = Visibility.Collapsed;
             FallbackPanel.Visibility = Visibility.Visible;
             FallbackReason.Text = reason;
@@ -348,8 +446,13 @@ namespace MdViewer
                         string id = json.RootElement.TryGetProperty("payload", out var p) ? p.GetString() : null;
                         HighlightToc(id);
                     }
+                    else if (kind == "firstPaint")
+                    {
+                        CompleteFirstWebPaint();
+                    }
                     else if (kind == "ready")
                     {
+                        CompleteFirstWebPaint();
                         _shellReady = _currentMode == ModeRead && _currentKind == KindMarkdown;
                         StartupPerf.FlushSummary("PageReady");
                         App.TriggerDeferredMaintenance();
@@ -839,9 +942,10 @@ namespace MdViewer
 
             string text = null;
             RenderedMarkdown prepared = null;
+            PreloadedMarkdown preloaded = null;
             try
             {
-                // 1) 启动并行预解析缓存（仅首次冷启动消费一次）；
+                // 1) 启动并行预解析/预构建缓存（仅首次冷启动消费一次）；
                 // 2) 进程内 LRU 文档缓存（按文件 mtime + 字节数校验，未改动时切标签 0ms 读盘与解析）；
                 // 3) 未命中时在单次后台任务里完成读盘 + Markdig 解析。
                 Task<PreloadedMarkdown> preloadedTask = !needSourceLines && !forceReload
@@ -849,7 +953,7 @@ namespace MdViewer
                     : null;
                 if (preloadedTask != null)
                 {
-                    PreloadedMarkdown preloaded = await preloadedTask;
+                    preloaded = await preloadedTask;
                     if (seq != _openSeq) return;
                     if (preloaded != null && preloaded.Rendered != null)
                     {
@@ -918,6 +1022,7 @@ namespace MdViewer
             _currentPath = full;
             _currentText = text;
             _currentKind = KindMarkdown;
+            _doc = prepared;
             _epub = null;
             App.Settings.LastDir = Path.GetDirectoryName(full) ?? string.Empty;
             App.Settings.LastDocument = full;
@@ -928,23 +1033,36 @@ namespace MdViewer
                 PushHistory(full);
             }
 
+            _restorePending = App.Settings.RememberScroll && TryRecallScroll(full);
+            _liveRatio = _restorePending ? _restoreRatio : 0;
+
+            // 文档解析完成后立即铺好标题、标签栏、大纲与状态栏，并在 WebView2 首帧就绪前展示原生预览，
+            // 不再干等 Chromium 进程初始化完毕才显示界面信息。
             UpdateWindowTitle();
-            ShowDocumentView();
-            ApplyTocVisibility();   // 打开了文件，目录栏该出来了
+            ApplyTocVisibility();
+            FillToc();
+            UpdateStatus();
+            TouchTab(full, false, deferSave: true);
+
+            if (!_webFirstPaintDone && !_webFailed && _currentMode == ModeRead)
+            {
+                ShowFastPreview(text, _liveRatio);
+                UpdateEditChrome();
+            }
+            else
+            {
+                ShowDocumentView();
+            }
 
             await Task.WhenAll(EnsureWebViewAsync(), App.AssetsInitTask);
             if (seq != _openSeq) return;   // 这期间又打开了别的文件，这里的结果已经过期
-            _restorePending = App.Settings.RememberScroll && TryRecallScroll(full);
-            _liveRatio = _restorePending ? _restoreRatio : 0;
-            Render(prepared);
+            Render(prepared, preloaded, skipUiMetaRefresh: true);
             StartWatching();
-
-            TouchTab(full, false, deferSave: true);
             RefreshNotesForDocument();
         }
 
         /// <summary>把当前文本重新渲染成页面（打开文件、切主题、改字号、刷新都走这里）。</summary>
-        private void Render(RenderedMarkdown prepared = null)
+        private void Render(RenderedMarkdown prepared = null, PreloadedMarkdown preloaded = null, bool skipUiMetaRefresh = false)
         {
             StopSlideshowForNavigation();
             if (string.IsNullOrEmpty(_currentPath) && !_session.IsUntitled) return;
@@ -971,19 +1089,17 @@ namespace MdViewer
             {
                 if (_webFailed && !string.IsNullOrEmpty(_currentText))
                     PlainText.Text = MarkdownRenderer.ToPlainText(_currentText);
-                FillToc();
-                UpdateStatus();
+                if (!skipUiMetaRefresh)
+                {
+                    FillToc();
+                    UpdateStatus();
+                }
                 return;
             }
 
             bool isReadMarkdown = _currentMode == ModeRead && _currentKind == KindMarkdown;
             string customCss = CurrentSkinCss();
             string skinKey = customCss ?? string.Empty;
-
-            string previousDocHost = _docHost;
-            _docSeq++;
-            _docHost = isReadMarkdown ? DocHost : ("md" + _docSeq + ".local");
-            _currentDocId = _docSeq.ToString(CultureInfo.InvariantCulture);
 
             string dir;
             string pageTitle;
@@ -999,6 +1115,55 @@ namespace MdViewer
                 dir = Path.GetDirectoryName(_currentPath) ?? App.DataDir;
                 pageTitle = Path.GetFileName(_currentPath);
             }
+
+            // 首屏快通道：后台线程已提前完成 ImageRewriter + BuildPage + view-1.html 落盘，
+            // WebViewReady 后 0ms 直接 Navigate，不再在 UI 线程做任何拼页或磁盘写入。
+            bool canUsePrebuilt = isReadMarkdown
+                && _docSeq == 0
+                && preloaded != null
+                && !string.IsNullOrEmpty(preloaded.PrebuiltFileName)
+                && string.IsNullOrEmpty(skinKey)
+                && string.Equals(preloaded.PrebuiltThemeId, App.EffectiveMarkdownTheme.Id, StringComparison.Ordinal)
+                && File.Exists(Path.Combine(App.CacheDir, preloaded.PrebuiltFileName));
+
+            if (canUsePrebuilt)
+            {
+                _docSeq = 1;
+                _docHost = DocHost;
+                _currentDocId = string.IsNullOrEmpty(preloaded.PrebuiltDocId) ? "1" : preloaded.PrebuiltDocId;
+                _shellReady = false;
+                _shellCustomCssKey = string.Empty;
+                if (preloaded.PrebuiltInitialScrollRatio > 0.001) _restorePending = false;
+
+                try
+                {
+                    _web.Map(_docHost, dir);
+                    ArmFirstPaintFallback();
+                    string stamp = DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture);
+                    StartupPerf.Mark("Navigate");
+                    _web.Navigate("https://" + CacheHost + "/" + preloaded.PrebuiltFileName + "?v=" + stamp);
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("导航预构建首屏页面失败", ex);
+                    StatusRight.Text = "渲染失败：" + ex.Message;
+                }
+
+                if (!skipUiMetaRefresh)
+                {
+                    UpdateWindowTitle();
+                    FillToc();
+                    UpdateStatus();
+                }
+                if (_doc != null && _doc.Error != null)
+                    StatusRight.Text = "文档结构过于复杂，已按纯文本显示";
+                return;
+            }
+
+            string previousDocHost = _docHost;
+            _docSeq++;
+            _docHost = isReadMarkdown ? DocHost : ("md" + _docSeq + ".local");
+            _currentDocId = _docSeq.ToString(CultureInfo.InvariantCulture);
 
             string body = isReadMarkdown
                 ? ImageRewriter.Rewrite(_doc.BodyHtml, dir, _docHost, _currentDocId)
@@ -1046,6 +1211,12 @@ namespace MdViewer
                     pageOptions.Mode = _currentMode;
                     pageOptions.Editable = _currentMode == ModeSplit || _currentMode == ModeIr;
                     pageOptions.SourceText = pageOptions.Editable ? _currentText : null;
+                    pageOptions.LazyVendorScripts = isReadMarkdown;
+                    if (isReadMarkdown && _restorePending && _restoreRatio > 0.001)
+                    {
+                        pageOptions.InitialScrollRatio = _restoreRatio;
+                        _restorePending = false;
+                    }
                     var page = MarkdownRenderer.BuildPage(
                         new RenderedMarkdown { BodyHtml = body, Toc = _doc.Toc, Stats = _doc.Stats },
                         pageOptions);
@@ -1058,9 +1229,12 @@ namespace MdViewer
                 StatusRight.Text = "渲染失败：" + ex.Message;
             }
 
-            UpdateWindowTitle();
-            FillToc();
-            UpdateStatus();
+            if (!skipUiMetaRefresh)
+            {
+                UpdateWindowTitle();
+                FillToc();
+                UpdateStatus();
+            }
             if (_doc != null && _doc.Error != null)
                 StatusRight.Text = "文档结构过于复杂，已按纯文本显示";
         }
@@ -1156,6 +1330,7 @@ namespace MdViewer
             // 表现就是「打开 A 却显示上一次读的那篇」。带个唯一参数绕开缓存。
             // （本地文件，每次重新读的成本可以忽略；assets / vendor 静态资源 URL 固定，照旧走缓存与 V8 CodeCache）
             string stamp = DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture);
+            ArmFirstPaintFallback();
             StartupPerf.Mark("Navigate");
             _web.Navigate("https://" + CacheHost + "/" + fileName + "?v=" + stamp);
         }
@@ -1492,11 +1667,13 @@ namespace MdViewer
             if (_webFailed)
             {
                 // 降级模式：没有 WebView2，正文走纯文本面板
+                HideFastPreview();
                 FallbackPanel.Visibility = Visibility.Visible;
             }
             else if (!_busy)
             {
-                View.Visibility = Visibility.Visible;
+                if (_webFirstPaintDone || FastPreviewHost == null || FastPreviewHost.Visibility != Visibility.Visible)
+                    View.Visibility = Visibility.Visible;
             }
 
             UpdateEditChrome();   // 新文档打开后，「保存 / 插入图片」等菜单项跟着刷新
@@ -1510,8 +1687,10 @@ namespace MdViewer
 
             // WebView2 是原生窗口，WPF 的 WelcomePanel 盖不住它——只把面板设为 Visible，
             // 底下渲染过的旧文档会透出来。得真正把 View 隐藏，欢迎页才干净。
+            HideFastPreview();
             View.Visibility = Visibility.Collapsed;
             FallbackPanel.Visibility = Visibility.Collapsed;
+            EnsureWelcomePanel();
             WelcomePanel.Visibility = Visibility.Visible;
             TocList.ItemsSource = null;
             TocCount.Text = string.Empty;
@@ -1836,6 +2015,7 @@ namespace MdViewer
                 if (_autoDimTimer != null) _autoDimTimer.Stop();
                 if (_toastTimer != null) _toastTimer.Stop();
                 if (_appearanceSaveTimer != null) _appearanceSaveTimer.Stop();
+                if (_firstPaintFallbackTimer != null) _firstPaintFallbackTimer.Stop();
                 HideToast();
 
                 WebViewKeyboardHook.Uninstall();

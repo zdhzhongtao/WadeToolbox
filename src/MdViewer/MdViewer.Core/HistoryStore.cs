@@ -50,6 +50,8 @@ namespace MdViewer.Core
             DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
         };
 
+        private static readonly MdViewerJsonContext JsonCtx = new MdViewerJsonContext(new JsonSerializerOptions(JsonOptions));
+
         public static string PathIn(string dataDir)
         {
             return Path.Combine(dataDir, "history.json");
@@ -66,7 +68,7 @@ namespace MdViewer.Core
             try
             {
                 if (File.Exists(PathIn(dataDir)))
-                    data = AtomicFile.ReadJson<HistoryData>(PathIn(dataDir), JsonOptions);
+                    data = AtomicFile.ReadJsonTyped(PathIn(dataDir), JsonCtx.HistoryData);
             }
             catch (Exception)
             {
@@ -91,7 +93,7 @@ namespace MdViewer.Core
                 if (string.IsNullOrWhiteSpace(json)) return new HistoryData();
 
                 // 旧字段名与 HistoryData 一致，多出来的配置字段会被忽略
-                var legacy = JsonSerializer.Deserialize<HistoryData>(json, JsonOptions);
+                var legacy = JsonSerializer.Deserialize(json, JsonCtx.HistoryData);
                 if (legacy == null) return new HistoryData();
 
                 if ((legacy.RecentEntries == null || legacy.RecentEntries.Count == 0)
@@ -113,7 +115,7 @@ namespace MdViewer.Core
             if (data == null) return;
             Normalize(data);
             Directory.CreateDirectory(dataDir);
-            AtomicFile.WriteJson(PathIn(dataDir), data, JsonOptions);
+            AtomicFile.WriteJsonTyped(PathIn(dataDir), data, JsonCtx.HistoryData);
         }
 
         /// <summary>清空历史（不删文件，写一份空历史，避免下次又把旧设置迁回来）。</summary>

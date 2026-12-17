@@ -1,0 +1,213 @@
+using System;
+using System.Windows;
+using System.Windows.Controls;
+
+namespace MdViewer
+{
+    /// <summary>
+    /// 按需实例化非首屏浮层（7 个带阴影 Popup 与欢迎页）：
+    /// 启动双击 .md 文档时，WPF 不必在 InitializeComponent 阶段构造数百个隐藏控件与 DropShadowEffect，
+    /// 显著压缩 WinCtor 耗时；首次打开对应浮层或回到欢迎页时再从 DataTemplate 实例化并绑定控件引用。
+    /// </summary>
+    public partial class MainWindow
+    {
+        // ── ToastPopup 子控件 ──
+        private Border Toast;
+        private Button ToastClose;
+        private TextBlock ToastTitle;
+        private TextBlock ToastDetail;
+        private StackPanel ToastActions;
+        private Button ToastOpen;
+        private Button ToastReveal;
+
+        // ── RecentPopup 子控件 ──
+        private TextBox RecentFilter;
+        private TextBlock RecentEmpty;
+        private ListBox RecentList;
+
+        // ── ThemePopup 子控件 ──
+        private ItemsControl ThemeListLight;
+        private ItemsControl ThemeListDark;
+
+        // ── PalettePopup 子控件 ──
+        private TextBox PaletteInput;
+        private TextBlock PaletteHint;
+        private TextBlock PaletteEmpty;
+        private ListBox PaletteList;
+
+        // ── AppearancePopup 子控件 ──
+        private TextBlock ApFontValue;
+        private TextBlock ApLineHeightValue;
+        private Slider ApLineHeightSlider;
+        private TextBlock ApParaValue;
+        private Slider ApParaSlider;
+        private TextBlock ApWidthValue;
+        private Slider ApWidthSlider;
+        private CheckBox ApWideToggle;
+        private CheckBox ApCjkToggle;
+        private CheckBox ApLineNumToggle;
+        private ItemsControl ApThemeListLight;
+        private ItemsControl ApThemeListDark;
+
+        // ── StatsPopup 子控件 ──
+        private TextBlock StatWordsVal;
+        private TextBlock StatCjkVal;
+        private TextBlock StatLatinVal;
+        private TextBlock StatCharsVal;
+        private TextBlock StatLinesVal;
+        private TextBlock StatHeadingsVal;
+        private TextBlock StatTimeVal;
+        private TextBlock StatFileVal;
+
+        // ── WelcomePanel 子控件 ──
+        private Border WelcomeRecentBox;
+        private TextBlock WelcomeRecentHint;
+        private ListBox WelcomeRecentList;
+
+        private T LoadTemplate<T>(string key) where T : FrameworkElement
+        {
+            var template = TryFindResource(key) as DataTemplate;
+            return template == null ? null : template.LoadContent() as T;
+        }
+
+        private static T FindChild<T>(DependencyObject root, string name) where T : DependencyObject
+        {
+            if (root == null || string.IsNullOrEmpty(name)) return null;
+            return LogicalTreeHelper.FindLogicalNode(root, name) as T;
+        }
+
+        private bool EnsureToastPopup()
+        {
+            if (ToastPopup == null) return false;
+            if (Toast != null) return true;
+
+            var content = LoadTemplate<FrameworkElement>("ToastPopupTemplate");
+            if (content == null) return false;
+            ToastPopup.Child = content;
+
+            Toast = FindChild<Border>(content, "Toast");
+            ToastClose = FindChild<Button>(content, "ToastClose");
+            ToastTitle = FindChild<TextBlock>(content, "ToastTitle");
+            ToastDetail = FindChild<TextBlock>(content, "ToastDetail");
+            ToastActions = FindChild<StackPanel>(content, "ToastActions");
+            ToastOpen = FindChild<Button>(content, "ToastOpen");
+            ToastReveal = FindChild<Button>(content, "ToastReveal");
+            return Toast != null;
+        }
+
+        private bool EnsureRecentPopup()
+        {
+            if (RecentPopup == null) return false;
+            if (RecentFilter != null) return true;
+
+            var content = LoadTemplate<FrameworkElement>("RecentPopupTemplate");
+            if (content == null) return false;
+            RecentPopup.Child = content;
+
+            RecentFilter = FindChild<TextBox>(content, "RecentFilter");
+            RecentEmpty = FindChild<TextBlock>(content, "RecentEmpty");
+            RecentList = FindChild<ListBox>(content, "RecentList");
+            return RecentFilter != null && RecentList != null;
+        }
+
+        private bool EnsureThemePopup()
+        {
+            if (ThemePopup == null) return false;
+            if (ThemeListLight != null) return true;
+
+            var content = LoadTemplate<FrameworkElement>("ThemePopupTemplate");
+            if (content == null) return false;
+            ThemePopup.Child = content;
+
+            ThemeListLight = FindChild<ItemsControl>(content, "ThemeListLight");
+            ThemeListDark = FindChild<ItemsControl>(content, "ThemeListDark");
+            return ThemeListLight != null && ThemeListDark != null;
+        }
+
+        private bool EnsurePalettePopup()
+        {
+            if (PalettePopup == null) return false;
+            if (PaletteInput != null) return true;
+
+            var content = LoadTemplate<FrameworkElement>("PalettePopupTemplate");
+            if (content == null) return false;
+            PalettePopup.Child = content;
+
+            PaletteInput = FindChild<TextBox>(content, "PaletteInput");
+            PaletteHint = FindChild<TextBlock>(content, "PaletteHint");
+            PaletteEmpty = FindChild<TextBlock>(content, "PaletteEmpty");
+            PaletteList = FindChild<ListBox>(content, "PaletteList");
+            return PaletteInput != null && PaletteList != null;
+        }
+
+        private bool EnsureAppearancePopup()
+        {
+            if (AppearancePopup == null) return false;
+            if (ApLineHeightSlider != null) return true;
+
+            var content = LoadTemplate<FrameworkElement>("AppearancePopupTemplate");
+            if (content == null) return false;
+            AppearancePopup.Child = content;
+
+            ApFontValue = FindChild<TextBlock>(content, "ApFontValue");
+            ApLineHeightValue = FindChild<TextBlock>(content, "ApLineHeightValue");
+            ApLineHeightSlider = FindChild<Slider>(content, "ApLineHeightSlider");
+            ApParaValue = FindChild<TextBlock>(content, "ApParaValue");
+            ApParaSlider = FindChild<Slider>(content, "ApParaSlider");
+            ApWidthValue = FindChild<TextBlock>(content, "ApWidthValue");
+            ApWidthSlider = FindChild<Slider>(content, "ApWidthSlider");
+            ApWideToggle = FindChild<CheckBox>(content, "ApWideToggle");
+            ApCjkToggle = FindChild<CheckBox>(content, "ApCjkToggle");
+            ApLineNumToggle = FindChild<CheckBox>(content, "ApLineNumToggle");
+            ApThemeListLight = FindChild<ItemsControl>(content, "ApThemeListLight");
+            ApThemeListDark = FindChild<ItemsControl>(content, "ApThemeListDark");
+            return ApLineHeightSlider != null;
+        }
+
+        private bool EnsureStatsPopup()
+        {
+            if (StatsPopup == null) return false;
+            if (StatWordsVal != null) return true;
+
+            var content = LoadTemplate<FrameworkElement>("StatsPopupTemplate");
+            if (content == null) return false;
+            StatsPopup.Child = content;
+
+            StatWordsVal = FindChild<TextBlock>(content, "StatWordsVal");
+            StatCjkVal = FindChild<TextBlock>(content, "StatCjkVal");
+            StatLatinVal = FindChild<TextBlock>(content, "StatLatinVal");
+            StatCharsVal = FindChild<TextBlock>(content, "StatCharsVal");
+            StatLinesVal = FindChild<TextBlock>(content, "StatLinesVal");
+            StatHeadingsVal = FindChild<TextBlock>(content, "StatHeadingsVal");
+            StatTimeVal = FindChild<TextBlock>(content, "StatTimeVal");
+            StatFileVal = FindChild<TextBlock>(content, "StatFileVal");
+            return StatWordsVal != null;
+        }
+
+        private bool EnsureShortcutsPopup()
+        {
+            if (ShortcutsPopup == null) return false;
+            if (ShortcutsPopup.Child != null) return true;
+
+            var content = LoadTemplate<FrameworkElement>("ShortcutsPopupTemplate");
+            if (content == null) return false;
+            ShortcutsPopup.Child = content;
+            return true;
+        }
+
+        private bool EnsureWelcomePanel()
+        {
+            if (WelcomePanel == null) return false;
+            if (WelcomeRecentList != null) return true;
+
+            var content = LoadTemplate<FrameworkElement>("WelcomePanelTemplate");
+            if (content == null) return false;
+            WelcomePanel.Child = content;
+
+            WelcomeRecentBox = FindChild<Border>(content, "WelcomeRecentBox");
+            WelcomeRecentHint = FindChild<TextBlock>(content, "WelcomeRecentHint");
+            WelcomeRecentList = FindChild<ListBox>(content, "WelcomeRecentList");
+            return WelcomeRecentList != null;
+        }
+    }
+}

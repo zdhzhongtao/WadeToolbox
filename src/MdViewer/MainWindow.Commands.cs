@@ -155,6 +155,7 @@ namespace MdViewer
         /// </summary>
         private void OpenThemePopup()
         {
+            if (!EnsureThemePopup()) return;
             RefreshThemeMenu();
             ThemePopup.PlacementTarget = Toolbar;
             ThemePopup.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
@@ -235,7 +236,7 @@ namespace MdViewer
             ReplaceBox.Text = string.Empty;
             _suppressFind = false;
             _replaceCursor = 0;
-            View.Focus();
+            _web.Focus();
         }
 
         /// <summary>停掉查找并把计数清零。</summary>

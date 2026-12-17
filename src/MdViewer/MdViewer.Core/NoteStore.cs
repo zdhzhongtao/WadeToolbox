@@ -81,6 +81,8 @@ namespace MdViewer.Core
             DefaultIgnoreCondition = JsonIgnoreCondition.Never
         };
 
+        private static readonly MdViewerJsonContext JsonCtx = new MdViewerJsonContext(new JsonSerializerOptions(JsonOptions));
+
         public static string PathIn(string dataDir)
         {
             return System.IO.Path.Combine(dataDir, "notes.json");
@@ -90,7 +92,7 @@ namespace MdViewer.Core
         {
             try
             {
-                var book = AtomicFile.ReadJson<NoteBook>(PathIn(dataDir), JsonOptions);
+                var book = AtomicFile.ReadJsonTyped(PathIn(dataDir), JsonCtx.NoteBook);
                 if (book == null) return new NoteBook();
                 if (book.Annotations == null) book.Annotations = new List<Annotation>();
                 if (book.Bookmarks == null) book.Bookmarks = new List<Bookmark>();
@@ -110,7 +112,7 @@ namespace MdViewer.Core
         {
             if (book == null) return;
             Trim(book);
-            AtomicFile.WriteJson(PathIn(dataDir), book, JsonOptions);
+            AtomicFile.WriteJsonTyped(PathIn(dataDir), book, JsonCtx.NoteBook);
         }
 
         private static void Trim(NoteBook book)
@@ -335,13 +337,13 @@ namespace MdViewer.Core
         /// <summary>给页面用的精简结构（只有 id / 位置 / 原文 / 备注）。</summary>
         public static string ToPageJson(IEnumerable<Annotation> items)
         {
-            var list = new List<object>();
+            var list = new List<PageAnnotationDto>();
             if (items != null)
             {
                 foreach (var item in items)
                 {
                     if (item == null) continue;
-                    list.Add(new
+                    list.Add(new PageAnnotationDto
                     {
                         id = item.Id,
                         start = item.Start,
@@ -353,7 +355,7 @@ namespace MdViewer.Core
                     });
                 }
             }
-            return JsonSerializer.Serialize(list, JsonOptions);
+            return JsonSerializer.Serialize(list, JsonCtx.ListPageAnnotationDto);
         }
 
         public static bool SamePath(string a, string b)

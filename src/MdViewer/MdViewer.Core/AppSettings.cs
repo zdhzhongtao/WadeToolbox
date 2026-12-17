@@ -198,6 +198,8 @@ namespace MdViewer.Core
             DefaultIgnoreCondition = JsonIgnoreCondition.Never
         };
 
+        private static readonly MdViewerJsonContext JsonCtx = new MdViewerJsonContext(new JsonSerializerOptions(JsonOptions));
+
         public static string PathIn(string dataDir)
         {
             return Path.Combine(dataDir, "settings.json");
@@ -207,7 +209,7 @@ namespace MdViewer.Core
         {
             try
             {
-                var settings = AtomicFile.ReadJson<AppSettings>(PathIn(dataDir), JsonOptions);
+                var settings = AtomicFile.ReadJsonTyped(PathIn(dataDir), JsonCtx.AppSettings);
                 if (settings == null) return new AppSettings();
                 Normalize(settings);
                 return settings;
@@ -510,7 +512,7 @@ namespace MdViewer.Core
 
             // 先把设置收敛到合法状态，再把最近列表镜像回旧字段（万一回退到老版本也还能用）
             Normalize(settings);
-            AtomicFile.WriteJson(PathIn(dataDir), settings, JsonOptions);
+            AtomicFile.WriteJsonTyped(PathIn(dataDir), settings, JsonCtx.AppSettings);
         }
     }
 }

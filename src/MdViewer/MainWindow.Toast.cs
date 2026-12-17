@@ -60,7 +60,7 @@ namespace MdViewer
         /// </summary>
         public void ShowToast(string title, string detail = null, string path = null)
         {
-            if (Toast == null) return;
+            if (!EnsureToastPopup()) return;
 
             ToastTitle.Text = title ?? string.Empty;
 

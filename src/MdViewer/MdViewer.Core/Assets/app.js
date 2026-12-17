@@ -3135,9 +3135,32 @@
         post('shortcut', e.deltaY < 0 ? 'fontUp' : 'fontDown');
     }
 
+    var firstPaintSent = false;
+    function notifyFirstPaint() {
+        if (firstPaintSent) return;
+        firstPaintSent = true;
+        post('firstPaint', document.body ? (document.body.getAttribute('data-doc-id') || '') : '');
+    }
+
+    function scheduleFirstPaint() {
+        if (exporting || firstPaintSent) return;
+        var done = false;
+        var fire = function () {
+            if (done) return;
+            done = true;
+            notifyFirstPaint();
+        };
+        if (typeof window.requestAnimationFrame === 'function') {
+            window.requestAnimationFrame(fire);
+        }
+        // 离屏停靠窗口上 rAF 可能被节流，用极短定时器兜底确保宿主立即切显 WebView2
+        setTimeout(fire, 32);
+    }
+
     function notifyReady() {
         if (readySent) return;
         readySent = true;
+        notifyFirstPaint();
         post('ready', {
             title: document.title,
             headings: document.querySelectorAll('h1[id], h2[id], h3[id]').length,
@@ -3148,6 +3171,7 @@
     // ───────────────────────── 初始化 ─────────────────────────
 
     document.addEventListener('DOMContentLoaded', function () {
+        var initGen = docGen;
         if (!exporting) {
             makeBar();
             makeBackTop();
@@ -3155,12 +3179,22 @@
         listenHost();
         bindSourceInput(false);
 
-        renderMath();
+        var body = document.body;
+        var hasVendor = !!vendorBaseUrl();
+        var lazyMath = hasVendor && !window.katex && body && body.getAttribute('data-need-math') === '1';
+        var lazyMermaid = hasVendor && !window.mermaid && body && body.getAttribute('data-need-mermaid') === '1';
+        var lazyHljs = hasVendor && !window.hljs && body && body.getAttribute('data-need-hljs') === '1';
+        var pending = [];
+
+        if (!lazyMath) renderMath();
         setupCodeBlocks();
         setupHeadingAnchors();
         setupTaskCheckboxes();
         // mermaid 要在 setupCodeBlocks 之后（它会把 mermaid 代码块整个换掉）。
-        var mermaidReady = renderMermaid();
+        if (!lazyMermaid) {
+            var mermaidReady = renderMermaid();
+            if (mermaidReady && typeof mermaidReady.then === 'function') pending.push(mermaidReady);
+        }
         wrapTables();
         markFailedImages();
         setupLightbox();
@@ -3231,12 +3265,55 @@
             });
         }
 
+        // 若宿主带了初始阅读进度，在首帧提交前同步滚到位，避免切显 WebView2 后从顶部跳到文末
+        if (body && !irMode) {
+            var initScrollRaw = body.getAttribute('data-initial-scroll');
+            if (initScrollRaw) {
+                var initRatio = parseFloat(initScrollRaw);
+                if (isFinite(initRatio) && initRatio > 0.001 && initRatio <= 1) {
+                    var maxY = Math.max(0, (document.documentElement.scrollHeight || 0) - window.innerHeight);
+                    if (maxY > 0) window.scrollTo({ top: Math.round(maxY * initRatio), behavior: 'auto' });
+                }
+            }
+        }
+
         window.addEventListener('scroll', onScroll, { passive: true });
         onScroll();
+
+        // 首帧尽快切显 WebView2，不等待 1MB~2.5MB 的语法高亮或 Mermaid 脚本加载完成
+        if (!irMode) scheduleFirstPaint();
+
+        if (lazyMath) {
+            pending.push(
+                loadVendorScript(['vditor', 'dist', 'js', 'katex', 'katex' + '.min.js'].join('/')).then(function () {
+                    if (initGen === docGen) renderMath();
+                })
+            );
+        }
+        if (lazyMermaid) {
+            pending.push(
+                loadVendorScript(['mermaid', 'mermaid' + '.min.js'].join('/')).then(function () {
+                    if (initGen === docGen) return renderMermaid();
+                })
+            );
+        }
+        if (lazyHljs) {
+            // 代码高亮不改变文本偏移也不阻塞正文可读性，首帧之后后台异步着色
+            setTimeout(function () {
+                if (initGen !== docGen) return;
+                loadVendorScript(['vditor', 'dist', 'js', 'highlight.js', 'highlight' + '.min.js'].join('/')).then(function (ok) {
+                    if (ok && initGen === docGen) setupCodeBlocks();
+                });
+            }, 0);
+        }
+
         // IR 模式由 Vditor after 回调（或兜底分支）发 ready，确保滚位恢复时 DOM 已撑开
         if (!irMode) {
-            if (mermaidReady && typeof mermaidReady.then === 'function') {
-                mermaidReady.then(notifyReady, notifyReady);
+            if (pending.length > 0) {
+                Promise.all(pending).then(
+                    function () { if (initGen === docGen) notifyReady(); },
+                    function () { if (initGen === docGen) notifyReady(); }
+                );
             } else {
                 notifyReady();
             }

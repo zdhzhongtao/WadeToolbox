@@ -1,12 +1,12 @@
 using System;
+using System.Drawing;
 using System.Threading.Tasks;
 using Microsoft.Web.WebView2.Core;
-using Microsoft.Web.WebView2.Wpf;
 
 namespace MdViewer
 {
     /// <summary>
-    /// WebView2 宿主：把虚拟域名、消息、导航和释放收在一个地方。
+    /// WebView2 宿主：把虚拟域名、消息、导航、离屏首帧预渲染与释放收在一个地方。
     /// MainWindow 仍然负责页面 HTML 的业务内容，但不再直接碰 CoreWebView2 的生命周期。
     /// </summary>
     public sealed class WebViewHost : IDisposable
@@ -33,16 +33,16 @@ namespace MdViewer
 
         private bool _disposed;
 
-        public WebViewHost(WebView2 view)
+        public WebViewHost(WebViewSurface view)
         {
             View = view ?? throw new ArgumentNullException(nameof(view));
         }
 
-        public WebView2 View { get; }
+        public WebViewSurface View { get; }
 
         public CoreWebView2 Core
         {
-            get { return View.CoreWebView2; }
+            get { return _disposed ? null : View.CoreWebView2; }
         }
 
         public bool IsReady
@@ -51,8 +51,8 @@ namespace MdViewer
         }
 
         /// <summary>
-        /// 提前在窗口创建之前预热 WebView2 环境（CoreWebView2Environment 不依赖 HWND），
-        /// 让 Chromium 浏览器进程启动与 WPF 窗口建树、Markdown 读取解析并行执行。
+        /// 在窗口建树之前轻量预热 CoreWebView2Environment（不抢占 WinCtor 的 CPU/GPU 资源），
+        /// 控制器则等到窗口首屏框架就绪后再创建，避免 msedgewebview2 多进程拉起拖慢主窗口出现。
         /// </summary>
         public static async Task<CoreWebView2Environment> PrewarmEnvironmentAsync(
             string userDataFolder, string browserArgs)
@@ -64,11 +64,18 @@ namespace MdViewer
             return env;
         }
 
-        /// <summary>第一次需要渲染时才创建 Chromium；优先复用预热好的 CoreWebView2Environment。</summary>
+        /// <summary>
+        /// 第一次需要渲染时创建 CoreWebView2Controller：
+        /// 若 Surface 当前处于隐藏态（正展示首屏原生预览），则在离屏停靠窗口上静默启动并完成首帧渲染，
+        /// 彻底避免白屏；待 firstPaint 后切显 Surface 时零拷贝重挂 ParentWindow。
+        /// </summary>
         public async Task<CoreWebView2> EnsureAsync(
             string userDataFolder,
             string browserArgs,
-            Task<CoreWebView2Environment> prewarmedEnvTask = null)
+            Task<CoreWebView2Environment> prewarmedEnvTask = null,
+            Color? fallbackBackground = null,
+            int initialWidth = 1000,
+            int initialHeight = 700)
         {
             if (IsReady) return View.CoreWebView2;
 
@@ -83,25 +90,77 @@ namespace MdViewer
                 }
             }
 
-            if (env != null)
+            if (env == null)
             {
-                await View.EnsureCoreWebView2Async(env);
+                var options = new CoreWebView2EnvironmentOptions(browserArgs);
+                env = await CoreWebView2Environment.CreateAsync(null, userDataFolder, options);
             }
-            else
+
+            IntPtr targetHwnd = View.HostHwnd;
+            IntPtr parkingHwnd = IntPtr.Zero;
+            if (targetHwnd == IntPtr.Zero)
             {
-                View.CreationProperties = new CoreWebView2CreationProperties
+                parkingHwnd = WebViewSurface.CreateParkingWindow(initialWidth, initialHeight);
+                if (parkingHwnd == IntPtr.Zero)
+                    throw new InvalidOperationException("无法创建 WebView2 停靠窗口。");
+                targetHwnd = parkingHwnd;
+            }
+
+            CoreWebView2Controller controller = null;
+            try
+            {
+                // 若用户刚关闭旧实例后在 1 秒内再次双击文档，旧 msedgewebview2 进程可能仍在释放目录锁
+                // 导致首次 CreateCoreWebView2ControllerAsync 抛 E_ABORT；短暂退避重试一次即可无缝恢复。
+                for (int attempt = 0; attempt < 2; attempt++)
                 {
-                    UserDataFolder = userDataFolder,
-                    AdditionalBrowserArguments = browserArgs
-                };
-                await View.EnsureCoreWebView2Async();
+                    try
+                    {
+                        controller = await env.CreateCoreWebView2ControllerAsync(targetHwnd);
+                        break;
+                    }
+                    catch (System.Runtime.InteropServices.COMException) when (attempt == 0)
+                    {
+                        await Task.Delay(350);
+                        if (_disposed) return null;
+                    }
+                }
+                if (fallbackBackground.HasValue)
+                {
+                    try { controller.DefaultBackgroundColor = fallbackBackground.Value; }
+                    catch (Exception) { }
+                }
+                if (parkingHwnd != IntPtr.Zero)
+                {
+                    try
+                    {
+                        controller.Bounds = new Rectangle(0, 0, Math.Max(320, initialWidth), Math.Max(240, initialHeight));
+                        // 停靠窗口本身未加 WS_VISIBLE，设 IsVisible=true 不会露到屏幕上，
+                        // 同时避免 Chromium 把渲染器当成不可见标签页节流。
+                        controller.IsVisible = true;
+                    }
+                    catch (Exception) { }
+                }
+                StartupPerf.Mark("ControllerReady");
+                View.AttachController(controller, parkingHwnd);
+                return View.CoreWebView2;
             }
-            return View.CoreWebView2;
+            catch
+            {
+                try { controller?.Close(); }
+                catch (Exception) { }
+                if (parkingHwnd != IntPtr.Zero) WebViewSurface.DestroyParkingWindow(parkingHwnd);
+                throw;
+            }
         }
 
-        public void SetBackground(System.Drawing.Color color)
+        public void SetBackground(Color color)
         {
-            if (!_disposed) View.DefaultBackgroundColor = color;
+            if (!_disposed) View.SetDefaultBackgroundColor(color);
+        }
+
+        public void Focus()
+        {
+            if (!_disposed) View.FocusWebView();
         }
 
         public void Map(string hostName, string folder)
@@ -140,7 +199,11 @@ namespace MdViewer
         {
             if (_disposed) return;
             _disposed = true;
-            try { View.Dispose(); }
+            try
+            {
+                View.CloseController();
+                View.Dispose();
+            }
             catch (Exception ex) { Log.Error("释放 WebView2 失败", ex); }
         }
     }

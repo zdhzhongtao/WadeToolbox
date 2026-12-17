@@ -169,6 +169,15 @@ namespace MdViewer.Core
         /// <summary>这一页的编号。页面回报滚动位置时带上它，宿主用来丢弃上一页的迟到消息。</summary>
         public string DocId { get; set; }
 
+        /// <summary>
+        /// 阅读态首屏优化：为 true 时不把 1MB~2.5MB 的 highlight.js / mermaid / katex 放进阻塞
+        /// DOMContentLoaded 的 defer 链，而是写入 body data-need-* 标记，由 app.js 首帧渲染后按需异步加载。
+        /// </summary>
+        public bool LazyVendorScripts { get; set; }
+
+        /// <summary>初始滚动比例（0~1）。大于 0.001 时写入 body，app.js 在首帧前直接滚到位避免闪烁跳动。</summary>
+        public double InitialScrollRatio { get; set; }
+
         public PageOptions()
         {
             Title = "Markdown";
@@ -703,13 +712,26 @@ namespace MdViewer.Core
             string headingFont = PageOptions.FontStack(options.FontHeading, null);
             if (headingFont != null) sb.Append("--font-heading:").Append(headingFont).Append(';');
 
-            // 先把 style 属性闭合，再加 data-editable / data-vendor-base / data-doc-origin
+            // 先把 style 属性闭合，再加 data-editable / data-vendor-base / data-doc-origin / 懒加载标记
             sb.Append('"');
             if (pageMode == "split" || pageMode == "ir") sb.Append(" data-editable=\"1\"");
             if (vendorBase != null && !options.ForExport)
                 sb.Append(" data-vendor-base=\"").Append(WebUtility.HtmlEncode(vendorBase)).Append('"');
             if (!string.IsNullOrWhiteSpace(options.ContentOrigin) && (pageMode == "ir" || pageMode == "split"))
                 sb.Append(" data-doc-origin=\"").Append(WebUtility.HtmlEncode(options.ContentOrigin.TrimEnd('/') + "/")).Append('"');
+            bool lazyVendors = options.LazyVendorScripts && pageMode == "read" && !options.ForExport && vendorBase != null;
+            if (lazyVendors)
+            {
+                if (options.IncludeMath) sb.Append(" data-need-math=\"1\"");
+                if (options.IncludeMermaid) sb.Append(" data-need-mermaid=\"1\"");
+                if (options.IncludeCodeHighlight) sb.Append(" data-need-hljs=\"1\"");
+            }
+            if (options.InitialScrollRatio > 0.001 && options.InitialScrollRatio <= 1.0 && !options.ForExport)
+            {
+                sb.Append(" data-initial-scroll=\"")
+                  .Append(options.InitialScrollRatio.ToString("0.####", CultureInfo.InvariantCulture))
+                  .Append('"');
+            }
             sb.Append(">\r\n");
 
             if (pageMode == "split")
@@ -751,19 +773,23 @@ namespace MdViewer.Core
             }
 
             // 外部库使用 defer 非阻塞并行解析，并在 DOMContentLoaded 前按声明顺序执行；
-            // app.js 所有初始化均在 DOMContentLoaded 内执行，因此无论外链 defer 还是内联都能拿到全部全局变量。
+            // 阅读态启用 LazyVendorScripts 时，大体积库（highlight 1MB / mermaid 2.5MB / katex 270KB）
+            // 延后到首帧之后动态加载，避免把首屏 DOMContentLoaded 拖慢 200~400ms。
             if (irEditor)
                 sb.Append("<script defer src=\"").Append(WebUtility.HtmlEncode(vendorBase))
                   .Append("vditor/dist/index.min.js\"></script>\r\n");
-            if (options.IncludeMath && vendorBase != null)
-                sb.Append("<script defer src=\"").Append(WebUtility.HtmlEncode(vendorBase))
-                  .Append("vditor/dist/js/katex/katex.min.js\"></script>\r\n");
-            if (options.IncludeMermaid && vendorBase != null)
-                sb.Append("<script defer src=\"").Append(WebUtility.HtmlEncode(vendorBase))
-                  .Append("mermaid/mermaid.min.js\"></script>\r\n");
-            if (options.IncludeCodeHighlight && vendorBase != null)
-                sb.Append("<script defer src=\"").Append(WebUtility.HtmlEncode(vendorBase))
-                  .Append("vditor/dist/js/highlight.js/highlight.min.js\"></script>\r\n");
+            if (!lazyVendors)
+            {
+                if (options.IncludeMath && vendorBase != null)
+                    sb.Append("<script defer src=\"").Append(WebUtility.HtmlEncode(vendorBase))
+                      .Append("vditor/dist/js/katex/katex.min.js\"></script>\r\n");
+                if (options.IncludeMermaid && vendorBase != null)
+                    sb.Append("<script defer src=\"").Append(WebUtility.HtmlEncode(vendorBase))
+                      .Append("mermaid/mermaid.min.js\"></script>\r\n");
+                if (options.IncludeCodeHighlight && vendorBase != null)
+                    sb.Append("<script defer src=\"").Append(WebUtility.HtmlEncode(vendorBase))
+                      .Append("vditor/dist/js/highlight.js/highlight.min.js\"></script>\r\n");
+            }
 
             if (assetsBase != null)
                 sb.Append("<script defer src=\"").Append(WebUtility.HtmlEncode(assetsBase))

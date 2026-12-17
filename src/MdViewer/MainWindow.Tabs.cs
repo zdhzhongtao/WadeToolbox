@@ -30,6 +30,17 @@ namespace MdViewer
     /// </summary>
     public partial class MainWindow
     {
+        private static readonly Geometry TabNewPlusGeometry = CreateFrozenGeometry("M8,3.5 V12.5 M3.5,8 H12.5");
+        private static readonly Geometry TabPinGeometry = CreateFrozenGeometry("M9.8,2.2 L13.8,6.2 L11.6,6.9 L9.2,9.3 L6.7,6.8 L9.1,4.4 Z M6.3,9.8 L3,13");
+        private static readonly Geometry TabCloseGeometry = CreateFrozenGeometry("M 0,0 L 7,7 M 7,0 L 0,7");
+
+        private static Geometry CreateFrozenGeometry(string data)
+        {
+            var g = Geometry.Parse(data);
+            g.Freeze();
+            return g;
+        }
+
         private readonly List<TabEntry> _tabs = new List<TabEntry>();
         private readonly Stack<string> _closedTabs = new Stack<string>();
         private bool _switchingTab;
@@ -86,8 +97,8 @@ namespace MdViewer
             else App.SaveSettings();
         }
 
-        /// <summary>启动时按上次的标签列表铺好标签栏，并把上次看的那篇激活。</summary>
-        private void RestoreTabsOnStartup()
+        /// <summary>启动时按上次的标签列表铺好标签栏（不在 UI 线程逐个 File.Exists，改由后台异步清理失效标签）。</summary>
+        private void RestoreTabsOnStartup(bool refreshUi = true)
         {
             _tabs.Clear();
             var pinned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -111,7 +122,6 @@ namespace MdViewer
                 try { full = Path.GetFullPath(path); }
                 catch (Exception) { continue; }
 
-                if (!File.Exists(full)) continue;
                 if (_tabs.Exists(t => NoteStore.SamePath(t.Path, full))) continue;
 
                 _tabs.Add(new TabEntry
@@ -123,7 +133,44 @@ namespace MdViewer
                 });
             }
             SortPinnedFirst();
-            RefreshTabBar();
+            if (refreshUi) RefreshTabBar();
+        }
+
+        /// <summary>首屏就绪后在后台清理已从磁盘删除的旧标签，避免启动阶段在 UI 线程做最多 20 次同步 stat。</summary>
+        private void SchedulePruneMissingTabs()
+        {
+            if (_tabs.Count == 0) return;
+            var snapshot = new List<string>(_tabs.Count);
+            foreach (var t in _tabs) snapshot.Add(t.Path);
+
+            _ = Task.Run(() =>
+            {
+                var missing = new List<string>();
+                foreach (string p in snapshot)
+                {
+                    try
+                    {
+                        if (!File.Exists(p)) missing.Add(p);
+                    }
+                    catch (Exception) { }
+                }
+                if (missing.Count == 0) return;
+
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    bool removed = false;
+                    foreach (string p in missing)
+                    {
+                        if (NoteStore.SamePath(p, _currentPath)) continue;
+                        if (_tabs.RemoveAll(t => NoteStore.SamePath(t.Path, p)) > 0) removed = true;
+                    }
+                    if (removed)
+                    {
+                        PersistTabs(deferSave: true);
+                        RefreshTabBar();
+                    }
+                }), System.Windows.Threading.DispatcherPriority.Background);
+            });
         }
 
         /// <summary>固定标签排在最左边；同组内保持原有相对顺序。</summary>
@@ -198,7 +245,13 @@ namespace MdViewer
                 border.MouseLeftButtonUp += Tab_Click;
                 border.MouseMove += Tab_MouseMove;
                 border.MouseDown += Tab_MouseDown;
-                border.ContextMenu = BuildTabMenu(tab.Path);
+                // 懒建右键菜单：仅用户右键点该标签时才构造 7 个 MenuItem，省去启动与切标签时的批量分配
+                string tabPath = tab.Path;
+                border.ContextMenu = new ContextMenu();
+                border.ContextMenuOpening += (s, args) =>
+                {
+                    border.ContextMenu = BuildTabMenu(tabPath);
+                };
                 TabBarHost.Children.Add(border);
 
                 if (active) activeBorder = border;
@@ -245,7 +298,7 @@ namespace MdViewer
                     Style = Application.Current?.TryFindResource("FlatIconButton") as Style,
                     Content = new System.Windows.Shapes.Path
                     {
-                        Data = Geometry.Parse("M8,3.5 V12.5 M3.5,8 H12.5"),
+                        Data = TabNewPlusGeometry,
                         Style = Application.Current?.TryFindResource("StatusIconPath") as Style
                     }
                 };
@@ -321,7 +374,7 @@ namespace MdViewer
             {
                 var pin = new System.Windows.Shapes.Path
                 {
-                    Data = Geometry.Parse("M9.8,2.2 L13.8,6.2 L11.6,6.9 L9.2,9.3 L6.7,6.8 L9.1,4.4 Z M6.3,9.8 L3,13"),
+                    Data = TabPinGeometry,
                     Width = 11,
                     Height = 11,
                     Stretch = Stretch.Uniform,
@@ -348,7 +401,7 @@ namespace MdViewer
 
             var closeIcon = new System.Windows.Shapes.Path
             {
-                Data = Geometry.Parse("M 0,0 L 7,7 M 7,0 L 0,7"),
+                Data = TabCloseGeometry,
                 StrokeThickness = 1.35,
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round,

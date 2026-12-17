@@ -323,5 +323,77 @@ namespace MdViewer.Tests
                 if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
             }
         }
+
+        [Fact]
+        public void BuildPage_LazyVendorScripts_DefersHeavyScriptsToDataAttributesAndEmitsInitialScroll()
+        {
+            var doc = MarkdownRenderer.Render("# 综合\n\n$E=mc^2$\n\n```mermaid\ngraph TD;\nA-->B;\n```\n\n```js\nconst x = 1;\n```");
+            var options = new PageOptions
+            {
+                Title = "懒加载",
+                ThemeId = "github-light",
+                ContentOrigin = "https://md-doc.local",
+                VendorBase = "https://mdviewer.tmp/vendor/",
+                AssetsBase = "https://mdviewer.tmp/assets/",
+                AssetsVersion = Assets.AssetsVersion,
+                IncludeMath = doc.HasMath,
+                IncludeMermaid = doc.HasMermaid,
+                IncludeCodeHighlight = doc.HasHighlightedCodeBlock,
+                LazyVendorScripts = true,
+                InitialScrollRatio = 0.425
+            };
+
+            string html = MarkdownRenderer.BuildPage(doc, options);
+            Assert.Contains("data-need-math=\"1\"", html);
+            Assert.Contains("data-need-mermaid=\"1\"", html);
+            Assert.Contains("data-need-hljs=\"1\"", html);
+            Assert.Contains("data-initial-scroll=\"0.425\"", html);
+            Assert.DoesNotContain("katex.min.js\"></script>", html);
+            Assert.DoesNotContain("mermaid.min.js\"></script>", html);
+            Assert.DoesNotContain("highlight.min.js\"></script>", html);
+            // 数学样式表仍应保留，避免渲染公式时闪样式
+            Assert.Contains("katex.min.css", html);
+
+            // 导出模式必须忽略 LazyVendorScripts 与 InitialScrollRatio
+            options.ForExport = true;
+            string exportHtml = MarkdownRenderer.BuildPage(doc, options);
+            Assert.DoesNotContain("data-need-hljs=", exportHtml);
+            Assert.DoesNotContain("data-initial-scroll=", exportHtml);
+        }
+
+        [Fact]
+        public void SourceGenJsonStores_RoundTripSettingsHistoryAndNotesWithChineseText()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "MdViewerJsonGen_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                var settings = new AppSettings { FontSize = 18, LightThemeId = "github-light", FolderRoot = @"C:\文档\测试" };
+                SettingsStore.Save(root, settings);
+                string rawSettings = File.ReadAllText(SettingsStore.PathIn(root));
+                Assert.Contains("文档", rawSettings);
+                var loadedSettings = SettingsStore.Load(root);
+                Assert.Equal(18, loadedSettings.FontSize);
+                Assert.Equal(@"C:\文档\测试", loadedSettings.FolderRoot);
+
+                var history = new HistoryData { LastDocument = @"C:\文档\笔记.md" };
+                history.OpenTabs.Add(@"C:\文档\笔记.md");
+                HistoryStore.Save(root, history);
+                var loadedHistory = HistoryStore.Load(root);
+                Assert.Equal(@"C:\文档\笔记.md", loadedHistory.LastDocument);
+                Assert.Single(loadedHistory.OpenTabs);
+
+                var book = new NoteBook();
+                book.Bookmarks.Add(new Bookmark { Path = @"C:\文档\笔记.md", Label = "第一章", ScrollRatio = 0.25 });
+                NoteStore.Save(root, book);
+                var loadedBook = NoteStore.Load(root);
+                Assert.Single(loadedBook.Bookmarks);
+                Assert.Equal("第一章", loadedBook.Bookmarks[0].Label);
+            }
+            finally
+            {
+                if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            }
+        }
     }
 }

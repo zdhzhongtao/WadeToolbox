@@ -76,8 +76,10 @@ namespace MdViewer.Core
 
         private static readonly MarkdownTheme[] Items = LoadItems();
 
-        /// <summary>所有主题的 CSS 变量块 + 打印浅色覆盖，由 BuildPage 注入页面。</summary>
-        public static readonly string Css = BuildCss(Items);
+        private static readonly Lazy<string> CssLazy = new Lazy<string>(() => BuildCss(Items));
+
+        /// <summary>所有主题的 CSS 变量块 + 打印浅色覆盖，由 BuildPage 注入页面（按需生成，不阻塞冷启动）。</summary>
+        public static string Css => CssLazy.Value;
 
         private static MarkdownTheme[] LoadItems()
         {
@@ -89,13 +91,13 @@ namespace MdViewer.Core
 
                 using (var reader = new StreamReader(stream, Encoding.UTF8))
                 {
-                    var files = JsonSerializer.Deserialize<List<ThemeFile>>(
+                    var files = JsonSerializer.Deserialize(
                         reader.ReadToEnd(),
-                        new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                        MdViewerJsonContext.Default.ListMarkdownThemeFile);
                     if (files == null) throw new InvalidOperationException("themes.json 解析失败");
 
                     var list = new List<MarkdownTheme>(files.Count);
-                    foreach (ThemeFile file in files)
+                    foreach (MarkdownThemeFile file in files)
                     {
                         if (file == null || string.IsNullOrWhiteSpace(file.Id)) continue;
                         var vars = file.Vars ?? new Dictionary<string, string>();
@@ -173,20 +175,6 @@ namespace MdViewer.Core
             return sb.ToString();
         }
 
-        private sealed class ThemeFile
-        {
-            public string Id { get; set; }
-            public string Name { get; set; }
-            public string Note { get; set; }
-            public bool IsDark { get; set; }
-            public string PairId { get; set; }
-            public string Accent { get; set; }
-            public string AccentHover { get; set; }
-            public string SwatchBg { get; set; }
-            public string SwatchFg { get; set; }
-            public Dictionary<string, string> Vars { get; set; }
-        }
-
         public static IReadOnlyList<MarkdownTheme> All
         {
             get { return Items; }
@@ -261,5 +249,19 @@ namespace MdViewer.Core
             if (bySuffix != null && bySuffix.IsDark == wantDark) return bySuffix.Id;
             return ForMode(wantDark).Id;
         }
+    }
+
+    internal sealed class MarkdownThemeFile
+    {
+        public string Id { get; set; }
+        public string Name { get; set; }
+        public string Note { get; set; }
+        public bool IsDark { get; set; }
+        public string PairId { get; set; }
+        public string Accent { get; set; }
+        public string AccentHover { get; set; }
+        public string SwatchBg { get; set; }
+        public string SwatchFg { get; set; }
+        public Dictionary<string, string> Vars { get; set; }
     }
 }

@@ -9,12 +9,18 @@ using Microsoft.Web.WebView2.Core;
 
 namespace MdViewer
 {
-    /// <summary>启动并行预读/预解析的 Markdown 缓存，仅消费一次。</summary>
+    /// <summary>启动并行预读/预解析/预构建的 Markdown 缓存，仅消费一次。</summary>
     public sealed class PreloadedMarkdown
     {
         public string FullPath { get; set; }
         public string Text { get; set; }
         public RenderedMarkdown Rendered { get; set; }
+
+        /// <summary>后台已预生成并落盘的首屏 HTML 文件名（位于 App.CacheDir 下，例如 view-1.html）。</summary>
+        public string PrebuiltFileName { get; set; }
+        public string PrebuiltDocId { get; set; }
+        public string PrebuiltThemeId { get; set; }
+        public double PrebuiltInitialScrollRatio { get; set; }
     }
     public partial class App : Application
     {
@@ -93,6 +99,8 @@ namespace MdViewer
         /// <summary>启动时并行预热的 WebView2 环境任务。</summary>
         public static Task<CoreWebView2Environment> PrewarmWebViewEnvTask { get; private set; }
 
+        private static bool? _cachedSystemDark;
+
         private static readonly object PreloadGate = new object();
         private static string _preloadedPath;
         private static Task<PreloadedMarkdown> _preloadedDocTask;
@@ -150,22 +158,29 @@ namespace MdViewer
             get { return EffectiveMarkdownTheme.IsDark; }
         }
 
-        /// <summary>Windows「应用模式」是不是深色。读不到就当浅色。</summary>
-        public static bool SystemPrefersDark()
+        /// <summary>Windows「应用模式」是不是深色。启动后缓存结果，系统主题变化时刷新，避免重复读注册表。</summary>
+        public static bool SystemPrefersDark(bool forceRefresh = false)
         {
+            if (!forceRefresh && _cachedSystemDark.HasValue) return _cachedSystemDark.Value;
             try
             {
                 using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
                     @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
                 {
                     object value = key == null ? null : key.GetValue("AppsUseLightTheme");
-                    if (value is int light) return light == 0;
+                    if (value is int light)
+                    {
+                        bool dark = light == 0;
+                        _cachedSystemDark = dark;
+                        return dark;
+                    }
                 }
             }
             catch (Exception ex)
             {
                 Log.Error("读取系统主题失败", ex);
             }
+            _cachedSystemDark = false;
             return false;
         }
 
@@ -227,8 +242,6 @@ namespace MdViewer
                 Directory.CreateDirectory(DataDir);
                 Directory.CreateDirectory(CacheDir);
                 Directory.CreateDirectory(WebViewDataDir);
-                Directory.CreateDirectory(EpubCacheDir);
-                Directory.CreateDirectory(ThemesDir);
             }
             catch (Exception ex)
             {
@@ -309,19 +322,17 @@ namespace MdViewer
                 }
             }
 
-            Settings = SettingsStore.Load(DataDir);
-            // 历史单独存 history.json；第一次运行会从老 settings.json 里迁移出来
-            Settings.History = HistoryStore.Load(DataDir);
-            SettingsStore.Normalize(Settings);
-            ApplyTheme(Theme.ForMarkdownTheme(EffectiveMarkdownTheme));
-            HookSystemThemeChange();
-            StartupPerf.Mark("SettingsTheme");
-
-            // 后台并行校验/释放 vendor 与外链静态资源（热启动仅读两个 version.txt，<2ms；
-            // 首次安装时后台解压与窗口创建、WebView2 预热完全并行，不阻塞主窗口显示）。
+            // 后台并行校验/释放 vendor 与外链静态资源（热启动仅读两个 version.txt，<2ms）。
             AssetsInitTask = Task.Run(InitVendorAndAssets);
 
-            // 预测本次启动要打开的首篇文档，提前并行启动 WebView2 环境 + 读取解析 Markdown
+            Settings = SettingsStore.Load(DataDir);
+            // 历史单独存 history.json；HistoryStore.Load 内部已执行 HistoryStore.Normalize，无需重复 Normalize。
+            Settings.History = HistoryStore.Load(DataDir);
+            ApplyTheme(Theme.ForMarkdownTheme(EffectiveMarkdownTheme));
+            StartupPerf.Mark("SettingsTheme");
+
+            // 预测本次启动要打开的首篇文档，在配置主题就绪后并行预热 WebView2 控制器 + 读取解析预构建 Markdown
+            // （避免在 SettingsStore/ApplyTheme 阶段就拉起 Chromium 争抢主线程 CPU）。
             string effectiveInitial = initialPath;
             if (string.IsNullOrWhiteSpace(effectiveInitial) && !options.IsSnapshot && Settings.RestoreLastDocument)
             {
@@ -333,7 +344,7 @@ namespace MdViewer
             {
                 PrewarmWebViewEnvTask = WebViewHost.PrewarmEnvironmentAsync(
                     WebViewDataDir, WebViewHost.DefaultBrowserArgs);
-                StartPreloadMarkdownIfApplicable(effectiveInitial, Settings.TocMaxLevel);
+                StartPreloadMarkdownIfApplicable(effectiveInitial);
             }
 
             // 自检模式：渲染窗口 → 存图 → 退出。
@@ -361,6 +372,10 @@ namespace MdViewer
             _isOwner = true;
             main.Show();
             StartupPerf.Mark("WinShown");
+
+            // 监听 Windows 系统主题变更（SystemEvents 会拉起后台隐藏广播线程），推迟到窗口显示后再挂钩。
+            Dispatcher.BeginInvoke(new Action(HookSystemThemeChange),
+                System.Windows.Threading.DispatcherPriority.Background);
 
             // 低优先级启动维护（清旧缓存 / 清理 .new / 历史迁移 / 清理旧草稿）：
             // 首屏就绪后由 MainWindow 主动唤醒，外加 2.5 秒兜底触发，不抢占首屏 CPU/磁盘 IO。
@@ -410,7 +425,7 @@ namespace MdViewer
             StartupPerf.Mark("AssetsReady");
         }
 
-        private static void StartPreloadMarkdownIfApplicable(string rawPath, int tocMaxLevel)
+        private static void StartPreloadMarkdownIfApplicable(string rawPath)
         {
             string full;
             try { full = Path.GetFullPath(rawPath.Trim().Trim('"')); }
@@ -418,10 +433,21 @@ namespace MdViewer
 
             if (EpubReader.IsEpubFile(full)) return;
 
+            AppSettings settings = Settings;
+            int tocMaxLevel = settings != null ? settings.TocMaxLevel : 4;
+            MarkdownTheme theme = EffectiveMarkdownTheme;
+            bool canPrebuild = settings != null && string.IsNullOrWhiteSpace(settings.SkinFile);
+            double savedScroll = 0;
+            if (settings != null && settings.RememberScroll && settings.ScrollPositions != null &&
+                settings.ScrollPositions.TryGetValue(full, out double ratio) && ratio > 0.001 && ratio <= 1.0)
+            {
+                savedScroll = ratio;
+            }
+
             lock (PreloadGate)
             {
                 _preloadedPath = full;
-                _preloadedDocTask = Task.Run(() =>
+                _preloadedDocTask = Task.Run(async () =>
                 {
                     try
                     {
@@ -429,12 +455,74 @@ namespace MdViewer
                         string text = TextLoader.ReadAllText(full);
                         RenderedMarkdown rendered = MarkdownRenderer.Render(text, false, tocMaxLevel);
                         StartupPerf.Mark("DocPreloaded");
-                        return new PreloadedMarkdown
+
+                        var result = new PreloadedMarkdown
                         {
                             FullPath = full,
                             Text = text,
                             Rendered = rendered
                         };
+
+                        // 趁 WebView2 还在初始化的窗口期，在后台线程把首屏 HTML 一并拼好并落盘，
+                        // 让 WebViewReady → Navigate 零写盘阻塞（0ms 切入导航）。
+                        if (canPrebuild && rendered != null)
+                        {
+                            try
+                            {
+                                await AssetsInitTask.ConfigureAwait(false);
+                                string dir = Path.GetDirectoryName(full) ?? DataDir;
+                                const string docHost = "md-doc.local";
+                                const string docId = "1";
+                                string body = ImageRewriter.Rewrite(rendered.BodyHtml, dir, docHost, docId);
+                                body = ImageRewriter.RewriteLinks(body, dir, docHost);
+
+                                bool vendor = VendorReady;
+                                bool extAssets = AssetsReady;
+                                var pageOptions = new PageOptions
+                                {
+                                    Title = Path.GetFileName(full),
+                                    ThemeId = theme.Id,
+                                    FontSize = settings.FontSize,
+                                    FontBody = settings.FontBody,
+                                    FontCode = settings.FontCode,
+                                    FontHeading = settings.FontHeading,
+                                    ContentWidth = settings.WideMode ? 0 : (int)settings.MaxContentWidth,
+                                    LineHeight = settings.LineHeight,
+                                    ParagraphSpacing = settings.ParagraphSpacing,
+                                    CjkAutoSpace = settings.CjkAutoSpace,
+                                    CodeLineNumbers = settings.CodeLineNumbers,
+                                    ContentOrigin = "https://" + docHost,
+                                    BodyClass = settings.WideMode ? "wide" : null,
+                                    IncludeMath = vendor && rendered.HasMath,
+                                    IncludeMermaid = vendor && rendered.HasMermaid,
+                                    IncludeCodeHighlight = vendor && rendered.HasHighlightedCodeBlock,
+                                    VendorBase = vendor ? "https://mdviewer.tmp/vendor/" : null,
+                                    AssetsBase = extAssets ? "https://mdviewer.tmp/assets/" : null,
+                                    AssetsVersion = extAssets ? Assets.AssetsVersion : null,
+                                    DocId = docId,
+                                    Mode = "read",
+                                    LazyVendorScripts = true,
+                                    InitialScrollRatio = savedScroll
+                                };
+
+                                string page = MarkdownRenderer.BuildPage(
+                                    new RenderedMarkdown { BodyHtml = body, Toc = rendered.Toc, Stats = rendered.Stats },
+                                    pageOptions);
+                                const string fileName = "view-1.html";
+                                File.WriteAllText(Path.Combine(CacheDir, fileName), page, new System.Text.UTF8Encoding(false));
+                                result.PrebuiltFileName = fileName;
+                                result.PrebuiltDocId = docId;
+                                result.PrebuiltThemeId = theme.Id;
+                                result.PrebuiltInitialScrollRatio = savedScroll;
+                                StartupPerf.Mark("HtmlPrebuilt");
+                            }
+                            catch (Exception)
+                            {
+                                // 预构建失败不影响主流程，回退到 Render 正常构建
+                            }
+                        }
+
+                        return result;
                     }
                     catch (Exception)
                     {
@@ -464,6 +552,8 @@ namespace MdViewer
 
         private static void RunDeferredMaintenance()
         {
+            try { Directory.CreateDirectory(EpubCacheDir); } catch (Exception) { }
+            try { Directory.CreateDirectory(ThemesDir); } catch (Exception) { }
             CleanupOldExecutables();
             CleanCache();
             ImageStore.CleanupOldDrafts();
@@ -625,6 +715,7 @@ namespace MdViewer
             {
                 SingleInstance.Stop();
             }
+            Log.Flush();
             base.OnExit(e);
         }
 
@@ -680,6 +771,8 @@ namespace MdViewer
             app.Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (Settings == null) return;
+                // 刷新系统深浅色缓存
+                SystemPrefersDark(forceRefresh: true);
                 // 用户已经固定了浅色 / 深色，就别再跟着系统跳
                 if (!string.Equals(Settings.Theme ?? "system", "system", StringComparison.OrdinalIgnoreCase)) return;
 

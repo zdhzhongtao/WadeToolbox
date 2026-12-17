@@ -48,7 +48,7 @@ namespace MdViewer
 
         private void OpenPalette(string initialPrefix)
         {
-            if (PalettePopup == null || PaletteInput == null) return;
+            if (!EnsurePalettePopup()) return;
 
             HideAuxPopups(except: PalettePopup);
 
@@ -472,7 +472,7 @@ namespace MdViewer
 
         private void OpenAppearancePopup()
         {
-            if (AppearancePopup == null) return;
+            if (!EnsureAppearancePopup()) return;
             HideAuxPopups(except: AppearancePopup);
             SyncAppearanceControls();
             RefreshThemeMenu();
@@ -643,7 +643,7 @@ namespace MdViewer
 
         private void OpenStatsPopup()
         {
-            if (StatsPopup == null || !_session.HasDocument) return;
+            if (!_session.HasDocument || !EnsureStatsPopup()) return;
             HideAuxPopups(except: StatsPopup);
 
             var stats = (_doc != null && _doc.Stats != null) ? _doc.Stats : ReadingStats.Analyze(_currentText);
@@ -689,7 +689,7 @@ namespace MdViewer
 
         private void OpenShortcutsPopup()
         {
-            if (ShortcutsPopup == null) return;
+            if (!EnsureShortcutsPopup()) return;
             HideAuxPopups(except: ShortcutsPopup);
             ShortcutsPopup.PlacementTarget = ContentGrid;
             ShortcutsPopup.Placement = System.Windows.Controls.Primitives.PlacementMode.Relative;

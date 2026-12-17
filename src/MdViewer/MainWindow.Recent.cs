@@ -87,10 +87,12 @@ namespace MdViewer
 
         private void UpdateWelcomeRecent()
         {
+            if (WelcomeRecentList == null || WelcomeRecentBox == null) return;
             var rows = BuildRecentRows(WelcomeRecentCount);
             WelcomeRecentBox.Visibility = rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             WelcomeRecentList.ItemsSource = rows;
-            WelcomeRecentHint.Text = rows.Count >= WelcomeRecentCount ? "最近 " + WelcomeRecentCount + " 份" : string.Empty;
+            if (WelcomeRecentHint != null)
+                WelcomeRecentHint.Text = rows.Count >= WelcomeRecentCount ? "最近 " + WelcomeRecentCount + " 份" : string.Empty;
         }
 
         private void RefreshWelcomeRecent()
@@ -108,6 +110,7 @@ namespace MdViewer
                 RecentPopup.IsOpen = false;
                 return;
             }
+            if (!EnsureRecentPopup()) return;
 
             _suppressRecentFilter = true;
             RecentFilter.Text = string.Empty;

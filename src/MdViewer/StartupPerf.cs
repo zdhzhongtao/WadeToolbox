@@ -6,21 +6,34 @@ using System.Text;
 namespace MdViewer
 {
     /// <summary>
-    /// 启动阶段毫秒级打点：记录从进程进入 OnStartup 到首页正文就绪的各个里程碑，
+    /// 启动阶段毫秒级打点：记录从进程创建 → OnStartup → 首屏可见 → 正文就绪的各个里程碑，
     /// 首次启动完成时汇总输出一行到 app.log，便于量化冷/热启动耗时，平时零开销。
     /// </summary>
     internal static class StartupPerf
     {
         private static readonly object Gate = new object();
         private static Stopwatch _sw;
-        private static readonly List<KeyValuePair<string, long>> Marks = new List<KeyValuePair<string, long>>(16);
+        private static long _preStartupMs;
+        private static readonly List<KeyValuePair<string, long>> Marks = new List<KeyValuePair<string, long>>(20);
         private static bool _flushed;
 
         public static void Begin()
         {
+            long preMs = 0;
+            try
+            {
+                using (var proc = Process.GetCurrentProcess())
+                {
+                    double delta = (DateTime.UtcNow - proc.StartTime.ToUniversalTime()).TotalMilliseconds;
+                    if (delta >= 0 && delta < 30000) preMs = (long)Math.Round(delta);
+                }
+            }
+            catch (Exception) { }
+
             lock (Gate)
             {
                 _sw = Stopwatch.StartNew();
+                _preStartupMs = preMs;
                 Marks.Clear();
                 _flushed = false;
                 Marks.Add(new KeyValuePair<string, long>("OnStartup", 0));
@@ -70,8 +83,10 @@ namespace MdViewer
                 }
 
                 _flushed = true;
-                var sb = new StringBuilder(256);
-                sb.Append("启动耗时(ms): Total=").Append(total).Append(" | ");
+                var sb = new StringBuilder(320);
+                sb.Append("启动耗时(ms): Wall=").Append(_preStartupMs + total)
+                  .Append(" (Pre=").Append(_preStartupMs)
+                  .Append(", App=").Append(total).Append(") | ");
                 for (int i = 0; i < Marks.Count; i++)
                 {
                     if (i > 0) sb.Append(", ");

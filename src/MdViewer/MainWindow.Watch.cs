@@ -356,6 +356,7 @@ namespace MdViewer
             BusyText.Text = text;
             // BusyPanel 和 WebView2 在同一个 Grid 里，HwndHost 会把它盖住；
             // 解析期间先把正文藏起来，用户才能看见「正在解析」。
+            HideFastPreview();
             View.Visibility = Visibility.Collapsed;
             BusyPanel.Visibility = Visibility.Visible;
         }
@@ -365,7 +366,10 @@ namespace MdViewer
             _busy = false;
             BusyPanel.Visibility = Visibility.Collapsed;
             if (!_webFailed && !string.IsNullOrEmpty(_currentPath))
+            {
+                _webFirstPaintDone = true;
                 View.Visibility = Visibility.Visible;
+            }
         }
 
         // ───────────────────────── 设置 / 更新 / 关于 ─────────────────────────

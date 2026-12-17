@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using System.Threading;
 
 namespace MdViewer.Core
@@ -131,10 +132,98 @@ namespace MdViewer.Core
             }
         }
 
+        /// <summary>反序列化 JSON（源生成 JsonTypeInfo 重载，避免冷启动反射构图）。</summary>
+        public static T ReadJsonTyped<T>(string path, JsonTypeInfo<T> typeInfo) where T : class
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+
+            string full = Path.GetFullPath(path);
+            lock (GateFor(full))
+            {
+                bool corrupt;
+                if (TryDeserialize(full, typeInfo, out T value, out corrupt)) return value;
+
+                if (corrupt) Quarantine(full);
+
+                bool bakCorrupt;
+                if (TryDeserialize(full + ".bak", typeInfo, out value, out bakCorrupt))
+                {
+                    Report("已从备份恢复: " + full, null);
+                    return value;
+                }
+                return null;
+            }
+        }
+
         /// <summary>序列化为 JSON 并原子写入。</summary>
         public static void WriteJson<T>(string path, T value, JsonSerializerOptions options)
         {
             WriteAllText(path, JsonSerializer.Serialize(value, options));
+        }
+
+        /// <summary>序列化为 JSON 并原子写入（源生成 JsonTypeInfo 重载）。</summary>
+        public static void WriteJsonTyped<T>(string path, T value, JsonTypeInfo<T> typeInfo)
+        {
+            WriteAllText(path, JsonSerializer.Serialize(value, typeInfo));
+        }
+
+        private static bool TryDeserialize<T>(string path, JsonTypeInfo<T> typeInfo,
+            out T value, out bool corrupt) where T : class
+        {
+            value = null;
+            corrupt = false;
+
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                try
+                {
+                    if (!File.Exists(path)) return false;
+
+                    string s;
+                    using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                        FileShare.ReadWrite | FileShare.Delete))
+                    using (var reader = new StreamReader(stream, Encoding.UTF8))
+                    {
+                        s = reader.ReadToEnd();
+                    }
+
+                    if (string.IsNullOrWhiteSpace(s))
+                    {
+                        corrupt = true;
+                        return false;
+                    }
+
+                    value = JsonSerializer.Deserialize(s, typeInfo);
+                    if (value == null)
+                    {
+                        corrupt = true;
+                        return false;
+                    }
+                    return true;
+                }
+                catch (JsonException ex)
+                {
+                    corrupt = true;
+                    Report("JSON 解析失败: " + path, ex);
+                    return false;
+                }
+                catch (IOException ex)
+                {
+                    if (attempt < 2)
+                    {
+                        Thread.Sleep(25);
+                        continue;
+                    }
+                    Report("文件正被占用，跳过隔离: " + path, ex);
+                    return false;
+                }
+                catch (Exception ex)
+                {
+                    Report("读取 JSON 失败: " + path, ex);
+                    return false;
+                }
+            }
+            return false;
         }
 
         private static bool TryDeserialize<T>(string path, JsonSerializerOptions options,

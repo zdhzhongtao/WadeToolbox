@@ -22,6 +22,7 @@
 
 ```bash
 dotnet build WadeToolbox.slnx -c Release && dotnet test WadeToolbox.slnx -c Release
+pwsh -File build-to-desktop.ps1   # 弹窗勾选工具，先测试再编译到桌面（也可双击 编译到桌面.cmd）
 npm test --prefix src/MdViewer/PageTests
 npm run typecheck --prefix web && npm run check --prefix web && npm run dev --prefix web
 ```

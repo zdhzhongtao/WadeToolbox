@@ -23,6 +23,7 @@ namespace MdViewer
 
         public SettingsWindow()
         {
+            App.EnsureLazyStyles();
             InitializeComponent();
             SourceInitialized += (s, e) => DwmHelper.ApplyDarkTitleBar(this, App.IsDarkTheme);
             Loaded += SettingsWindow_Loaded;

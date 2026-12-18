@@ -206,6 +206,8 @@ namespace MdViewer
 
         public App()
         {
+            StartupPerf.Begin();
+            StartupPerf.Mark("AppCtor");
             // 界面线程上任何没接住的异常：写日志，别让程序默默消失
             DispatcherUnhandledException += OnDispatcherUnhandledException;
             AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
@@ -237,8 +239,9 @@ namespace MdViewer
 
         protected override void OnStartup(StartupEventArgs e)
         {
-            StartupPerf.Begin();
+            StartupPerf.Mark("OnStartup");
             base.OnStartup(e);
+            StartupPerf.Mark("OnStartupEntry");
 
             try
             {
@@ -257,6 +260,7 @@ namespace MdViewer
             AtomicFile.ErrorHandler = (where, error) => Log.Error(where, error);
 
             CommandLineOptions options = CommandLine.Parse(e.Args);
+            StartupPerf.Mark("CliParsed");
 
             if (options.Help)
             {
@@ -325,6 +329,8 @@ namespace MdViewer
                 }
             }
 
+            StartupPerf.Mark("InstanceOk");
+
             // 命令行已明确带文档路径时，立刻启动 WebView2 环境预热，与配置/历史/主题加载完全并行，压缩首屏等待。
             if (!string.IsNullOrWhiteSpace(initialPath))
             {
@@ -340,6 +346,7 @@ namespace MdViewer
             Settings = SettingsStore.Load(DataDir);
             // 历史单独存 history.json；HistoryStore.Load 内部已执行 HistoryStore.Normalize，无需重复 Normalize。
             Settings.History = HistoryStore.Load(DataDir);
+            StartupPerf.Mark("SettingsLoaded");
             ApplyTheme(Theme.ForMarkdownTheme(EffectiveMarkdownTheme));
             StartupPerf.Mark("SettingsTheme");
 
@@ -381,7 +388,9 @@ namespace MdViewer
                 }));
             });
 
+            StartupPerf.Mark("BeforeWinCtor");
             var main = new MainWindow(initialPath);
+            StartupPerf.Mark("WinConstructed");
             MainWindow = main;
             _isOwner = true;
             main.Show();
@@ -402,6 +411,16 @@ namespace MdViewer
 
         private static void InitVendorAndAssets()
         {
+            bool vendorCacheHit = false;
+            try
+            {
+                string vendorMarker = Path.Combine(CacheDir, "vendor", "version.txt");
+                vendorCacheHit = File.Exists(vendorMarker)
+                    && string.Equals(File.ReadAllText(vendorMarker).Trim(), VendorAssets.Version, StringComparison.Ordinal)
+                    && VendorAssets.IsUsable(Path.Combine(CacheDir, "vendor"));
+            }
+            catch (Exception) { }
+
             try
             {
                 // VendorAssets.Ensure 内部已完成 IsUsable 校验，非空即可用，无需二次 8 次 File.Exists。
@@ -416,6 +435,18 @@ namespace MdViewer
                 _vendorReady = false;
                 Log.Error("释放第三方渲染库失败", ex);
             }
+            StartupPerf.Mark("VendorChecked");
+
+            bool assetsCacheHit = false;
+            try
+            {
+                string assetsDir = Path.Combine(CacheDir, "assets");
+                string assetsMarker = Path.Combine(assetsDir, "version.txt");
+                assetsCacheHit = File.Exists(assetsMarker)
+                    && string.Equals(File.ReadAllText(assetsMarker).Trim(), Assets.AssetsVersion, StringComparison.Ordinal)
+                    && Assets.IsExternalUsable(assetsDir);
+            }
+            catch (Exception) { }
 
             try
             {
@@ -429,6 +460,10 @@ namespace MdViewer
                 _assetsReady = false;
                 Log.Error("释放页面静态资源失败，将回退内联模式", ex);
             }
+            StartupPerf.Mark("ExtAssetsChecked");
+            Log.Info("启动静态资源检查：vendorCacheHit=" + vendorCacheHit
+                + ", assetsCacheHit=" + assetsCacheHit + ", assetsVersion=" + Assets.AssetsVersion
+                + ", vendorReady=" + _vendorReady + ", assetsReady=" + _assetsReady);
 
             StartupPerf.Mark("AssetsReady");
         }
@@ -443,6 +478,7 @@ namespace MdViewer
             {
                 Log.Error("后台预读标注失败", ex);
             }
+            StartupPerf.Mark("NotesReady");
         }
 
         private static void StartPreloadMarkdownIfApplicable(string rawPath)
@@ -471,6 +507,7 @@ namespace MdViewer
                 {
                     try
                     {
+                        StartupPerf.Mark("PreloadReadStart");
                         if (!File.Exists(full)) return null;
                         string text = TextLoader.ReadAllText(full);
                         RenderedMarkdown rendered = MarkdownRenderer.Render(text, false, tocMaxLevel);
@@ -490,6 +527,7 @@ namespace MdViewer
                             try
                             {
                                 await AssetsInitTask.ConfigureAwait(false);
+                                StartupPerf.Mark("HtmlBuildStart");
                                 string dir = Path.GetDirectoryName(full) ?? DataDir;
                                 const string docHost = "md-doc.local";
                                 const string docId = "1";
@@ -748,6 +786,33 @@ namespace MdViewer
                 var brush = new SolidColorBrush(ParseColor(pair.Value));
                 brush.Freeze();
                 Current.Resources[pair.Key] = brush;
+            }
+        }
+
+        private static bool _lazyStylesLoaded;
+
+        /// <summary>
+        /// 合并首屏不使用的控件样式（ComboBox / CheckBox / Slider / MenuItem 子项 / DataGrid 等），
+        /// 把 Styles.xaml 的 BAML 解析从启动关键路径挪到首帧之后。幂等，可安全重复调用。
+        /// </summary>
+        public static void EnsureLazyStyles()
+        {
+            if (_lazyStylesLoaded) return;
+            _lazyStylesLoaded = true;
+            try
+            {
+                var app = Current ?? Application.Current;
+                if (app == null) { _lazyStylesLoaded = false; return; }
+                var dict = new ResourceDictionary
+                {
+                    Source = new Uri("pack://application:,,,/MdViewer;component/StylesLazy.xaml", UriKind.Absolute)
+                };
+                app.Resources.MergedDictionaries.Add(dict);
+            }
+            catch (Exception ex)
+            {
+                _lazyStylesLoaded = false;
+                Log.Error("加载延迟样式失败", ex);
             }
         }
 

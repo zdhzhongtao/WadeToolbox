@@ -93,6 +93,7 @@ namespace MdViewer
             _editDirty = dirty;
 
             _doc = MarkdownRenderer.Render(_currentText, true);
+            HideLoadingSkeleton();
             UncloakWindow();
             WelcomePanel.Visibility = Visibility.Collapsed;
             FallbackPanel.Visibility = Visibility.Collapsed;

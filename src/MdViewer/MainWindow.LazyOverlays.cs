@@ -1,6 +1,7 @@
 using System;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 
 namespace MdViewer
 {
@@ -63,6 +64,36 @@ namespace MdViewer
         private Border WelcomeRecentBox;
         private TextBlock WelcomeRecentHint;
         private ListBox WelcomeRecentList;
+
+        // ── 搜索条（首次查找时从 FindBarTemplate 实例化） ──
+        private Border FindBar;
+        private TextBox FindBox;
+        private ToggleButton FindCaseToggle;
+        private TextBlock FindLabel;
+        private StackPanel FindReplaceRow;
+        private TextBox ReplaceBox;
+
+        // ── 文件树面板 / 笔记面板（首次切到对应页签时实例化） ──
+        private DockPanel FolderPanel;
+        private TextBox FolderSearchBox;
+        private ListBox FolderSearchList;
+        private TreeView FileTree;
+        private StackPanel FolderEmptyHint;
+        private Button PickFolderButton;
+
+        private Grid NotesPanel;
+        private ListBox BookmarkList;
+        private ListBox AnnotationList;
+        private TextBlock BookmarkEmpty;
+        private TextBlock AnnotationEmpty;
+        private RadioButton NoteScopeCurrent;
+        private RadioButton NoteScopeAll;
+
+        // ── 降级面板 / 忙等提示（首次需要时实例化） ──
+        private TextBlock FallbackReason;
+        private Button WebViewDownloadButton;
+        private TextBox PlainText;
+        private TextBlock BusyText;
 
         private T LoadTemplate<T>(string key) where T : FrameworkElement
         {
@@ -208,6 +239,95 @@ namespace MdViewer
             WelcomeRecentHint = FindChild<TextBlock>(content, "WelcomeRecentHint");
             WelcomeRecentList = FindChild<ListBox>(content, "WelcomeRecentList");
             return WelcomeRecentList != null;
+        }
+
+        private bool EnsureFindBar()
+        {
+            if (FindBar != null) return true;
+            if (FindBarHost == null) return false;
+
+            var content = LoadTemplate<StackPanel>("FindBarTemplate");
+            if (content == null) return false;
+            FindBarHost.Child = content;
+
+            FindBar = FindBarHost;
+            FindBox = FindChild<TextBox>(content, "FindBox");
+            FindCaseToggle = FindChild<ToggleButton>(content, "FindCaseToggle");
+            FindLabel = FindChild<TextBlock>(content, "FindLabel");
+            FindReplaceRow = FindChild<StackPanel>(content, "FindReplaceRow");
+            ReplaceBox = FindChild<TextBox>(content, "ReplaceBox");
+            return FindBox != null;
+        }
+
+        private bool EnsureFolderPanel()
+        {
+            if (FolderPanel != null) return true;
+            if (FolderPanelHost == null) return false;
+
+            var content = LoadTemplate<DockPanel>("FolderPanelTemplate");
+            if (content == null) return false;
+            FolderPanelHost.Child = content;
+            FolderPanel = content;
+
+            FolderSearchBox = FindChild<TextBox>(content, "FolderSearchBox");
+            FolderSearchList = FindChild<ListBox>(content, "FolderSearchList");
+            FileTree = FindChild<TreeView>(content, "FileTree");
+            FolderEmptyHint = FindChild<StackPanel>(content, "FolderEmptyHint");
+            PickFolderButton = FindChild<Button>(content, "PickFolderButton");
+
+            if (FileTree != null)
+            {
+                FileTree.ItemsSource = _folderRoots;
+                FileTree.AddHandler(TreeViewItem.ExpandedEvent, new RoutedEventHandler(FileTree_Expanded));
+            }
+            UpdateFolderHint();
+            return FolderPanel != null;
+        }
+
+        private bool EnsureNotesPanel()
+        {
+            if (NotesPanel != null) return true;
+            if (NotesPanelHost == null) return false;
+
+            var content = LoadTemplate<Grid>("NotesPanelTemplate");
+            if (content == null) return false;
+            NotesPanelHost.Child = content;
+            NotesPanel = content;
+
+            BookmarkList = FindChild<ListBox>(content, "BookmarkList");
+            AnnotationList = FindChild<ListBox>(content, "AnnotationList");
+            BookmarkEmpty = FindChild<TextBlock>(content, "BookmarkEmpty");
+            AnnotationEmpty = FindChild<TextBlock>(content, "AnnotationEmpty");
+            NoteScopeCurrent = FindChild<RadioButton>(content, "NoteScopeCurrent");
+            NoteScopeAll = FindChild<RadioButton>(content, "NoteScopeAll");
+            return NotesPanel != null;
+        }
+
+        private bool EnsureFallbackPanel()
+        {
+            if (FallbackPanel == null) return false;
+            if (FallbackPanel.Child != null) return true;
+
+            var content = LoadTemplate<DockPanel>("FallbackPanelTemplate");
+            if (content == null) return false;
+            FallbackPanel.Child = content;
+
+            FallbackReason = FindChild<TextBlock>(content, "FallbackReason");
+            WebViewDownloadButton = FindChild<Button>(content, "WebViewDownloadButton");
+            PlainText = FindChild<TextBox>(content, "PlainText");
+            return true;
+        }
+
+        private bool EnsureBusyPanel()
+        {
+            if (BusyPanel == null) return false;
+            if (BusyPanel.Child != null) return true;
+
+            var content = LoadTemplate<StackPanel>("BusyPanelTemplate");
+            if (content == null) return false;
+            BusyPanel.Child = content;
+            BusyText = FindChild<TextBlock>(content, "BusyText");
+            return true;
         }
     }
 }

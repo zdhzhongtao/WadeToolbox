@@ -40,6 +40,15 @@ namespace MdViewer
             }
         }
 
+        /// <summary>是否仍处于启动打点窗口（已 Begin 且未 Flush）。</summary>
+        public static bool IsActive
+        {
+            get
+            {
+                lock (Gate) return _sw != null && !_flushed;
+            }
+        }
+
         public static void Mark(string stage)
         {
             if (string.IsNullOrEmpty(stage)) return;

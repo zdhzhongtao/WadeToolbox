@@ -100,14 +100,8 @@ namespace MdViewer
                 ReloadFolderTree();
             };
 
-            if (FileTree != null)
-            {
-                FileTree.ItemsSource = _folderRoots;
-                // TreeView 自己没有 Expanded 事件，得挂在 TreeViewItem 的路由事件上
-                FileTree.AddHandler(TreeViewItem.ExpandedEvent,
-                    new RoutedEventHandler(FileTree_Expanded));
-            }
-            UpdateFolderHint();
+            // 文件树面板本身按需从 FolderPanelTemplate 实例化（见 EnsureFolderPanel）。
+            if (FolderPanel != null) UpdateFolderHint();
         }
 
         private void UpdateFolderHint()
@@ -609,12 +603,15 @@ namespace MdViewer
             if (!string.IsNullOrEmpty(query) && _webReady)
             {
                 await Task.Delay(260);
-                FindBar.Visibility = Visibility.Visible;
-                FindReplaceRow.Visibility = Visibility.Collapsed;
-                _suppressFind = true;
-                FindBox.Text = query;
-                _suppressFind = false;
-                StartFind();
+                if (EnsureFindBar())
+                {
+                    FindBar.Visibility = Visibility.Visible;
+                    FindReplaceRow.Visibility = Visibility.Collapsed;
+                    _suppressFind = true;
+                    FindBox.Text = query;
+                    _suppressFind = false;
+                    StartFind();
+                }
             }
         }
 

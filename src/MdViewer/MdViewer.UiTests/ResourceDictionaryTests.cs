@@ -37,6 +37,7 @@ namespace MdViewer.UiTests
                     // 只创建一个 App：WPF 一个进程只能有一个 Application。
                     var app = new MdViewer.App();
                     app.InitializeComponent();
+                    MdViewer.App.EnsureLazyStyles();
 
                     dataDirIsolated = string.Equals(
                         Path.GetFullPath(MdViewer.App.DataDir),
@@ -57,8 +58,18 @@ namespace MdViewer.UiTests
 
                     var window = new MdViewer.MainWindow(null);
 
+                    Func<string, object> ensure = (name) => typeof(MdViewer.MainWindow)
+                        .GetMethod(name, BindingFlags.NonPublic | BindingFlags.Instance).Invoke(window, null);
+                    Func<string, object> field = (name) => typeof(MdViewer.MainWindow)
+                        .GetField(name, BindingFlags.NonPublic | BindingFlags.Instance).GetValue(window);
+                    ensure("EnsureMainMenuBuilt");
+                    ensure("EnsureFindBar");
+                    ensure("EnsureFolderPanel");
+                    ensure("EnsureNotesPanel");
+                    ensure("EnsureFallbackPanel");
+
                     // 多行输入框（批注弹窗、纯文本降级页）的内容区必须撑满整个框，不能沿用单行输入框的垂直居中
-                    var multiBox = window.FindName("PlainText") as System.Windows.Controls.TextBox;
+                    var multiBox = field("PlainText") as System.Windows.Controls.TextBox;
                     if (multiBox != null) multiBox.ApplyTemplate();
                     var multiHost = multiBox?.Template?.FindName("PART_ContentHost", multiBox)
                         as System.Windows.Controls.ScrollViewer;
@@ -100,25 +111,25 @@ namespace MdViewer.UiTests
                         && window.FindName("SaveButton") != null
                         && window.FindName("DiscardButton") != null
                         && window.FindName("ModeStatusButton") != null
-                        && window.FindName("FolderSearchBox") != null
-                        && window.FindName("FolderSearchList") != null
+                        && field("FolderSearchBox") != null
+                        && field("FolderSearchList") != null
                         && window.FindName("WindowOuterBorder") != null
-                        && window.FindName("InsertTocMenuItem") != null
-                        && window.FindName("FocusReadingMenuItem") != null
+                        && field("InsertTocMenuItem") != null
+                        && field("FocusReadingMenuItem") != null
                         && window.FindName("ThemeQuickButton") != null
                         && window.FindName("SpeakStatusButton") != null
-                        && window.FindName("FindReplaceRow") != null
-                        && window.FindName("ReplaceBox") != null
-                        && window.FindName("AutoScrollOffMenuItem") != null
-                        && window.FindName("AutoScroll1MenuItem") != null
-                        && window.FindName("AutoScroll2MenuItem") != null
-                        && window.FindName("AutoScroll3MenuItem") != null
-                        && window.FindName("TemplateMenu") is System.Windows.Controls.MenuItem templateMenu
+                        && field("FindReplaceRow") != null
+                        && field("ReplaceBox") != null
+                        && field("AutoScrollOffMenuItem") != null
+                        && field("AutoScroll1MenuItem") != null
+                        && field("AutoScroll2MenuItem") != null
+                        && field("AutoScroll3MenuItem") != null
+                        && field("TemplateMenu") is System.Windows.Controls.MenuItem templateMenu
                         && templateMenu.Items.Count >= 5;
 
                     MethodInfo showFind = typeof(MdViewer.MainWindow).GetMethod(
                         "ShowFindBar", BindingFlags.NonPublic | BindingFlags.Instance);
-                    var replaceRow = window.FindName("FindReplaceRow") as System.Windows.FrameworkElement;
+                    var replaceRow = field("FindReplaceRow") as System.Windows.FrameworkElement;
                     showFind.Invoke(window, new object[] { true });
                     findReplaceWorks = replaceRow != null
                         && replaceRow.Visibility == System.Windows.Visibility.Visible;

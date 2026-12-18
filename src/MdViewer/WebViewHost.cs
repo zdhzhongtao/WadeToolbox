@@ -54,6 +54,7 @@ namespace MdViewer
         public static async Task<CoreWebView2Environment> PrewarmEnvironmentAsync(
             string userDataFolder, string browserArgs)
         {
+            StartupPerf.Mark("EnvRequest");
             var options = new CoreWebView2EnvironmentOptions(browserArgs);
             CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(
                 null, userDataFolder, options);
@@ -62,16 +63,20 @@ namespace MdViewer
         }
 
         /// <summary>
-        /// 直接在主窗口真实宿主 HWND 上创建 CoreWebView2Controller：
-        /// 配合 DWMWA_CLOAK 原子解隐，消除离屏重挂 HWND 导致的闪烁、重排与 Chromium 后台节流。
+        /// 第一次需要渲染时创建 CoreWebView2Controller：
+        /// 若 Surface 当前处于隐藏态（首屏原生预览期间），先在隐藏停靠窗口上后台启动并完成首帧渲染，
+        /// 待 firstPaint 后切显 Surface 时把控制器挂到主窗口宿主 HWND。
         /// </summary>
         public async Task<CoreWebView2> EnsureAsync(
             string userDataFolder,
             string browserArgs,
             Task<CoreWebView2Environment> prewarmedEnvTask = null,
-            Color? fallbackBackground = null)
+            Color? fallbackBackground = null,
+            int initialWidth = 1000,
+            int initialHeight = 700)
         {
             if (IsReady) return View.CoreWebView2;
+            StartupPerf.Mark("EnsureStart");
 
             CoreWebView2Environment env = null;
             if (prewarmedEnvTask != null)
@@ -86,24 +91,34 @@ namespace MdViewer
 
             if (env == null)
             {
+                StartupPerf.Mark("EnvFallback");
                 var options = new CoreWebView2EnvironmentOptions(browserArgs);
                 env = await CoreWebView2Environment.CreateAsync(null, userDataFolder, options);
             }
-
-            if (View.HostHwnd == IntPtr.Zero)
-            {
-                if (View.Visibility != System.Windows.Visibility.Visible)
-                    View.Visibility = System.Windows.Visibility.Visible;
-                View.UpdateLayout();
-            }
+            StartupPerf.Mark("EnvObtained");
 
             IntPtr targetHwnd = View.HostHwnd;
+            IntPtr parkingHwnd = IntPtr.Zero;
             if (targetHwnd == IntPtr.Zero)
-                throw new InvalidOperationException("WebView2 宿主窗口句柄尚未就绪。");
+            {
+                if (View.Visibility == System.Windows.Visibility.Visible)
+                {
+                    View.UpdateLayout();
+                    targetHwnd = View.HostHwnd;
+                }
+                if (targetHwnd == IntPtr.Zero)
+                {
+                    parkingHwnd = WebViewSurface.CreateParkingWindow(initialWidth, initialHeight);
+                    if (parkingHwnd == IntPtr.Zero)
+                        throw new InvalidOperationException("无法创建 WebView2 停靠窗口。");
+                    targetHwnd = parkingHwnd;
+                }
+            }
 
             CoreWebView2Controller controller = null;
             try
             {
+                StartupPerf.Mark("CtlCreateStart");
                 // 若用户刚关闭旧实例后在 1 秒内再次双击文档，旧 msedgewebview2 进程可能仍在释放目录锁
                 // 导致首次 CreateCoreWebView2ControllerAsync 抛 E_ABORT；短暂退避重试一次即可无缝恢复。
                 for (int attempt = 0; attempt < 2; attempt++)
@@ -115,25 +130,42 @@ namespace MdViewer
                     }
                     catch (System.Runtime.InteropServices.COMException) when (attempt == 0)
                     {
+                        StartupPerf.Mark("CtlRetry");
                         await Task.Delay(350);
                         if (_disposed) return null;
                     }
                 }
-                if (controller == null) return null;
+                if (controller == null)
+                {
+                    if (parkingHwnd != IntPtr.Zero) WebViewSurface.DestroyParkingWindow(parkingHwnd);
+                    return null;
+                }
 
                 if (fallbackBackground.HasValue)
                 {
                     try { controller.DefaultBackgroundColor = fallbackBackground.Value; }
                     catch (Exception) { }
                 }
+                if (parkingHwnd != IntPtr.Zero)
+                {
+                    try
+                    {
+                        controller.Bounds = new Rectangle(0, 0, Math.Max(320, initialWidth), Math.Max(240, initialHeight));
+                        // 停靠窗口本身未加 WS_VISIBLE，IsVisible=true 不会露到屏幕上，
+                        // 同时避免 Chromium 把渲染器当成不可见标签页节流。
+                        controller.IsVisible = true;
+                    }
+                    catch (Exception) { }
+                }
                 StartupPerf.Mark("ControllerReady");
-                View.AttachController(controller);
+                View.AttachController(controller, parkingHwnd);
                 return View.CoreWebView2;
             }
             catch
             {
                 try { controller?.Close(); }
                 catch (Exception) { }
+                if (parkingHwnd != IntPtr.Zero) WebViewSurface.DestroyParkingWindow(parkingHwnd);
                 throw;
             }
         }

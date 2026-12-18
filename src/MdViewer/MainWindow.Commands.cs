@@ -210,6 +210,7 @@ namespace MdViewer
 
         private void ShowFindBar(bool replace = false)
         {
+            if (!EnsureFindBar()) return;
             FindBar.Visibility = Visibility.Visible;
             FindReplaceRow.Visibility = replace ? Visibility.Visible : Visibility.Collapsed;
             _replaceCursor = 0;
@@ -227,6 +228,7 @@ namespace MdViewer
 
         private void HideFindBar()
         {
+            if (FindBar == null) return;
             FindBar.Visibility = Visibility.Collapsed;
             FindReplaceRow.Visibility = Visibility.Collapsed;
             _findTimer.Stop();
@@ -244,7 +246,7 @@ namespace MdViewer
         {
             if (!_webReady || !_web.IsReady) return;
             try { _web.Core.Find.Stop(); } catch (Exception ex) { Log.Error("结束查找失败", ex); }
-            FindLabel.Text = "0/0";
+            if (FindLabel != null) FindLabel.Text = "0/0";
         }
 
         private void FindBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -281,7 +283,7 @@ namespace MdViewer
 
         private async void StartFind()
         {
-            if (!_webReady || !_web.IsReady) return;
+            if (!_webReady || !_web.IsReady || FindBox == null) return;
 
             string term = FindBox.Text ?? string.Empty;
             var find = _web.Core.Find;
@@ -310,7 +312,7 @@ namespace MdViewer
 
         private void UpdateFindLabel()
         {
-            if (!_webReady || !_web.IsReady) return;
+            if (!_webReady || !_web.IsReady || FindLabel == null) return;
             try
             {
                 var find = _web.Core.Find;

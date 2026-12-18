@@ -17,6 +17,8 @@ namespace MdViewer
         private const int WS_CHILD = 0x40000000;
         private const int WS_VISIBLE = 0x10000000;
         private const int WS_CLIPCHILDREN = 0x02000000;
+        private const uint WS_POPUP = 0x80000000;
+        private const uint WS_EX_TOOLWINDOW = 0x00000080;
         private const int WM_ERASEBKGND = 0x0014;
 
         [StructLayout(LayoutKind.Sequential)]
@@ -59,6 +61,7 @@ namespace MdViewer
         private static extern bool DeleteObject(IntPtr hObject);
 
         private IntPtr _hostHwnd;
+        private IntPtr _parkingHwnd;
         private CoreWebView2Controller _controller;
         private Color _backgroundColor = Color.White;
         private Window _parentWindow;
@@ -79,10 +82,42 @@ namespace MdViewer
 
         public CoreWebView2 CoreWebView2 => _controllerClosed ? null : _controller?.CoreWebView2;
 
-        internal void AttachController(CoreWebView2Controller controller)
+        /// <summary>创建一个隐藏的离屏停靠窗口，供首屏原生预览期间提前启动并渲染 CoreWebView2Controller。</summary>
+        internal static IntPtr CreateParkingWindow(int width = 1000, int height = 700)
+        {
+            int w = Math.Max(320, width);
+            int h = Math.Max(240, height);
+            return CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                "STATIC",
+                string.Empty,
+                WS_POPUP | WS_CLIPCHILDREN,
+                -32000,
+                -32000,
+                w,
+                h,
+                IntPtr.Zero,
+                IntPtr.Zero,
+                IntPtr.Zero,
+                IntPtr.Zero);
+        }
+
+        internal static void DestroyParkingWindow(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            try { DestroyWindow(hwnd); }
+            catch (Exception) { }
+        }
+
+        /// <summary>
+        /// 接管已创建的 CoreWebView2Controller。若宿主 HWND 尚未建好（首屏原生预览阶段），
+        /// 先挂在隐藏停靠窗口上后台渲染；待 Surface 可见并触发 BuildWindowCore 时再挂到主窗口。
+        /// </summary>
+        internal void AttachController(CoreWebView2Controller controller, IntPtr parkingHwnd = default(IntPtr))
         {
             if (controller == null) throw new ArgumentNullException(nameof(controller));
             _controller = controller;
+            _parkingHwnd = parkingHwnd;
             _controllerClosed = false;
 
             try { _controller.DefaultBackgroundColor = _backgroundColor; }
@@ -90,15 +125,27 @@ namespace MdViewer
 
             if (_hostHwnd != IntPtr.Zero)
             {
-                try
+                ReparentToHost();
+            }
+        }
+
+        private void ReparentToHost()
+        {
+            if (_controller == null || _controllerClosed || _hostHwnd == IntPtr.Zero) return;
+            try
+            {
+                _controller.ParentWindow = _hostHwnd;
+                if (_parkingHwnd != IntPtr.Zero)
                 {
-                    _controller.IsVisible = IsVisible;
-                    SyncControllerBounds();
+                    DestroyParkingWindow(_parkingHwnd);
+                    _parkingHwnd = IntPtr.Zero;
                 }
-                catch (Exception ex)
-                {
-                    Log.Error("同步 WebView2 控制器尺寸失败", ex);
-                }
+                _controller.IsVisible = IsVisible;
+                SyncControllerBounds();
+            }
+            catch (Exception ex)
+            {
+                Log.Error("挂载 WebView2 控制器到主窗口失败", ex);
             }
         }
 
@@ -132,6 +179,11 @@ namespace MdViewer
                 catch (Exception ex) { Log.Error("释放 WebView2 控制器失败", ex); }
                 _controller = null;
             }
+            if (_parkingHwnd != IntPtr.Zero)
+            {
+                DestroyParkingWindow(_parkingHwnd);
+                _parkingHwnd = IntPtr.Zero;
+            }
         }
 
         protected override HandleRef BuildWindowCore(HandleRef hwndParent)
@@ -151,6 +203,11 @@ namespace MdViewer
                 IntPtr.Zero,
                 IntPtr.Zero,
                 IntPtr.Zero);
+
+            if (_controller != null && !_controllerClosed)
+            {
+                ReparentToHost();
+            }
 
             return new HandleRef(this, _hostHwnd);
         }

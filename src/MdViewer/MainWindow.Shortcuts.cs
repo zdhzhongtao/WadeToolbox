@@ -138,7 +138,7 @@ namespace MdViewer
                     return true;
                 case "escape":
                     if (CloseOpenAuxPopups()) return true;
-                    if (FindBar.Visibility == Visibility.Visible)
+                    if (FindBar != null && FindBar.Visibility == Visibility.Visible)
                     {
                         HideFindBar();
                         return true;

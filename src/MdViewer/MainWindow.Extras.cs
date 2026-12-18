@@ -36,9 +36,9 @@ namespace MdViewer
         {
             if (AutoScrollOffMenuItem == null) return;
             AutoScrollOffMenuItem.IsChecked = _autoScrollSpeed == 0;
-            AutoScroll1MenuItem.IsChecked = _autoScrollSpeed == 1;
-            AutoScroll2MenuItem.IsChecked = _autoScrollSpeed == 2;
-            AutoScroll3MenuItem.IsChecked = _autoScrollSpeed == 3;
+            if (AutoScroll1MenuItem != null) AutoScroll1MenuItem.IsChecked = _autoScrollSpeed == 1;
+            if (AutoScroll2MenuItem != null) AutoScroll2MenuItem.IsChecked = _autoScrollSpeed == 2;
+            if (AutoScroll3MenuItem != null) AutoScroll3MenuItem.IsChecked = _autoScrollSpeed == 3;
         }
 
         /// <summary>页面因为滚到底或用户自己滚动而停下；只同步 UI，不再往页面发指令。</summary>

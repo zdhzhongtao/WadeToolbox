@@ -107,7 +107,7 @@ namespace MdViewer
 
             // 等 400ms 预览防抖把新 DOM 渲染出来，再让 WebView2 Find 重新计数/高亮。
             await Task.Delay(650);
-            if (FindBar.Visibility == Visibility.Visible && !string.IsNullOrEmpty(FindBox.Text))
+            if (FindBar != null && FindBar.Visibility == Visibility.Visible && FindBox != null && !string.IsNullOrEmpty(FindBox.Text))
                 StartFind();
         }
 

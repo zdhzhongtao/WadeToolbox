@@ -38,6 +38,51 @@
     var readySent = false;
     var docGen = 0;
 
+    // 首屏打点（自导航开始计，单位 ms）：通过 perf/perfReport 消息写进宿主 app.log 的「启动耗时」诊断。
+    function perfNow() {
+        return (window.performance && typeof window.performance.now === 'function')
+            ? Math.round(window.performance.now()) : 0;
+    }
+    var perfReport = { script: perfNow() };
+    var perfReported = false;
+    function perfCollectResources() {
+        try {
+            if (!window.performance) return;
+            if (typeof window.performance.getEntriesByType === 'function') {
+                var nav = window.performance.getEntriesByType('navigation')[0];
+                if (nav) {
+                    perfReport.nav = {
+                        resp: Math.round(nav.responseStart || 0),
+                        domInteractive: Math.round(nav.domInteractive || 0),
+                        dclStart: Math.round(nav.domContentLoadedEventStart || 0),
+                        loadEnd: Math.round(nav.loadEventEnd || 0),
+                        html: Math.round(nav.decodedBodySize || 0)
+                    };
+                }
+                var res = window.performance.getEntriesByType('resource');
+                var items = [];
+                for (var i = 0; i < res.length && i < 8; i++) {
+                    var nm = String(res[i].name || '').split('/').pop().split('?')[0];
+                    items.push({
+                        n: nm,
+                        s: Math.round(res[i].startTime || 0),
+                        d: Math.round(res[i].duration || 0),
+                        rs: Math.round(res[i].responseStart || 0),
+                        sz: Math.round(res[i].decodedBodySize || 0)
+                    });
+                }
+                perfReport.res = items;
+            }
+        } catch (e) { }
+    }
+    function perfSendReport() {
+        if (perfReported) return;
+        perfReported = true;
+        perfCollectResources();
+        post('perfReport', JSON.stringify(perfReport));
+    }
+    post('perf', 'script');
+
     // ───────────────────────── 动态按需加载 vendor（分屏新增公式/图表/代码用） ─────────────────────────
 
     var loadedVendorScripts = {};
@@ -3107,6 +3152,9 @@
         var fire = function () {
             if (done) return;
             done = true;
+            perfReport.raf = perfNow();
+            perfSendReport();
+            post('perf', 'raf');
             notifyFirstPaint();
         };
         // 双 rAF 确保 Chromium 合成器已把第 1 帧提交到 DirectComposition，
@@ -3122,6 +3170,11 @@
     function notifyReady() {
         if (readySent) return;
         readySent = true;
+        if (!perfReported) {
+            perfReport.ready = perfNow();
+            perfSendReport();
+            post('perf', 'ready');
+        }
         notifyFirstPaint();
         post('ready', {
             title: document.title,
@@ -3231,6 +3284,8 @@
 
     document.addEventListener('DOMContentLoaded', function () {
         var initGen = docGen;
+        perfReport.dcl = perfNow();
+        post('perf', 'dcl');
         bindRootDelegation();
         if (!exporting) {
             makeBar();
@@ -3259,6 +3314,8 @@
         markFailedImages();
         setupLightbox();
         initIr();
+        perfReport.init = perfNow();
+        post('perf', 'init');
 
         // 标注 / 朗读 / 气泡只在阅读器里启用（导出的 HTML 没有宿主，用不上）
         if (!exporting) {

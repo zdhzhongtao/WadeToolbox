@@ -118,7 +118,7 @@ namespace MdViewer
                 Toolbar.Visibility = Visibility.Collapsed;
                 TabBar.Visibility = Visibility.Collapsed;
                 StatusBar.Visibility = Visibility.Collapsed;
-                if (FindBar.Visibility == Visibility.Visible) HideFindBar();
+                if (FindBar != null && FindBar.Visibility == Visibility.Visible) HideFindBar();
                 TocPanel.Visibility = Visibility.Collapsed;
                 TocColumn.Width = new GridLength(0);
                 TocColumn.MinWidth = 0;

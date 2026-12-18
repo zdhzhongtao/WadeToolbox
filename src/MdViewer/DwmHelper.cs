@@ -18,6 +18,7 @@ namespace MdViewer
     {
         private const int DWMWA_NCRENDERING_POLICY = 2;
         private const int DWMNCRP_ENABLED = 2;
+        private const int DWMWA_CLOAK = 13;
         private const int DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1 = 19;
         private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
         private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
@@ -38,6 +39,28 @@ namespace MdViewer
 
         [DllImport("dwmapi.dll", PreserveSig = true)]
         private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS pMarInset);
+
+        /// <summary>
+        /// Windows 10/11 DWM 原子隐显（DWMWA_CLOAK）：
+        /// 启动期间保持窗口处于正常前台尺寸与渲染优先级（Chromium 不被节流、不需离屏重挂 HWND），
+        /// 仅在 DWM 合成层暂不呈现；待 WebView2 首帧真正提交后一次解隐，彻底杜绝白屏、闪烁与二次重绘。
+        /// </summary>
+        public static bool SetCloaked(Window window, bool cloaked)
+        {
+            if (window == null) return false;
+            IntPtr hwnd = new WindowInteropHelper(window).Handle;
+            if (hwnd == IntPtr.Zero) return false;
+
+            int value = cloaked ? 1 : 0;
+            try
+            {
+                return DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, ref value, sizeof(int)) == 0;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
 
         public static void ApplyDarkTitleBar(Window window, bool dark)
         {

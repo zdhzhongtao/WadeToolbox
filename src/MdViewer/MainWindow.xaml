@@ -1159,11 +1159,7 @@
                           ResizeBehavior="CurrentAndNext" DragCompleted="TocSplitter_DragCompleted" />
 
             <Grid x:Name="ContentGrid" Grid.Column="1" Background="{DynamicResource ThemeCardBg}">
-                <local:WebViewSurface x:Name="View" Visibility="Collapsed" />
-
-                <!-- 冷启动首屏原生预览容器（按需填入轻量 ScrollViewer，零 FlowDocument 启动开销） -->
-                <Border x:Name="FastPreviewHost" Visibility="Collapsed"
-                        Background="{DynamicResource ThemeCardBg}" />
+                <local:WebViewSurface x:Name="View" />
 
                 <!-- 欢迎 / 起始页（按需加载 WelcomePanelTemplate，双击文档启动时不实例化） -->
                 <Border x:Name="WelcomePanel" Background="{DynamicResource ThemeCardBg}"

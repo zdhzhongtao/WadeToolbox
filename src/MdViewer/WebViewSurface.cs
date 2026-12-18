@@ -8,17 +8,16 @@ using Microsoft.Web.WebView2.Core;
 namespace MdViewer
 {
     /// <summary>
-    /// 轻量原生 HwndHost 宿主：直接托管 CoreWebView2Controller，支持在主窗口创建前
-    /// 于隐藏停靠窗口上提前启动 Chromium（msedgewebview2.exe），窗口就绪或首帧绘制后
-    /// 通过 ParentWindow 零拷贝无缝挂载到主窗口，同时避免启动路径加载 WebView2.Wpf 程序集。
+    /// 轻量原生 HwndHost 宿主：直接托管 CoreWebView2Controller，
+    /// 拦截 WM_ERASEBKGND 用当前主题背景色自绘，消除 Win32 STATIC 灰白闪屏，
+    /// 同时避免启动路径加载 Microsoft.Web.WebView2.Wpf.dll。
     /// </summary>
     public sealed class WebViewSurface : HwndHost
     {
         private const int WS_CHILD = 0x40000000;
         private const int WS_VISIBLE = 0x10000000;
         private const int WS_CLIPCHILDREN = 0x02000000;
-        private const uint WS_POPUP = 0x80000000;
-        private const uint WS_EX_TOOLWINDOW = 0x00000080;
+        private const int WM_ERASEBKGND = 0x0014;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct NativeRect
@@ -50,10 +49,18 @@ namespace MdViewer
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool GetClientRect(IntPtr hWnd, out NativeRect lpRect);
 
+        [DllImport("user32.dll")]
+        private static extern int FillRect(IntPtr hDC, ref NativeRect lprc, IntPtr hbr);
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr CreateSolidBrush(uint crColor);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteObject(IntPtr hObject);
+
         private IntPtr _hostHwnd;
-        private IntPtr _parkingHwnd;
         private CoreWebView2Controller _controller;
-        private Color? _backgroundColor;
+        private Color _backgroundColor = Color.White;
         private Window _parentWindow;
         private bool _controllerClosed;
 
@@ -72,53 +79,26 @@ namespace MdViewer
 
         public CoreWebView2 CoreWebView2 => _controllerClosed ? null : _controller?.CoreWebView2;
 
-        /// <summary>创建一个隐藏的离屏停靠窗口，供启动早期预热 CoreWebView2Controller。</summary>
-        internal static IntPtr CreateParkingWindow(int width = 1000, int height = 700)
-        {
-            int w = Math.Max(320, width);
-            int h = Math.Max(240, height);
-            return CreateWindowExW(
-                WS_EX_TOOLWINDOW,
-                "STATIC",
-                string.Empty,
-                WS_POPUP | WS_CLIPCHILDREN,
-                -32000,
-                -32000,
-                w,
-                h,
-                IntPtr.Zero,
-                IntPtr.Zero,
-                IntPtr.Zero,
-                IntPtr.Zero);
-        }
-
-        internal static void DestroyParkingWindow(IntPtr hwnd)
-        {
-            if (hwnd == IntPtr.Zero) return;
-            try { DestroyWindow(hwnd); }
-            catch (Exception) { }
-        }
-
-        /// <summary>
-        /// 接管已创建的 CoreWebView2Controller。若当前宿主 HWND 尚未建好（例如处于隐藏态展示首屏原生预览），
-        /// 则暂留停靠窗口继续后台渲染；待 Surface 可见并触发 BuildWindowCore 时立即原子重挂父窗口。
-        /// </summary>
-        internal void AttachController(CoreWebView2Controller controller, IntPtr parkingHwnd)
+        internal void AttachController(CoreWebView2Controller controller)
         {
             if (controller == null) throw new ArgumentNullException(nameof(controller));
             _controller = controller;
-            _parkingHwnd = parkingHwnd;
             _controllerClosed = false;
 
-            if (_backgroundColor.HasValue)
-            {
-                try { _controller.DefaultBackgroundColor = _backgroundColor.Value; }
-                catch (Exception) { }
-            }
+            try { _controller.DefaultBackgroundColor = _backgroundColor; }
+            catch (Exception) { }
 
             if (_hostHwnd != IntPtr.Zero)
             {
-                ReparentToHost();
+                try
+                {
+                    _controller.IsVisible = IsVisible;
+                    SyncControllerBounds();
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("同步 WebView2 控制器尺寸失败", ex);
+                }
             }
         }
 
@@ -152,11 +132,6 @@ namespace MdViewer
                 catch (Exception ex) { Log.Error("释放 WebView2 控制器失败", ex); }
                 _controller = null;
             }
-            if (_parkingHwnd != IntPtr.Zero)
-            {
-                DestroyParkingWindow(_parkingHwnd);
-                _parkingHwnd = IntPtr.Zero;
-            }
         }
 
         protected override HandleRef BuildWindowCore(HandleRef hwndParent)
@@ -177,11 +152,6 @@ namespace MdViewer
                 IntPtr.Zero,
                 IntPtr.Zero);
 
-            if (_controller != null && !_controllerClosed)
-            {
-                ReparentToHost();
-            }
-
             return new HandleRef(this, _hostHwnd);
         }
 
@@ -195,6 +165,23 @@ namespace MdViewer
                 catch (Exception) { }
             }
             _hostHwnd = IntPtr.Zero;
+        }
+
+        protected override IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == WM_ERASEBKGND && wParam != IntPtr.Zero && GetClientRect(hwnd, out NativeRect rect))
+            {
+                uint colorRef = (uint)(_backgroundColor.R | (_backgroundColor.G << 8) | (_backgroundColor.B << 16));
+                IntPtr brush = CreateSolidBrush(colorRef);
+                if (brush != IntPtr.Zero)
+                {
+                    try { FillRect(wParam, ref rect, brush); }
+                    finally { DeleteObject(brush); }
+                    handled = true;
+                    return new IntPtr(1);
+                }
+            }
+            return base.WndProc(hwnd, msg, wParam, lParam, ref handled);
         }
 
         protected override void OnWindowPositionChanged(Rect rcBoundingBox)
@@ -227,8 +214,7 @@ namespace MdViewer
 
         private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
         {
-            if (_controller == null || _controllerClosed) return;
-            if (_hostHwnd == IntPtr.Zero) return;
+            if (_controller == null || _controllerClosed || _hostHwnd == IntPtr.Zero) return;
 
             bool visible = IsVisible;
             try
@@ -261,26 +247,6 @@ namespace MdViewer
             {
                 _parentWindow.LocationChanged -= OnParentLocationChanged;
                 _parentWindow = null;
-            }
-        }
-
-        private void ReparentToHost()
-        {
-            if (_controller == null || _controllerClosed || _hostHwnd == IntPtr.Zero) return;
-            try
-            {
-                _controller.ParentWindow = _hostHwnd;
-                if (_parkingHwnd != IntPtr.Zero)
-                {
-                    DestroyParkingWindow(_parkingHwnd);
-                    _parkingHwnd = IntPtr.Zero;
-                }
-                _controller.IsVisible = IsVisible;
-                SyncControllerBounds();
-            }
-            catch (Exception ex)
-            {
-                Log.Error("挂载 WebView2 控制器到主窗口失败", ex);
             }
         }
 

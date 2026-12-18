@@ -6,7 +6,7 @@ using Microsoft.Web.WebView2.Core;
 namespace MdViewer
 {
     /// <summary>
-    /// WebView2 宿主：把虚拟域名、消息、导航、离屏首帧预渲染与释放收在一个地方。
+    /// WebView2 宿主：把虚拟域名、消息、导航与释放收在一个地方。
     /// MainWindow 仍然负责页面 HTML 的业务内容，但不再直接碰 CoreWebView2 的生命周期。
     /// </summary>
     public sealed class WebViewHost : IDisposable
@@ -50,10 +50,7 @@ namespace MdViewer
             get { return !_disposed && View.CoreWebView2 != null; }
         }
 
-        /// <summary>
-        /// 在窗口建树之前轻量预热 CoreWebView2Environment（不抢占 WinCtor 的 CPU/GPU 资源），
-        /// 控制器则等到窗口首屏框架就绪后再创建，避免 msedgewebview2 多进程拉起拖慢主窗口出现。
-        /// </summary>
+        /// <summary>在窗口建树之前轻量预热 CoreWebView2Environment。</summary>
         public static async Task<CoreWebView2Environment> PrewarmEnvironmentAsync(
             string userDataFolder, string browserArgs)
         {
@@ -65,17 +62,14 @@ namespace MdViewer
         }
 
         /// <summary>
-        /// 第一次需要渲染时创建 CoreWebView2Controller：
-        /// 若 Surface 当前处于隐藏态（正展示首屏原生预览），则在离屏停靠窗口上静默启动并完成首帧渲染，
-        /// 彻底避免白屏；待 firstPaint 后切显 Surface 时零拷贝重挂 ParentWindow。
+        /// 直接在主窗口真实宿主 HWND 上创建 CoreWebView2Controller：
+        /// 配合 DWMWA_CLOAK 原子解隐，消除离屏重挂 HWND 导致的闪烁、重排与 Chromium 后台节流。
         /// </summary>
         public async Task<CoreWebView2> EnsureAsync(
             string userDataFolder,
             string browserArgs,
             Task<CoreWebView2Environment> prewarmedEnvTask = null,
-            Color? fallbackBackground = null,
-            int initialWidth = 1000,
-            int initialHeight = 700)
+            Color? fallbackBackground = null)
         {
             if (IsReady) return View.CoreWebView2;
 
@@ -96,15 +90,16 @@ namespace MdViewer
                 env = await CoreWebView2Environment.CreateAsync(null, userDataFolder, options);
             }
 
-            IntPtr targetHwnd = View.HostHwnd;
-            IntPtr parkingHwnd = IntPtr.Zero;
-            if (targetHwnd == IntPtr.Zero)
+            if (View.HostHwnd == IntPtr.Zero)
             {
-                parkingHwnd = WebViewSurface.CreateParkingWindow(initialWidth, initialHeight);
-                if (parkingHwnd == IntPtr.Zero)
-                    throw new InvalidOperationException("无法创建 WebView2 停靠窗口。");
-                targetHwnd = parkingHwnd;
+                if (View.Visibility != System.Windows.Visibility.Visible)
+                    View.Visibility = System.Windows.Visibility.Visible;
+                View.UpdateLayout();
             }
+
+            IntPtr targetHwnd = View.HostHwnd;
+            if (targetHwnd == IntPtr.Zero)
+                throw new InvalidOperationException("WebView2 宿主窗口句柄尚未就绪。");
 
             CoreWebView2Controller controller = null;
             try
@@ -124,31 +119,21 @@ namespace MdViewer
                         if (_disposed) return null;
                     }
                 }
+                if (controller == null) return null;
+
                 if (fallbackBackground.HasValue)
                 {
                     try { controller.DefaultBackgroundColor = fallbackBackground.Value; }
                     catch (Exception) { }
                 }
-                if (parkingHwnd != IntPtr.Zero)
-                {
-                    try
-                    {
-                        controller.Bounds = new Rectangle(0, 0, Math.Max(320, initialWidth), Math.Max(240, initialHeight));
-                        // 停靠窗口本身未加 WS_VISIBLE，设 IsVisible=true 不会露到屏幕上，
-                        // 同时避免 Chromium 把渲染器当成不可见标签页节流。
-                        controller.IsVisible = true;
-                    }
-                    catch (Exception) { }
-                }
                 StartupPerf.Mark("ControllerReady");
-                View.AttachController(controller, parkingHwnd);
+                View.AttachController(controller);
                 return View.CoreWebView2;
             }
             catch
             {
                 try { controller?.Close(); }
                 catch (Exception) { }
-                if (parkingHwnd != IntPtr.Zero) WebViewSurface.DestroyParkingWindow(parkingHwnd);
                 throw;
             }
         }

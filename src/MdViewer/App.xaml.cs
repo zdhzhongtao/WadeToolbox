@@ -599,7 +599,7 @@ namespace MdViewer
         /// </summary>
         private void RunSnapshot(CommandLineOptions options)
         {
-            var window = new MainWindow(options.FilePath);
+            var window = new MainWindow(options.FilePath, isSnapshot: true);
             MainWindow = window;
             // --snapshot 自检模式不要覆盖用户的真实 settings.json / history.json
             _isOwner = false;

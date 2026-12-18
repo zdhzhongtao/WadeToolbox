@@ -3150,11 +3150,14 @@
             done = true;
             notifyFirstPaint();
         };
+        // 双 rAF 确保 Chromium 合成器已把第 1 帧提交到 DirectComposition，
+        // 宿主此时解除 DWMWA_CLOAK，窗口呈现的第一帧即是完整的最终正文，零闪烁零白屏。
         if (typeof window.requestAnimationFrame === 'function') {
-            window.requestAnimationFrame(fire);
+            window.requestAnimationFrame(function () {
+                window.requestAnimationFrame(fire);
+            });
         }
-        // 离屏停靠窗口上 rAF 可能被节流，用极短定时器兜底确保宿主立即切显 WebView2
-        setTimeout(fire, 32);
+        setTimeout(fire, 180);
     }
 
     function notifyReady() {

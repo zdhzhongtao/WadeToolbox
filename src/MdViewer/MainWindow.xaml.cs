@@ -55,6 +55,7 @@ namespace MdViewer
         private const string KindEpub = "epub";
 
         private readonly string _initialPath;
+        private readonly bool _isSnapshotMode;
         /// <summary>文档会话状态集中在 Core 的 DocumentSession；这里只保留 partial 之间共用的转发属性。</summary>
         private readonly DocumentSession _session = new DocumentSession();
 
@@ -73,6 +74,7 @@ namespace MdViewer
         private bool _webFailed;
         private bool _shellReady;
         private bool _webFirstPaintDone;
+        private bool _windowCloaked;
         private System.Windows.Threading.DispatcherTimer _firstPaintFallbackTimer;
         private string _shellCustomCssKey;
         private Task _webInit;
@@ -115,21 +117,28 @@ namespace MdViewer
         /// <summary>搜索防抖：中文输入法一个字一个字进来时不要每次都重排。</summary>
         private readonly System.Windows.Threading.DispatcherTimer _findTimer;
 
-        public MainWindow(string initialPath)
+        public MainWindow(string initialPath, bool isSnapshot = false)
         {
             InitializeComponent();
             BuildTemplateMenu();
             _web = new WebViewHost(View);
             _initialPath = initialPath;
+            _isSnapshotMode = isSnapshot;
+            ApplyViewBackground();
 
             Width = Math.Max(780, App.Settings.WindowWidth);
             Height = Math.Max(460, App.Settings.WindowHeight);
             RestoreWindowPlacement();
             SourceInitialized += (s, e) =>
             {
+                // 有首篇文档时先通过 DWMWA_CLOAK 暂隐合成呈现：窗口本身保持真实前台尺寸与优先级，
+                // 等 WebView2 首帧提交到 DirectComposition 后再一次解隐，彻底消除白屏、闪烁与二次重绘。
+                if (HasStartupDocument() && !_isSnapshotMode)
+                {
+                    _windowCloaked = DwmHelper.SetCloaked(this, true);
+                    if (_windowCloaked) ArmFirstPaintFallback();
+                }
                 HookWindowMessages();
-                // 延迟到首帧绘制（Render 之后、Input 之前）启动 WebView2 控制器，
-                // 避免 msedgewebview2 多进程初始化在 main.Show() 首帧呈现前争抢 CPU/GPU。
                 if (HasStartupDocument())
                 {
                     Dispatcher.BeginInvoke(new Action(() => _ = EnsureWebViewAsync()),
@@ -273,19 +282,11 @@ namespace MdViewer
         {
             try
             {
-                int initW = ContentGrid != null && ContentGrid.ActualWidth > 200
-                    ? (int)Math.Round(ContentGrid.ActualWidth)
-                    : Math.Max(600, (int)Math.Round(Width));
-                int initH = ContentGrid != null && ContentGrid.ActualHeight > 200
-                    ? (int)Math.Round(ContentGrid.ActualHeight)
-                    : Math.Max(400, (int)Math.Round(Height));
                 await _web.EnsureAsync(
                     App.WebViewDataDir,
                     WebViewHost.DefaultBrowserArgs,
                     App.PrewarmWebViewEnvTask,
-                    CurrentViewBackgroundColor(),
-                    initW,
-                    initH);
+                    CurrentViewBackgroundColor());
             }
             catch (Exception ex)
             {
@@ -342,63 +343,44 @@ namespace MdViewer
 
         private System.Drawing.Color CurrentViewBackgroundColor()
         {
+            try
+            {
+                string hex = App.EffectiveMarkdownTheme?.Bg;
+                if (!string.IsNullOrWhiteSpace(hex) && ColorConverter.ConvertFromString(hex) is Color c)
+                    return System.Drawing.Color.FromArgb(255, c.R, c.G, c.B);
+            }
+            catch (Exception) { }
             return IsDark
                 ? System.Drawing.Color.FromArgb(255, 0x1E, 0x29, 0x3B)
                 : System.Drawing.Color.FromArgb(255, 0xFF, 0xFF, 0xFF);
         }
 
-        /// <summary>让浏览器控件的底色跟着主题走，加载/刷新瞬间不再闪白。</summary>
+        /// <summary>让浏览器控件的底色跟着当前主题实际 Bg 走，加载/刷新/缩放瞬间不再闪白。</summary>
         private void ApplyViewBackground()
         {
             _web.SetBackground(CurrentViewBackgroundColor());
         }
 
-        private void ShowFastPreview(string markdown, double initialScrollRatio)
-        {
-            if (FastPreviewHost == null || _webFirstPaintDone || _webFailed) return;
-            try
-            {
-                double viewportW = ContentGrid != null && ContentGrid.ActualWidth > 200
-                    ? ContentGrid.ActualWidth
-                    : Math.Max(600, Width - (TocToggle != null && TocToggle.IsChecked == true ? App.Settings.TocWidth : 0));
-                FastPreviewHost.Child = FastMarkdownPreview.Build(
-                    markdown, App.EffectiveMarkdownTheme, App.Settings, viewportW, initialScrollRatio);
-                FastPreviewHost.Visibility = Visibility.Visible;
-                View.Visibility = Visibility.Collapsed;
-                WelcomePanel.Visibility = Visibility.Collapsed;
-                FallbackPanel.Visibility = Visibility.Collapsed;
-                StartupPerf.Mark("PreviewShown");
-            }
-            catch (Exception ex)
-            {
-                Log.Error("构建首屏快速预览失败", ex);
-            }
-        }
-
-        private void HideFastPreview()
+        private void UncloakWindow()
         {
             if (_firstPaintFallbackTimer != null)
             {
                 _firstPaintFallbackTimer.Stop();
             }
-            if (FastPreviewHost != null)
-            {
-                FastPreviewHost.Visibility = Visibility.Collapsed;
-                FastPreviewHost.Child = null;
-            }
+            if (!_windowCloaked) return;
+            _windowCloaked = false;
+            DwmHelper.SetCloaked(this, false);
+            StartupPerf.Mark("Uncloaked");
         }
 
         private void CompleteFirstWebPaint()
         {
-            if (_webFirstPaintDone) return;
-            _webFirstPaintDone = true;
-            StartupPerf.Mark("FirstPaint");
-
-            if (!_webFailed && !_busy && WelcomePanel.Visibility != Visibility.Visible)
+            if (!_webFirstPaintDone)
             {
-                View.Visibility = Visibility.Visible;
+                _webFirstPaintDone = true;
+                StartupPerf.Mark("FirstPaint");
             }
-            HideFastPreview();
+            UncloakWindow();
         }
 
         private void ArmFirstPaintFallback()
@@ -408,12 +390,12 @@ namespace MdViewer
             {
                 _firstPaintFallbackTimer = new System.Windows.Threading.DispatcherTimer
                 {
-                    Interval = TimeSpan.FromMilliseconds(2500)
+                    Interval = TimeSpan.FromMilliseconds(3000)
                 };
                 _firstPaintFallbackTimer.Tick += (s, e) =>
                 {
                     _firstPaintFallbackTimer.Stop();
-                    CompleteFirstWebPaint();
+                    UncloakWindow();
                 };
             }
             _firstPaintFallbackTimer.Stop();
@@ -425,7 +407,7 @@ namespace MdViewer
             _webFailed = true;
             _webReady = false;
             _shellReady = false;
-            HideFastPreview();
+            UncloakWindow();
             View.Visibility = Visibility.Collapsed;
             FallbackPanel.Visibility = Visibility.Visible;
             FallbackReason.Text = reason;
@@ -802,6 +784,7 @@ namespace MdViewer
         {
             try
             {
+                UncloakWindow();
                 if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
                 if (!IsVisible) Show();
 
@@ -879,12 +862,14 @@ namespace MdViewer
             catch (Exception ex)
             {
                 Log.Error("路径不合法：" + path, ex);
+                UncloakWindow();
                 AppDialog.Error(this, "这个路径看不懂：" + path, "打不开");
                 return;
             }
 
             if (!File.Exists(full))
             {
+                UncloakWindow();
                 AppDialog.Warn(this, "文件不存在：\n" + full, "打不开");
                 RemoveRecentSilently(full);
                 return;
@@ -990,6 +975,7 @@ namespace MdViewer
             catch (Exception ex)
             {
                 Log.Error("读文件失败：" + full, ex);
+                UncloakWindow();
                 AppDialog.Error(this, "读不了这个文件：\n" + full + "\n\n" + ex.Message, "打不开");
                 return;
             }
@@ -1036,23 +1022,14 @@ namespace MdViewer
             _restorePending = App.Settings.RememberScroll && TryRecallScroll(full);
             _liveRatio = _restorePending ? _restoreRatio : 0;
 
-            // 文档解析完成后立即铺好标题、标签栏、大纲与状态栏，并在 WebView2 首帧就绪前展示原生预览，
-            // 不再干等 Chromium 进程初始化完毕才显示界面信息。
+            // 文档解析完成后立即铺好标题、标签栏、大纲与状态栏；
+            // 正文直接交给真实 HWND 上的 WebView2 渲染，由 DWMWA_CLOAK 保证首帧原子呈现，不再画临时假预览导致二次重绘感。
             UpdateWindowTitle();
             ApplyTocVisibility();
             FillToc();
             UpdateStatus();
             TouchTab(full, false, deferSave: true);
-
-            if (!_webFirstPaintDone && !_webFailed && _currentMode == ModeRead)
-            {
-                ShowFastPreview(text, _liveRatio);
-                UpdateEditChrome();
-            }
-            else
-            {
-                ShowDocumentView();
-            }
+            ShowDocumentView();
 
             await Task.WhenAll(EnsureWebViewAsync(), App.AssetsInitTask);
             if (seq != _openSeq) return;   // 这期间又打开了别的文件，这里的结果已经过期
@@ -1667,13 +1644,12 @@ namespace MdViewer
             if (_webFailed)
             {
                 // 降级模式：没有 WebView2，正文走纯文本面板
-                HideFastPreview();
+                UncloakWindow();
                 FallbackPanel.Visibility = Visibility.Visible;
             }
             else if (!_busy)
             {
-                if (_webFirstPaintDone || FastPreviewHost == null || FastPreviewHost.Visibility != Visibility.Visible)
-                    View.Visibility = Visibility.Visible;
+                View.Visibility = Visibility.Visible;
             }
 
             UpdateEditChrome();   // 新文档打开后，「保存 / 插入图片」等菜单项跟着刷新
@@ -1687,7 +1663,7 @@ namespace MdViewer
 
             // WebView2 是原生窗口，WPF 的 WelcomePanel 盖不住它——只把面板设为 Visible，
             // 底下渲染过的旧文档会透出来。得真正把 View 隐藏，欢迎页才干净。
-            HideFastPreview();
+            UncloakWindow();
             View.Visibility = Visibility.Collapsed;
             FallbackPanel.Visibility = Visibility.Collapsed;
             EnsureWelcomePanel();

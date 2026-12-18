@@ -26,10 +26,6 @@ namespace MdViewer
         private TextBlock RecentEmpty;
         private ListBox RecentList;
 
-        // ── ThemePopup 子控件 ──
-        private ItemsControl ThemeListLight;
-        private ItemsControl ThemeListDark;
-
         // ── PalettePopup 子控件 ──
         private TextBox PaletteInput;
         private TextBlock PaletteHint;
@@ -75,6 +71,7 @@ namespace MdViewer
 
         // ── 文件树面板 / 笔记面板（首次切到对应页签时实例化） ──
         private DockPanel FolderPanel;
+        private Grid FolderToolbar;
         private TextBox FolderSearchBox;
         private ListBox FolderSearchList;
         private TreeView FileTree;
@@ -139,20 +136,6 @@ namespace MdViewer
             RecentEmpty = FindChild<TextBlock>(content, "RecentEmpty");
             RecentList = FindChild<ListBox>(content, "RecentList");
             return RecentFilter != null && RecentList != null;
-        }
-
-        private bool EnsureThemePopup()
-        {
-            if (ThemePopup == null) return false;
-            if (ThemeListLight != null) return true;
-
-            var content = LoadTemplate<FrameworkElement>("ThemePopupTemplate");
-            if (content == null) return false;
-            ThemePopup.Child = content;
-
-            ThemeListLight = FindChild<ItemsControl>(content, "ThemeListLight");
-            ThemeListDark = FindChild<ItemsControl>(content, "ThemeListDark");
-            return ThemeListLight != null && ThemeListDark != null;
         }
 
         private bool EnsurePalettePopup()
@@ -269,6 +252,7 @@ namespace MdViewer
             FolderPanelHost.Child = content;
             FolderPanel = content;
 
+            FolderToolbar = FindChild<Grid>(content, "FolderToolbar");
             FolderSearchBox = FindChild<TextBox>(content, "FolderSearchBox");
             FolderSearchList = FindChild<ListBox>(content, "FolderSearchList");
             FileTree = FindChild<TreeView>(content, "FileTree");

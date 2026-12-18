@@ -179,7 +179,6 @@ namespace MdViewer
                     items.Add(SpeakMenuItem);
                     items.Add(NewMenuLeaf("书签", "Ctrl+Shift+B", MenuBookmark_Click));
                     items.Add(new Separator());
-                    items.Add(NewMenuLeaf("主题…", "Ctrl+Shift+D", MenuTheme_Click));
                     items.Add(NewMenuLeaf("打开 Web 工具箱", null, MenuToolbox_Click));
                     AssocMenuItem = NewMenuLeaf("关联 .md 文件", null, MenuAssoc_Click);
                     items.Add(AssocMenuItem);
@@ -305,7 +304,6 @@ namespace MdViewer
         private void MenuCommandPalette_Click(object sender, RoutedEventArgs e) => OpenPalette(">");
         private void MenuSpeak_Click(object sender, RoutedEventArgs e) => ToggleSpeak();
         private void MenuBookmark_Click(object sender, RoutedEventArgs e) => AddBookmark();
-        private void MenuTheme_Click(object sender, RoutedEventArgs e) => OpenThemePopup();
         private void MenuToolbox_Click(object sender, RoutedEventArgs e) => Toolbox_Click(sender, e);
         private void MenuAssoc_Click(object sender, RoutedEventArgs e)
         {

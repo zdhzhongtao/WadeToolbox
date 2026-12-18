@@ -38,7 +38,7 @@ namespace MdViewer
     {
         private readonly List<PaletteItem> _paletteAll = new List<PaletteItem>();
         private List<string> _workspaceFileCache = new List<string>();
-        private string _workspaceFileCacheRoot = string.Empty;
+        private List<string> _workspaceFileCacheRoots = new List<string>();
         private DateTime _workspaceCacheStamp = DateTime.MinValue;
         private bool _suppressAppearanceSync;
         private DispatcherTimer _appearanceSaveTimer;
@@ -71,22 +71,27 @@ namespace MdViewer
             }), DispatcherPriority.Input);
 
             // 若当前有书库文件夹，后台刷新文件索引（缓存 20 秒，避免大目录每次重复扫描）
-            string root = App.Settings.FolderRoot;
-            if (!string.IsNullOrWhiteSpace(root) && Directory.Exists(root))
+            List<string> roots = EffectiveFolderRoots().Where(Directory.Exists).ToList();
+            if (roots.Count > 0)
             {
-                bool stale = !string.Equals(_workspaceFileCacheRoot, root, StringComparison.OrdinalIgnoreCase)
-                             || (DateTime.UtcNow - _workspaceCacheStamp).TotalSeconds > 20;
-                if (stale) _ = RefreshWorkspaceFileCacheAsync(root);
+                bool sameRoots = roots.Count == _workspaceFileCacheRoots.Count;
+                for (int i = 0; sameRoots && i < roots.Count; i++)
+                {
+                    if (!string.Equals(roots[i], _workspaceFileCacheRoots[i], StringComparison.OrdinalIgnoreCase))
+                        sameRoots = false;
+                }
+                bool stale = !sameRoots || (DateTime.UtcNow - _workspaceCacheStamp).TotalSeconds > 20;
+                if (stale) _ = RefreshWorkspaceFileCacheAsync(roots);
             }
         }
 
-        private async Task RefreshWorkspaceFileCacheAsync(string root)
+        private async Task RefreshWorkspaceFileCacheAsync(List<string> roots)
         {
             try
             {
-                var files = await Task.Run(() => ScanWorkspaceFiles(root, 500));
+                var files = await Task.Run(() => ScanWorkspaceFiles(roots, 500));
                 _workspaceFileCache = files;
-                _workspaceFileCacheRoot = root;
+                _workspaceFileCacheRoots = new List<string>(roots);
                 _workspaceCacheStamp = DateTime.UtcNow;
                 if (PalettePopup != null && PalettePopup.IsOpen && PaletteInput != null)
                 {
@@ -101,11 +106,11 @@ namespace MdViewer
             }
         }
 
-        private static List<string> ScanWorkspaceFiles(string root, int maxFiles)
+        private static List<string> ScanWorkspaceFiles(IReadOnlyList<string> roots, int maxFiles)
         {
             var list = new List<string>();
             var stack = new Stack<string>();
-            stack.Push(root);
+            for (int i = roots.Count - 1; i >= 0; i--) stack.Push(roots[i]);
 
             while (stack.Count > 0 && list.Count < maxFiles)
             {
@@ -281,13 +286,12 @@ namespace MdViewer
                 });
             }
 
-            // 3. 当前书库文件夹
-            string root = App.Settings.FolderRoot;
+            // 3. 当前书库文件夹（多个书库合并展示）
             foreach (string file in _workspaceFileCache)
             {
                 if (string.IsNullOrWhiteSpace(file) || !seen.Add(file)) continue;
                 string p = file;
-                string rel = !string.IsNullOrWhiteSpace(root) ? Path.GetRelativePath(root, p) : (Path.GetDirectoryName(p) ?? string.Empty);
+                string rel = WorkspaceRelativePath(p);
                 items.Add(new PaletteItem
                 {
                     Kind = "file",
@@ -300,6 +304,17 @@ namespace MdViewer
             }
 
             return items;
+        }
+
+        private string WorkspaceRelativePath(string file)
+        {
+            foreach (string root in _workspaceFileCacheRoots)
+            {
+                string prefix = root.TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+                if (file.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    return Path.GetRelativePath(root, file);
+            }
+            return Path.GetDirectoryName(file) ?? string.Empty;
         }
 
         private List<PaletteItem> BuildHeadingPaletteItems()
@@ -724,7 +739,7 @@ namespace MdViewer
         {
             System.Windows.Controls.Primitives.Popup[] list =
             {
-                PalettePopup, AppearancePopup, StatsPopup, ShortcutsPopup, ThemePopup, RecentPopup
+                PalettePopup, AppearancePopup, StatsPopup, ShortcutsPopup, RecentPopup
             };
             foreach (var p in list)
             {
@@ -737,7 +752,7 @@ namespace MdViewer
             bool closed = false;
             System.Windows.Controls.Primitives.Popup[] list =
             {
-                PalettePopup, AppearancePopup, StatsPopup, ShortcutsPopup, ThemePopup, RecentPopup
+                PalettePopup, AppearancePopup, StatsPopup, ShortcutsPopup, RecentPopup
             };
             foreach (var p in list)
             {

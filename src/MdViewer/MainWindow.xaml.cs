@@ -1921,10 +1921,9 @@ namespace MdViewer
             UpdateWatchHint();
             UpdateResponsiveChrome();
 
-            // 主题面板与「Aa 外观浮层」在打开时都会主动调用 RefreshThemeMenu()，
-            // 启动阶段与未展开时不必提前创建 4 组主题色块列表。
-            bool popupOpen = (ThemePopup != null && ThemePopup.IsOpen)
-                || (AppearancePopup != null && AppearancePopup.IsOpen);
+            // 「Aa 外观浮层」在打开时也会主动调用 RefreshThemeMenu()，
+            // 启动阶段与未展开时不必提前创建主题色块列表。
+            bool popupOpen = AppearancePopup != null && AppearancePopup.IsOpen;
             if (popupOpen) RefreshThemeMenu();
         }
 
@@ -1943,8 +1942,6 @@ namespace MdViewer
             var lights = BuildThemeRows(false, current);
             var darks = BuildThemeRows(true, current);
 
-            if (ThemeListLight != null) ThemeListLight.ItemsSource = lights;
-            if (ThemeListDark != null) ThemeListDark.ItemsSource = darks;
             if (ApThemeListLight != null) ApThemeListLight.ItemsSource = lights;
             if (ApThemeListDark != null) ApThemeListDark.ItemsSource = darks;
         }

@@ -21,6 +21,14 @@ namespace MdViewer
         public string Path { get; set; }
         public bool IsFolder { get; set; }
 
+        /// <summary>是否书库根节点（只有根节点显示行尾移除按钮）。</summary>
+        public bool IsRoot { get; set; }
+
+        public System.Windows.Visibility RootDeleteVisibility
+        {
+            get { return IsRoot ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed; }
+        }
+
         /// <summary>Segoe MDL2 图标码位：文件夹 / 文档。</summary>
         public string Glyph
         {
@@ -81,7 +89,7 @@ namespace MdViewer
         };
 
         private readonly ObservableCollection<FileNode> _folderRoots = new ObservableCollection<FileNode>();
-        private FileSystemWatcher _folderWatcher;
+        private readonly List<FileSystemWatcher> _folderWatchers = new List<FileSystemWatcher>();
         private DispatcherTimer _folderRefreshTimer;
         private DispatcherTimer _folderSearchTimer;
         private CancellationTokenSource _folderSearchCts;
@@ -104,51 +112,192 @@ namespace MdViewer
             if (FolderPanel != null) UpdateFolderHint();
         }
 
+        /// <summary>当前生效的书库文件夹列表（兼容只有旧 FolderRoot 字段的配置）。</summary>
+        private static List<string> EffectiveFolderRoots()
+        {
+            var roots = new List<string>();
+            AppSettings settings = App.Settings;
+            if (settings == null) return roots;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (settings.FolderRoots != null)
+            {
+                foreach (string root in settings.FolderRoots)
+                {
+                    string normalized = NormalizeFolderRootPath(root);
+                    if (normalized != null && seen.Add(normalized)) roots.Add(normalized);
+                }
+            }
+            if (roots.Count == 0)
+            {
+                string legacy = NormalizeFolderRootPath(settings.FolderRoot);
+                if (legacy != null && seen.Add(legacy)) roots.Add(legacy);
+            }
+            return roots;
+        }
+
+        private static string NormalizeFolderRootPath(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            string value = raw.Trim().Trim('"');
+            if (value.Length == 0) return null;
+            try { value = Path.GetFullPath(value); }
+            catch (Exception) { }
+            if (value.Length > 3) value = value.TrimEnd('\\', '/');
+            return value.Length == 0 ? null : value;
+        }
+
+        private static string FolderRootName(string root)
+        {
+            if (string.IsNullOrWhiteSpace(root)) return "文件";
+            string trimmed = root.TrimEnd('\\', '/');
+            string name = Path.GetFileName(trimmed);
+            if (!string.IsNullOrWhiteSpace(name)) return name;
+            return root;
+        }
+
+        private static void SaveFolderRoots(List<string> roots)
+        {
+            var cleaned = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string raw in roots)
+            {
+                string normalized = NormalizeFolderRootPath(raw);
+                if (normalized != null && seen.Add(normalized)) cleaned.Add(normalized);
+            }
+            if (App.Settings == null) return;
+            App.Settings.FolderRoots = cleaned;
+            App.Settings.FolderRoot = cleaned.Count > 0 ? cleaned[0] : string.Empty;
+            App.SaveSettings();
+        }
+
+        /// <summary>包含指定文档的书库根目录；不在任何书库里时回退到第一个存在的书库。</summary>
+        private static string FolderRootForPath(string path)
+        {
+            List<string> roots = EffectiveFolderRoots();
+            string best = null;
+            if (!string.IsNullOrEmpty(path))
+            {
+                foreach (string root in roots)
+                {
+                    string prefix = root.TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+                    if (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                        && (best == null || root.Length > best.Length))
+                    {
+                        best = root;
+                    }
+                }
+            }
+            if (best != null) return best;
+            foreach (string root in roots)
+            {
+                if (Directory.Exists(root)) return root;
+            }
+            return null;
+        }
+
         private void UpdateFolderHint()
         {
-            if (FolderEmptyHint == null) return;
+            List<string> roots = EffectiveFolderRoots();
+            bool hasRoot = roots.Count > 0;
 
-            bool hasRoot = !string.IsNullOrWhiteSpace(App.Settings.FolderRoot) && Directory.Exists(App.Settings.FolderRoot);
-            FolderEmptyHint.Visibility = hasRoot ? Visibility.Collapsed : Visibility.Visible;
+            if (FolderEmptyHint != null)
+                FolderEmptyHint.Visibility = hasRoot ? Visibility.Collapsed : Visibility.Visible;
+            // 未添加书库时隐藏顶部「搜索 / 添加 / 刷新 / 清空」工具行，避免与下方主按钮重复入口。
+            if (FolderToolbar != null)
+                FolderToolbar.Visibility = hasRoot ? Visibility.Visible : Visibility.Collapsed;
 
             if (PickFolderButton != null)
                 PickFolderButton.ToolTip = hasRoot
-                    ? "切换文件夹（当前：" + App.Settings.FolderRoot + "）"
-                    : "选择文件夹作为书库";
+                    ? "添加书库文件夹（可多选）"
+                    : "添加文件夹作为书库";
 
             if (TabFiles != null && TabFiles.IsChecked == true)
                 UpdateSidebarContextLabel("files");
         }
 
-        /// <summary>文件页签标题：有书库就是文件夹名，否则"文件"。</summary>
-        private static string FolderTitleText()
+        /// <summary>添加一个或多个书库文件夹（重复的自动忽略）。</summary>
+        private void AddFolderRoots(IEnumerable<string> folders)
         {
-            string root = App.Settings.FolderRoot;
-            if (string.IsNullOrWhiteSpace(root)) return "文件";
-
-            string name = Path.GetFileName(root.TrimEnd('\\', '/'));
-            return string.IsNullOrWhiteSpace(name) ? root.TrimEnd('\\', '/') : name;
+            if (folders == null) return;
+            List<string> roots = EffectiveFolderRoots();
+            var seen = new HashSet<string>(roots, StringComparer.OrdinalIgnoreCase);
+            int added = 0;
+            foreach (string raw in folders)
+            {
+                string normalized = NormalizeFolderRootPath(raw);
+                if (normalized == null || !seen.Add(normalized)) continue;
+                roots.Add(normalized);
+                added++;
+            }
+            if (added == 0)
+            {
+                StatusRight.Text = "所选文件夹已在书库列表中";
+                return;
+            }
+            SaveFolderRoots(roots);
+            _folderTreePending = FileTree == null;
+            if (FileTree != null) ReloadFolderTree();
+            SwitchSidebarTab("files");
+            StatusRight.Text = added == 1
+                ? "已添加书库文件夹：" + FolderRootName(roots[roots.Count - 1])
+                : "已添加 " + added + " 个书库文件夹";
         }
 
-        /// <summary>选一个文件夹当书库。.NET 10 的 WPF 自带 OpenFolderDialog，不用 WinForms 兜底。</summary>
+        private void RemoveFolderRoot_Click(object sender, RoutedEventArgs e)
+        {
+            var node = (sender as FrameworkElement)?.DataContext as FileNode;
+            if (node == null || !node.IsRoot || string.IsNullOrEmpty(node.Path)) return;
+            e.Handled = true;
+            List<string> roots = EffectiveFolderRoots();
+            int removed = roots.RemoveAll(r => string.Equals(r, node.Path, StringComparison.OrdinalIgnoreCase));
+            if (removed == 0) return;
+            SaveFolderRoots(roots);
+            if (roots.Count == 0 && FolderSearchBox != null) FolderSearchBox.Text = string.Empty;
+            ReloadFolderTree();
+            UpdateFolderHint();
+            StatusRight.Text = "已移除书库文件夹：" + node.Name;
+        }
+
+        private void ClearFolders_Click(object sender, RoutedEventArgs e)
+        {
+            if (EffectiveFolderRoots().Count == 0) return;
+            SaveFolderRoots(new List<string>());
+            if (FolderSearchBox != null) FolderSearchBox.Text = string.Empty;
+            ReloadFolderTree();
+            UpdateFolderHint();
+            StatusRight.Text = "已清空书库文件夹";
+        }
+
+        /// <summary>文件页签标题：有书库就是文件夹名（多个则显示数量），否则"文件"。</summary>
+        private static string FolderTitleText()
+        {
+            List<string> roots = EffectiveFolderRoots();
+            if (roots.Count == 0) return "文件";
+            if (roots.Count == 1) return FolderRootName(roots[0]);
+            return roots.Count + " 个书库";
+        }
+
+        /// <summary>添加书库文件夹（支持一次多选）。.NET 10 的 WPF 自带 OpenFolderDialog，不用 WinForms 兜底。</summary>
         private void PickFolder()
         {
             var dialog = new Microsoft.Win32.OpenFolderDialog
             {
-                Title = "选择一个文件夹",
-                Multiselect = false
+                Title = "添加书库文件夹（可多选）",
+                Multiselect = true
             };
 
-            string current = App.Settings.FolderRoot;
-            if (!string.IsNullOrWhiteSpace(current) && Directory.Exists(current))
-                dialog.InitialDirectory = current;
+            List<string> current = EffectiveFolderRoots();
+            foreach (string root in current)
+            {
+                if (Directory.Exists(root)) { dialog.InitialDirectory = root; break; }
+            }
 
             if (dialog.ShowDialog(this) != true) return;
 
-            App.Settings.FolderRoot = dialog.FolderName;
-            App.SaveSettings();
-            ReloadFolderTree();
-            SwitchSidebarTab("files");
+            var picked = new List<string>();
+            if (dialog.FolderNames != null) picked.AddRange(dialog.FolderNames);
+            if (picked.Count == 0 && !string.IsNullOrWhiteSpace(dialog.FolderName)) picked.Add(dialog.FolderName);
+            AddFolderRoots(picked);
         }
 
         /// <summary>
@@ -157,7 +306,7 @@ namespace MdViewer
         /// </summary>
         private void ScheduleInitialFolderLoad()
         {
-            if (string.IsNullOrWhiteSpace(App.Settings.FolderRoot)) return;
+            if (EffectiveFolderRoots().Count == 0) return;
             if (string.Equals(App.Settings.SidebarTab, "files", StringComparison.OrdinalIgnoreCase))
             {
                 _folderTreePending = false;
@@ -181,6 +330,12 @@ namespace MdViewer
         private void ReloadFolderTree()
         {
             _folderTreePending = false;
+            if (FileTree == null)
+            {
+                _folderTreePending = true;
+                UpdateFolderHint();
+                return;
+            }
             _ = ReloadFolderTreeAsync();
         }
 
@@ -190,64 +345,68 @@ namespace MdViewer
 
             int seq = ++_folderLoadSeq;
             CaptureExpanded(_folderRoots);
-            string root = App.Settings.FolderRoot;
-            string rootTitle = FolderTitleText();
+            List<string> roots = EffectiveFolderRoots();
+            string rootsKey = string.Join("\n", roots);
             string currentDoc = _currentPath;
             var expandedSnapshot = new HashSet<string>(_expandedFolders, StringComparer.OrdinalIgnoreCase);
 
             UpdateFolderHint();
 
-            if (string.IsNullOrWhiteSpace(root))
+            if (roots.Count == 0)
             {
                 _folderRoots.Clear();
                 StopFolderWatcher();
+                UpdateFolderHint();
                 return;
             }
 
-            FileNode built = null;
-            bool exists = false;
+            List<FileNode> built = null;
             try
             {
                 built = await Task.Run(() =>
                 {
-                    if (!Directory.Exists(root)) return null;
-                    exists = true;
-                    var node = new FileNode
+                    var list = new List<FileNode>(roots.Count);
+                    foreach (string root in roots)
                     {
-                        Name = rootTitle,
-                        Path = root,
-                        IsFolder = true,
-                        IsExpanded = true
-                    };
-                    LoadChildrenStatic(node);
-                    RestoreExpandedStatic(new[] { node }, expandedSnapshot);
-                    ExpandToDocumentStatic(node, root, currentDoc);
-                    return node;
+                        var node = new FileNode
+                        {
+                            Name = FolderRootName(root),
+                            Path = root,
+                            IsFolder = true,
+                            IsRoot = true,
+                            IsExpanded = true
+                        };
+                        if (Directory.Exists(root))
+                        {
+                            LoadChildrenStatic(node);
+                            RestoreExpandedStatic(new[] { node }, expandedSnapshot);
+                            ExpandToDocumentStatic(node, root, currentDoc);
+                        }
+                        list.Add(node);
+                    }
+                    return list;
                 });
             }
             catch (Exception ex)
             {
                 if (seq == _folderLoadSeq)
                 {
-                    Log.Error("读取文件夹失败：" + root, ex);
+                    Log.Error("读取书库文件夹失败", ex);
                     StatusRight.Text = "读文件夹失败：" + ex.Message;
                 }
                 return;
             }
 
             if (seq != _folderLoadSeq) return;
-            if (!string.Equals(root, App.Settings.FolderRoot, StringComparison.OrdinalIgnoreCase)) return;
+            if (!string.Equals(rootsKey, string.Join("\n", EffectiveFolderRoots()), StringComparison.Ordinal)) return;
 
+            UpdateFolderHint();
             _folderRoots.Clear();
-            if (!exists || built == null)
+            if (built != null)
             {
-                StopFolderWatcher();
-                UpdateFolderHint();
-                return;
+                foreach (FileNode node in built) _folderRoots.Add(node);
             }
-
-            _folderRoots.Add(built);
-            StartFolderWatcher(root);
+            StartFolderWatcher(roots.Where(Directory.Exists));
         }
 
         private static void LoadChildrenStatic(FileNode parent)
@@ -429,44 +588,51 @@ namespace MdViewer
 
         // ───────────────────────── 目录变化监听 ─────────────────────────
 
-        private void StartFolderWatcher(string root)
+        private void StartFolderWatcher(IEnumerable<string> roots)
         {
             StopFolderWatcher();
-            try
+            if (roots == null) return;
+            foreach (string root in roots)
             {
-                _folderWatcher = new FileSystemWatcher(root)
+                try
                 {
-                    IncludeSubdirectories = true,
-                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName,
-                    InternalBufferSize = 32 * 1024
-                };
-                _folderWatcher.Created += FolderChanged;
-                _folderWatcher.Deleted += FolderChanged;
-                _folderWatcher.Renamed += FolderChanged;
-                _folderWatcher.Error += FolderWatcherError;
-                _folderWatcher.EnableRaisingEvents = true;
-            }
-            catch (Exception ex)
-            {
-                Log.Error("监听文件夹失败：" + root, ex);
+                    var watcher = new FileSystemWatcher(root)
+                    {
+                        IncludeSubdirectories = true,
+                        NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName,
+                        InternalBufferSize = 32 * 1024
+                    };
+                    watcher.Created += FolderChanged;
+                    watcher.Deleted += FolderChanged;
+                    watcher.Renamed += FolderChanged;
+                    watcher.Error += FolderWatcherError;
+                    watcher.EnableRaisingEvents = true;
+                    _folderWatchers.Add(watcher);
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("监听文件夹失败：" + root, ex);
+                }
             }
         }
 
         private void StopFolderWatcher()
         {
             if (_folderRefreshTimer != null) _folderRefreshTimer.Stop();
-            if (_folderWatcher == null) return;
-            try
+            foreach (FileSystemWatcher watcher in _folderWatchers)
             {
-                _folderWatcher.EnableRaisingEvents = false;
-                _folderWatcher.Created -= FolderChanged;
-                _folderWatcher.Deleted -= FolderChanged;
-                _folderWatcher.Renamed -= FolderChanged;
-                _folderWatcher.Error -= FolderWatcherError;
-                _folderWatcher.Dispose();
+                try
+                {
+                    watcher.EnableRaisingEvents = false;
+                    watcher.Created -= FolderChanged;
+                    watcher.Deleted -= FolderChanged;
+                    watcher.Renamed -= FolderChanged;
+                    watcher.Error -= FolderWatcherError;
+                    watcher.Dispose();
+                }
+                catch (Exception) { }
             }
-            catch (Exception) { }
-            _folderWatcher = null;
+            _folderWatchers.Clear();
         }
 
         /// <summary>监听出错（缓冲区溢出 / 目录被删）时重启，别让文件树悄悄停止刷新。</summary>
@@ -475,8 +641,8 @@ namespace MdViewer
             Log.Error("文件树监听出错", e.GetException());
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                string root = App.Settings.FolderRoot;
-                if (!string.IsNullOrEmpty(root) && Directory.Exists(root)) StartFolderWatcher(root);
+                List<string> roots = EffectiveFolderRoots().Where(Directory.Exists).ToList();
+                if (roots.Count > 0) StartFolderWatcher(roots);
             }));
         }
 
@@ -618,8 +784,8 @@ namespace MdViewer
         private async Task RunFolderSearchAsync()
         {
             string query = FolderSearchBox != null ? (FolderSearchBox.Text ?? string.Empty).Trim() : string.Empty;
-            string root = App.Settings.FolderRoot;
-            if (query.Length == 0 || string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) return;
+            List<string> roots = EffectiveFolderRoots().Where(Directory.Exists).ToList();
+            if (query.Length == 0 || roots.Count == 0) return;
 
             CancelFolderSearch();
             var cts = new CancellationTokenSource();
@@ -628,7 +794,7 @@ namespace MdViewer
             List<FolderSearchResult> results;
             try
             {
-                results = await Task.Run(() => SearchFolderDocuments(root, query, cts.Token), cts.Token);
+                results = await Task.Run(() => SearchFolderDocuments(roots, query, cts.Token), cts.Token);
             }
             catch (OperationCanceledException)
             {
@@ -650,22 +816,24 @@ namespace MdViewer
                 if (results.Count > 0) FolderSearchList.SelectedIndex = 0;
             }
             StatusRight.Text = results.Count == 0
-                ? "文件夹里没有找到「" + query + "」"
-                : string.Format("在文件夹里找到 {0} 篇匹配文档", results.Count);
+                ? "书库里没有找到「" + query + "」"
+                : string.Format("在书库里找到 {0} 篇匹配文档", results.Count);
         }
 
-        private static List<FolderSearchResult> SearchFolderDocuments(string root, string query, CancellationToken token)
+        private static List<FolderSearchResult> SearchFolderDocuments(IReadOnlyList<string> roots, string query, CancellationToken token)
         {
             const int maxResults = 60;
             const long maxFileBytes = 2 * 1024 * 1024;
             var results = new List<FolderSearchResult>();
-            var stack = new Stack<string>();
-            stack.Push(root);
+            var stack = new Stack<KeyValuePair<string, string>>();
+            foreach (string root in roots) stack.Push(new KeyValuePair<string, string>(root, root));
 
             while (stack.Count > 0 && results.Count < maxResults)
             {
                 token.ThrowIfCancellationRequested();
-                string dir = stack.Pop();
+                KeyValuePair<string, string> entry = stack.Pop();
+                string dir = entry.Key;
+                string root = entry.Value;
 
                 string[] subDirs;
                 try { subDirs = Directory.GetDirectories(dir); }
@@ -679,7 +847,7 @@ namespace MdViewer
                         if ((info.Attributes & FileAttributes.Hidden) != 0) continue;
                         if (string.Equals(info.Name, "node_modules", StringComparison.OrdinalIgnoreCase)) continue;
                         if (info.Name.StartsWith(".", StringComparison.Ordinal)) continue;
-                        stack.Push(sub);
+                        stack.Push(new KeyValuePair<string, string>(sub, root));
                     }
                     catch (Exception) { }
                 }

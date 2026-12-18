@@ -39,8 +39,8 @@ namespace MdViewer
                 }
                 catch (Exception) { }
             }
-            if (!string.IsNullOrWhiteSpace(App.Settings.FolderRoot) && Directory.Exists(App.Settings.FolderRoot))
-                return App.Settings.FolderRoot;
+            string root = FolderRootForPath(_currentPath);
+            if (!string.IsNullOrWhiteSpace(root)) return root;
             if (!string.IsNullOrWhiteSpace(App.Settings.LastDir) && Directory.Exists(App.Settings.LastDir))
                 return App.Settings.LastDir;
             return App.DataDir;
@@ -62,8 +62,15 @@ namespace MdViewer
 
             string baseDir = CurrentDocumentDirectory();
             string resolved = WikiLinks.ResolveTarget(baseDir, raw);
-            if (resolved == null && !string.IsNullOrWhiteSpace(App.Settings.FolderRoot))
-                resolved = WikiLinks.ResolveTarget(App.Settings.FolderRoot, raw);
+            if (resolved == null)
+            {
+                foreach (string root in EffectiveFolderRoots())
+                {
+                    if (!Directory.Exists(root)) continue;
+                    resolved = WikiLinks.ResolveTarget(root, raw);
+                    if (resolved != null) break;
+                }
+            }
 
             if (resolved != null)
             {
@@ -141,9 +148,7 @@ namespace MdViewer
             }
 
             string path = _currentPath;
-            string root = !string.IsNullOrWhiteSpace(App.Settings.FolderRoot) && Directory.Exists(App.Settings.FolderRoot)
-                ? App.Settings.FolderRoot
-                : (Path.GetDirectoryName(path) ?? App.DataDir);
+            string root = FolderRootForPath(path) ?? (Path.GetDirectoryName(path) ?? App.DataDir);
 
             var cts = new CancellationTokenSource();
             _backlinksCts = cts;

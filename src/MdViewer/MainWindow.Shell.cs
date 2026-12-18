@@ -174,9 +174,9 @@ namespace MdViewer
             TocCount.Visibility = Visibility.Visible;
             if (tab == "files")
             {
-                bool hasRoot = !string.IsNullOrWhiteSpace(App.Settings.FolderRoot) && Directory.Exists(App.Settings.FolderRoot);
-                TocCount.Text = hasRoot ? FolderTitleText() : string.Empty;
-                TocCount.ToolTip = hasRoot ? App.Settings.FolderRoot : null;
+                List<string> roots = EffectiveFolderRoots();
+                TocCount.Text = roots.Count == 0 ? string.Empty : FolderTitleText();
+                TocCount.ToolTip = roots.Count == 0 ? null : string.Join("\n", roots);
             }
             else if (tab == "notes")
             {
@@ -238,24 +238,23 @@ namespace MdViewer
 
             string first = null;
             var rest = new System.Collections.Generic.List<string>();
+            var droppedFolders = new System.Collections.Generic.List<string>();
 
             foreach (string file in files)
             {
                 if (string.IsNullOrWhiteSpace(file)) continue;
                 if (Directory.Exists(file))
                 {
-                    // 拖进来的是文件夹：当书库打开
-                    App.Settings.FolderRoot = file;
-                    App.SaveSettings();
-                    ReloadFolderTree();
-                    SwitchSidebarTab("files");
-                    if (first == null) StatusRight.Text = "已打开文件夹：" + Path.GetFileName(file);
+                    // 拖进来的是文件夹：加到书库列表（可多个）
+                    droppedFolders.Add(file);
                     continue;
                 }
                 if (!File.Exists(file) || !IsReadableDocument(file)) continue;
                 if (first == null) first = file;
                 else rest.Add(file);
             }
+
+            if (droppedFolders.Count > 0) AddFolderRoots(droppedFolders);
 
             if (first != null) await OpenFileAsync(first, true);
 

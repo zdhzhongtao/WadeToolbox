@@ -150,26 +150,12 @@ namespace MdViewer
                     : "专注段落：已开启，切回阅读模式后生效";
         }
 
-        /// <summary>
-        /// 主题面板从顶部「工具 → 主题…」打开：锚在标题栏下方，延迟一拍等菜单关闭。
-        /// </summary>
-        private void OpenThemePopup()
-        {
-            if (!EnsureThemePopup()) return;
-            RefreshThemeMenu();
-            ThemePopup.PlacementTarget = Toolbar;
-            ThemePopup.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
-            Dispatcher.BeginInvoke(new Action(() => ThemePopup.IsOpen = true),
-                System.Windows.Threading.DispatcherPriority.ContextIdle);
-        }
-
         private void ThemeRow_Click(object sender, MouseButtonEventArgs e)
         {
             var element = sender as FrameworkElement;
             var row = element == null ? null : element.DataContext as ThemeRow;
             if (row == null) return;
 
-            ThemePopup.IsOpen = false;
             ApplyThemeChoice(row.Id);
             SyncAppearanceControls();
         }

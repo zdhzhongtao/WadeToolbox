@@ -128,21 +128,10 @@
         </DataTemplate>
 
         <!-- 文件树：文件夹在前、文件在后，双击打开 -->
-        <HierarchicalDataTemplate x:Key="FileNodeTemplate" ItemsSource="{Binding Children}">
-            <StackPanel Orientation="Horizontal">
-                <TextBlock Text="{Binding Glyph}" FontFamily="Segoe MDL2 Assets" FontSize="12"
-                           VerticalAlignment="Center"
-                           Foreground="{DynamicResource ThemeTextMuted}" />
-                <TextBlock Text="{Binding Name}" Margin="6,0,0,0" FontSize="12.5"
-                           VerticalAlignment="Center"
-                           Foreground="{DynamicResource ThemeTextPrimary}"
-                           TextTrimming="CharacterEllipsis" />
-            </StackPanel>
-        </HierarchicalDataTemplate>
-
         <Style x:Key="FileTreeItemStyle" TargetType="TreeViewItem">
             <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
             <Setter Property="Padding" Value="4,2" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="Foreground" Value="{DynamicResource ThemeTextPrimary}" />
             <Setter Property="Background" Value="Transparent" />
             <Style.Resources>
@@ -158,6 +147,43 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
+
+        <local:TreeItemTextWidthConverter x:Key="TreeItemTextWidthConverter" />
+
+        <HierarchicalDataTemplate x:Key="FileNodeTemplate" ItemsSource="{Binding Children}"
+                                  ItemContainerStyle="{StaticResource FileTreeItemStyle}">
+            <!-- Grid 而不是横向 StackPanel：行宽按树可视宽度计算，长文件名省略；书库根节点行尾带移除按钮 -->
+            <Grid>
+                <Grid.Width>
+                    <MultiBinding Converter="{StaticResource TreeItemTextWidthConverter}">
+                        <Binding RelativeSource="{RelativeSource AncestorType=TreeView}" Path="ActualWidth" />
+                        <Binding RelativeSource="{RelativeSource Self}" />
+                        <Binding RelativeSource="{RelativeSource AncestorType=TreeView}" />
+                    </MultiBinding>
+                </Grid.Width>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="{Binding Glyph}" FontFamily="Segoe MDL2 Assets" FontSize="12"
+                           VerticalAlignment="Center"
+                           Foreground="{DynamicResource ThemeTextMuted}" />
+                <TextBlock Grid.Column="1" Text="{Binding Name}" ToolTip="{Binding Path}"
+                           Margin="6,0,0,0" FontSize="12.5"
+                           VerticalAlignment="Center"
+                           Foreground="{DynamicResource ThemeTextPrimary}"
+                           TextTrimming="CharacterEllipsis" />
+                <Button Grid.Column="2" Width="20" Height="20" Padding="0" Margin="4,0,0,0"
+                        Style="{StaticResource FlatIconButton}"
+                        Visibility="{Binding RootDeleteVisibility}"
+                        Click="RemoveFolderRoot_Click"
+                        ToolTip="移除这个书库文件夹" AutomationProperties.Name="移除书库文件夹">
+                    <Path Style="{StaticResource StatusIconPath}"
+                          Data="M4.5,4.5 L11.5,11.5 M11.5,4.5 L4.5,11.5" />
+                </Button>
+            </Grid>
+        </HierarchicalDataTemplate>
 
         <!-- 侧栏图标页签按钮（Obsidian / VS Code 风格：紧凑图标 + Tooltip，窄侧栏绝不挤压） -->
         <Style x:Key="SidebarTabButton" TargetType="RadioButton">
@@ -423,43 +449,6 @@
             </Border>
         </DataTemplate>
 
-        <DataTemplate x:Key="ThemePopupTemplate">
-            <Border Width="420" Background="{DynamicResource ThemeCardBg}" CornerRadius="10"
-                    BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1" Padding="8">
-                <Border.Effect>
-                    <DropShadowEffect BlurRadius="18" ShadowDepth="3" Opacity="0.22" Color="#000000" />
-                </Border.Effect>
-                <ScrollViewer MaxHeight="440" VerticalScrollBarVisibility="Auto">
-                    <StackPanel>
-                        <TextBlock Text="浅色主题" Style="{StaticResource MutedText}" Margin="8,4,0,4" />
-                        <ItemsControl x:Name="ThemeListLight" ItemTemplate="{StaticResource ThemeItemTemplate}">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <UniformGrid Columns="2" />
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                        </ItemsControl>
-
-                        <Border Height="1" Background="{DynamicResource ThemeDivider}" Margin="6,8" />
-
-                        <TextBlock Text="深色主题" Style="{StaticResource MutedText}" Margin="8,2,0,4" />
-                        <ItemsControl x:Name="ThemeListDark" ItemTemplate="{StaticResource ThemeItemTemplate}">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <UniformGrid Columns="2" />
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                        </ItemsControl>
-
-                        <Border Height="1" Background="{DynamicResource ThemeDivider}" Margin="6,8" />
-
-                        <TextBlock Text="提示：也可以点右下角「Aa」一站式调主题、行高、段距和栏宽"
-                                   Style="{StaticResource MutedText}" FontSize="11"
-                                   Margin="8,0,8,4" TextWrapping="Wrap" />
-                    </StackPanel>
-                </ScrollViewer>
-            </Border>
-        </DataTemplate>
 
         <DataTemplate x:Key="PalettePopupTemplate">
             <Border Width="540" Background="{DynamicResource ThemeCardBg}" CornerRadius="11"
@@ -732,24 +721,25 @@
 
         <DataTemplate x:Key="FolderPanelTemplate">
 <DockPanel x:Name="FolderPanel" Visibility="Collapsed">
-                            <Grid DockPanel.Dock="Top" Margin="2,0,2,6">
+                            <Grid x:Name="FolderToolbar" DockPanel.Dock="Top" Margin="2,0,2,6">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
 
                                 <TextBox x:Name="FolderSearchBox" Grid.Column="0"
-                                         Style="{StaticResource SearchTextBox}" Tag="搜文件夹全文…"
+                                         Style="{StaticResource SearchTextBox}" Tag="搜书库全文…"
                                          TextChanged="FolderSearch_TextChanged"
                                          KeyDown="FolderSearch_KeyDown"
-                                         ToolTip="搜索当前文件夹内所有 .md 文档正文，回车打开首条，Esc 清空" />
+                                         ToolTip="搜索书库里所有 .md 文档正文，回车打开首条，Esc 清空" />
 
                                 <Button x:Name="PickFolderButton" Grid.Column="1"
                                         Style="{StaticResource FlatIconButton}" Width="28" Height="28"
                                         Margin="4,0,0,0" VerticalAlignment="Center"
                                         Click="PickFolder_Click"
-                                        ToolTip="选择文件夹" AutomationProperties.Name="选择文件夹">
+                                        ToolTip="添加书库文件夹（可多选）" AutomationProperties.Name="添加书库文件夹">
                                     <Path Style="{StaticResource StatusIconPath}"
                                           Data="M2,4.4 A1,1 0 0 1 3,3.4 H6.1 L7.5,5 H13 A1,1 0 0 1 14,6 V11.8 A1,1 0 0 1 13,12.8 H3 A1,1 0 0 1 2,11.8 Z" />
                                 </Button>
@@ -761,17 +751,26 @@
                                     <Path Style="{StaticResource StatusIconPath}"
                                           Data="M12.8,5.2 A5,5 0 1 0 13.2,9.5 M13.2,2.8 V6.2 H9.8" />
                                 </Button>
+                                <Button x:Name="ClearFoldersButton" Grid.Column="3"
+                                        Style="{StaticResource FlatIconButton}" Width="28" Height="28"
+                                        Margin="1,0,0,0" VerticalAlignment="Center"
+                                        Click="ClearFolders_Click"
+                                        ToolTip="清空书库文件夹" AutomationProperties.Name="清空书库文件夹">
+                                    <Path Style="{StaticResource StatusIconPath}"
+                                          Data="M3.5,4.5 H12.5 M6,4.5 V3.2 H10 V4.5 M4.8,4.5 L5.3,12.8 H10.7 L11.2,4.5 M6.8,7 V10.5 M9.2,7 V10.5" />
+                                </Button>
                             </Grid>
 
                             <StackPanel x:Name="FolderEmptyHint" DockPanel.Dock="Top" Visibility="Collapsed"
                                         Margin="6,18,6,0" HorizontalAlignment="Stretch">
                                 <TextBlock Style="{StaticResource MutedText}" TextWrapping="Wrap"
                                            TextAlignment="Center" LineHeight="19"
-                                           Text="尚未选择书库文件夹。点击上方文件夹图标，或直接把文件夹拖入窗口，即可浏览其中的 .md 和 .epub。" />
-                                <Button Content="选择文件夹" Style="{StaticResource GhostButton}"
+                                           Text="尚未添加书库文件夹。点击下方按钮（可多选），或直接把文件夹拖入窗口，即可浏览其中的 .md 和 .epub。" />
+                                <Button Content="添加文件夹" Style="{StaticResource GhostButton}"
                                         Padding="12,5" FontSize="12" Margin="0,12,0,0"
                                         HorizontalAlignment="Center" Click="PickFolder_Click" />
                             </StackPanel>
+
 
                             <ListBox x:Name="FolderSearchList" Visibility="Collapsed"
                                      BorderThickness="0" Background="Transparent"
@@ -795,7 +794,7 @@
                             <TreeView x:Name="FileTree" Background="Transparent" BorderThickness="0"
                                       ItemTemplate="{StaticResource FileNodeTemplate}"
                                       ItemContainerStyle="{StaticResource FileTreeItemStyle}"
-                                      ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                       MouseDoubleClick="FileTree_MouseDoubleClick"
                                       KeyDown="FileTree_KeyDown" />
                         </DockPanel>
@@ -1304,9 +1303,6 @@
                Placement="Bottom" StaysOpen="False" AllowsTransparency="True"
                PopupAnimation="Fade" VerticalOffset="4" />
 
-        <Popup x:Name="ThemePopup" PlacementTarget="{Binding ElementName=ToolsMenuItem}"
-               Placement="Bottom" StaysOpen="False" AllowsTransparency="True"
-               PopupAnimation="Fade" VerticalOffset="4" />
 
         <Popup x:Name="PalettePopup" PlacementTarget="{Binding ElementName=ContentGrid}"
                Placement="Relative" StaysOpen="False" AllowsTransparency="True"

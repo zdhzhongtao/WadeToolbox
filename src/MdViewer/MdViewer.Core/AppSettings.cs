@@ -129,8 +129,11 @@ namespace MdViewer.Core
         /// <summary>当前自定义皮肤（%APPDATA%\MdViewer\themes 下的 css 文件名，空 = 用内置主题）。</summary>
         public string SkinFile { get; set; } = string.Empty;
 
-        /// <summary>文件夹树打开的根目录。</summary>
+        /// <summary>兼容旧配置：首个书库文件夹（新代码读写 <see cref="FolderRoots"/>，这里始终同步为其中第一个）。</summary>
         public string FolderRoot { get; set; } = string.Empty;
+
+        /// <summary>文件页签里添加的所有书库文件夹（有序、去重）。</summary>
+        public List<string> FolderRoots { get; set; } = new List<string>();
 
         /// <summary>启动时打开上次看的那篇。</summary>
         public bool RestoreLastDocument { get; set; } = true;
@@ -292,7 +295,26 @@ namespace MdViewer.Core
             if (tab != "toc" && tab != "files" && tab != "notes") tab = "toc";
             settings.SidebarTab = tab;
 
-            if (settings.FolderRoot == null) settings.FolderRoot = string.Empty;
+            // 书库文件夹：清洗 + 去重；旧配置只有 FolderRoot 时迁移到 FolderRoots，FolderRoot 始终等于第一个。
+            var normalizedRoots = new List<string>();
+            var rootSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (settings.FolderRoots != null)
+            {
+                foreach (string rawRoot in settings.FolderRoots)
+                {
+                    string root = NormalizeFolderRoot(rawRoot);
+                    if (root != null && rootSeen.Add(root)) normalizedRoots.Add(root);
+                }
+            }
+            if (normalizedRoots.Count == 0)
+            {
+                string legacy = NormalizeFolderRoot(settings.FolderRoot);
+                if (legacy != null && rootSeen.Add(legacy)) normalizedRoots.Add(legacy);
+            }
+            if (normalizedRoots.Count > 24) normalizedRoots.RemoveRange(24, normalizedRoots.Count - 24);
+            settings.FolderRoots = normalizedRoots;
+            settings.FolderRoot = normalizedRoots.Count > 0 ? normalizedRoots[0] : string.Empty;
+
             if (settings.LastDocument == null) settings.LastDocument = string.Empty;
             if (settings.ExternalEditor == null) settings.ExternalEditor = string.Empty;
             if (settings.SkinFile == null) settings.SkinFile = string.Empty;
@@ -336,6 +358,17 @@ namespace MdViewer.Core
                 settings.TocMaxLevel = 4;
 
             if (settings.Version < CurrentVersion) settings.Version = CurrentVersion;
+        }
+
+        private static string NormalizeFolderRoot(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            string value = raw.Trim().Trim('"');
+            if (value.Length == 0) return null;
+            try { value = Path.GetFullPath(value); }
+            catch (Exception) { }
+            if (value.Length > 3) value = value.TrimEnd('\\', '/');
+            return value.Length == 0 ? null : value;
         }
 
         private static bool IsFinite(double value)
@@ -454,6 +487,9 @@ namespace MdViewer.Core
                 : new List<string>();
             defaults.LastDocument = current.LastDocument ?? string.Empty;
             defaults.FolderRoot = current.FolderRoot ?? string.Empty;
+            defaults.FolderRoots = current.FolderRoots != null
+                ? new List<string>(current.FolderRoots)
+                : new List<string>();
             defaults.SidebarTab = current.SidebarTab ?? "toc";
 
             Normalize(defaults);

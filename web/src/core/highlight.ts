@@ -1,36 +1,46 @@
 import { escapeHtml } from './dom'
 
+/** 超大 JSON 不拆海量 <span> 节点，退回纯文本转义避免主线程卡死 */
+const HIGHLIGHT_MAX_CHARS = 200_000
+
 /** 给已经格式化好的 JSON 字符串上色，返回可安全插入的 HTML */
 export function highlightJSON(raw: string): string {
+  if (raw.length > HIGHLIGHT_MAX_CHARS) return escapeHtml(raw)
+
   const re = /("(?:\\u[a-fA-F0-9]{4}|\\[^u]|[^\\"])*")(\s*:)?|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g
-  let out = ''
+  const parts: string[] = []
   let last = 0
   let m: RegExpExecArray | null
 
   while ((m = re.exec(raw)) !== null) {
-    out += escapeHtml(raw.slice(last, m.index))
+    if (m.index > last) parts.push(escapeHtml(raw.slice(last, m.index)))
     const [full, str, colon, lit, num] = m
     if (str !== undefined) {
-      out += `<span class="tok-${colon ? 'key' : 'str'}">${escapeHtml(str)}</span>`
-      if (colon) out += escapeHtml(colon)
+      parts.push(`<span class="tok-${colon ? 'key' : 'str'}">${escapeHtml(str)}</span>`)
+      if (colon) parts.push(escapeHtml(colon))
     } else if (lit !== undefined) {
-      out += `<span class="tok-bool">${lit}</span>`
+      parts.push(`<span class="tok-bool">${lit}</span>`)
     } else if (num !== undefined) {
-      out += `<span class="tok-num">${escapeHtml(num)}</span>`
+      parts.push(`<span class="tok-num">${escapeHtml(num)}</span>`)
     }
     last = m.index + full.length
   }
-  out += escapeHtml(raw.slice(last))
-  return out
+  if (last < raw.length) parts.push(escapeHtml(raw.slice(last)))
+  return parts.join('')
 }
 
 /** 把字节偏移换算成行列号（1 起） */
 export function locate(text: string, pos: number): { line: number; col: number } {
   const clamped = Math.max(0, Math.min(pos, text.length))
-  const before = text.slice(0, clamped)
-  const line = before.split('\n').length
-  const col = clamped - before.lastIndexOf('\n')
-  return { line, col }
+  let line = 1
+  let lastNl = -1
+  let idx = text.indexOf('\n')
+  while (idx !== -1 && idx < clamped) {
+    line++
+    lastNl = idx
+    idx = text.indexOf('\n', idx + 1)
+  }
+  return { line, col: clamped - lastNl }
 }
 
 /**
@@ -49,9 +59,8 @@ export function jsonErrorPosition(msg: string, text: string): { line: number; co
 
   // 输入被截断：位置就是结尾
   if (/Unexpected end|end of JSON input|Unterminated/i.test(msg)) {
-    const line = text.split('\n').length
-    const col = text.length - text.lastIndexOf('\n')
-    return { line, col }
+    return locate(text, text.length)
   }
   return null
 }
+

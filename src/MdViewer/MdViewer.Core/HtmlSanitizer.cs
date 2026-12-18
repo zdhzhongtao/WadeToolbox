@@ -26,38 +26,8 @@ namespace MdViewer.Core
             "script", "style", "iframe", "object", "frame", "frameset", "title", "noscript"
         };
 
-        /// <summary>只删标签本身的元素（没有闭合标签，或由浏览器自己配对）。</summary>
-        private static readonly HashSet<string> VoidBlocked = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "link", "base", "meta", "embed"
-        };
-
-        /// <summary>连同内容一起丢弃的标签（表单控件是钓鱼页的入口，也不属于 Markdown 语法）。</summary>
-        private static readonly HashSet<string> FormBlocked = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "form", "input", "textarea", "select", "option"
-        };
-
-        /// <summary>即使没配成对（自闭合 / 未闭合），标签本身也必须丢掉。</summary>
-        private static readonly HashSet<string> TagBlocked = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "script", "style", "iframe", "object", "frame", "frameset", "title", "noscript", "embed", "link", "base", "meta"
-        };
-
         private static readonly Regex CommentsRegex = new Regex(
             @"<!--.*?-->", RegexOptions.Singleline | RegexOptions.Compiled);
-
-        private static readonly Regex TagName = new Regex(@"^<\s*(/?)\s*([a-zA-Z][a-zA-Z0-9:-]*)", RegexOptions.Compiled);
-
-        private static readonly HashSet<string> UrlAttrNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "href", "src", "xlink:href", "action", "formaction", "poster"
-        };
-
-        private static readonly HashSet<string> SvgAnimTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "set", "animate", "animatetransform", "animatemotion"
-        };
 
         private static readonly string[] DangerousSchemes =
         {
@@ -96,6 +66,7 @@ namespace MdViewer.Core
 
         private static string RemoveBlockElements(string text)
         {
+            if (text.IndexOf('<') < 0) return text;
             foreach (string name in BlockElements)
                 text = RemoveElement(text, name);
             return text;
@@ -239,8 +210,7 @@ namespace MdViewer.Core
                     continue;
                 }
 
-                string tag = input.Substring(i, end - i + 1);
-                sb.Append(CleanTag(tag));
+                CleanTagInto(input, i, end, sb);
                 i = end + 1;
             }
             return sb.ToString();
@@ -249,6 +219,76 @@ namespace MdViewer.Core
         private static bool LooksLikeTagStart(char ch)
         {
             return char.IsLetter(ch) || ch == '/' || ch == '!' || ch == '?';
+        }
+
+        private static bool IsAsciiLetter(char ch)
+        {
+            return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
+        }
+
+        private static bool IsTagNameChar(char ch)
+        {
+            return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+                || (ch >= '0' && ch <= '9') || ch == ':' || ch == '-';
+        }
+
+        private static bool IsBlockedTagName(ReadOnlySpan<char> name)
+        {
+            switch (name.Length)
+            {
+                case 4:
+                    return name.Equals("link", StringComparison.OrdinalIgnoreCase)
+                        || name.Equals("base", StringComparison.OrdinalIgnoreCase)
+                        || name.Equals("meta", StringComparison.OrdinalIgnoreCase)
+                        || name.Equals("form", StringComparison.OrdinalIgnoreCase);
+                case 5:
+                    return name.Equals("style", StringComparison.OrdinalIgnoreCase)
+                        || name.Equals("frame", StringComparison.OrdinalIgnoreCase)
+                        || name.Equals("title", StringComparison.OrdinalIgnoreCase)
+                        || name.Equals("embed", StringComparison.OrdinalIgnoreCase)
+                        || name.Equals("input", StringComparison.OrdinalIgnoreCase);
+                case 6:
+                    return name.Equals("script", StringComparison.OrdinalIgnoreCase)
+                        || name.Equals("iframe", StringComparison.OrdinalIgnoreCase)
+                        || name.Equals("object", StringComparison.OrdinalIgnoreCase)
+                        || name.Equals("select", StringComparison.OrdinalIgnoreCase)
+                        || name.Equals("option", StringComparison.OrdinalIgnoreCase);
+                case 8:
+                    return name.Equals("frameset", StringComparison.OrdinalIgnoreCase)
+                        || name.Equals("noscript", StringComparison.OrdinalIgnoreCase)
+                        || name.Equals("textarea", StringComparison.OrdinalIgnoreCase);
+                default:
+                    return false;
+            }
+        }
+
+        private static bool IsSvgAnimTag(ReadOnlySpan<char> name)
+        {
+            switch (name.Length)
+            {
+                case 3: return name.Equals("set", StringComparison.OrdinalIgnoreCase);
+                case 7: return name.Equals("animate", StringComparison.OrdinalIgnoreCase);
+                case 13: return name.Equals("animatemotion", StringComparison.OrdinalIgnoreCase);
+                case 16: return name.Equals("animatetransform", StringComparison.OrdinalIgnoreCase);
+                default: return false;
+            }
+        }
+
+        private static bool IsUrlAttrName(ReadOnlySpan<char> attrName)
+        {
+            switch (attrName.Length)
+            {
+                case 3: return attrName.Equals("src", StringComparison.OrdinalIgnoreCase);
+                case 4: return attrName.Equals("href", StringComparison.OrdinalIgnoreCase);
+                case 6:
+                    return attrName.Equals("action", StringComparison.OrdinalIgnoreCase)
+                        || attrName.Equals("poster", StringComparison.OrdinalIgnoreCase);
+                case 10:
+                    return attrName.Equals("xlink:href", StringComparison.OrdinalIgnoreCase)
+                        || attrName.Equals("formaction", StringComparison.OrdinalIgnoreCase);
+                default:
+                    return false;
+            }
         }
 
         /// <summary>找标签的 `>`，跳过引号里的内容。遇到嵌套的 `&lt;` 认为标签不合法。</summary>
@@ -274,84 +314,120 @@ namespace MdViewer.Core
             return -1;
         }
 
-        private static string CleanTag(string tag)
+        private static void CleanTagInto(string input, int start, int end, StringBuilder output)
         {
-            Match nameMatch = TagName.Match(tag);
-            if (!nameMatch.Success) return tag;
+            int pos = start + 1; // 跳过 '<'
+            while (pos < end && char.IsWhiteSpace(input[pos])) pos++;
 
-            bool isClosing = nameMatch.Groups[1].Value == "/";
-            string name = nameMatch.Groups[2].Value;
-            if (TagBlocked.Contains(name) || VoidBlocked.Contains(name) || FormBlocked.Contains(name))
-                return string.Empty;
-            if (isClosing) return "</" + name + ">";
+            bool isClosing = false;
+            if (pos < end && input[pos] == '/')
+            {
+                isClosing = true;
+                pos++;
+                while (pos < end && char.IsWhiteSpace(input[pos])) pos++;
+            }
 
-            int pos = nameMatch.Length;
-            int limit = tag.Length - 1; // 跳过结尾 '>'
+            if (pos >= end || !IsAsciiLetter(input[pos]))
+            {
+                output.Append(input, start, end - start + 1);
+                return;
+            }
+
+            int nameStart = pos;
+            pos++;
+            while (pos < end && IsTagNameChar(input[pos])) pos++;
+            int nameLen = pos - nameStart;
+            ReadOnlySpan<char> nameSpan = input.AsSpan(nameStart, nameLen);
+
+            if (IsBlockedTagName(nameSpan))
+                return;
+
+            // 快路径 1：合法闭标签（</p>、</li>、</td> 等），零子串零正则直接写回
+            if (isClosing)
+            {
+                output.Append("</").Append(input, nameStart, nameLen).Append('>');
+                return;
+            }
+
+            int limit = end; // 指向结尾 '>'
             bool selfClosing = false;
-            if (limit > pos && tag[limit - 1] == '/')
+            if (limit > pos && input[limit - 1] == '/')
             {
                 selfClosing = true;
                 limit--;
             }
 
-            bool isSvgAnim = SvgAnimTags.Contains(name);
-            var sb = new StringBuilder(tag.Length);
-            sb.Append('<').Append(name);
+            // 快路径 2：无属性开标签 / 自闭合标签（<p>、<li>、<strong>、<br/> 等），零额外分配直接写回
+            int scan = pos;
+            while (scan < limit && (char.IsWhiteSpace(input[scan]) || input[scan] == '/')) scan++;
+            if (scan >= limit)
+            {
+                output.Append('<').Append(input, nameStart, nameLen);
+                if (selfClosing) output.Append(" /");
+                output.Append('>');
+                return;
+            }
+
+            bool isSvgAnim = IsSvgAnimTag(nameSpan);
+            output.Append('<').Append(input, nameStart, nameLen);
+            pos = scan;
 
             // 属性级词法扫描：严格区分属性名与引号内属性值，绝不会误伤 alt="onclick=..."
             while (pos < limit)
             {
-                while (pos < limit && (char.IsWhiteSpace(tag[pos]) || tag[pos] == '/')) pos++;
+                while (pos < limit && (char.IsWhiteSpace(input[pos]) || input[pos] == '/')) pos++;
                 if (pos >= limit) break;
 
-                int nameStart = pos;
-                while (pos < limit && !char.IsWhiteSpace(tag[pos]) && tag[pos] != '=' && tag[pos] != '/') pos++;
-                string attrName = tag.Substring(nameStart, pos - nameStart);
-                if (attrName.Length == 0) { pos++; continue; }
+                int attrStart = pos;
+                while (pos < limit && !char.IsWhiteSpace(input[pos]) && input[pos] != '=' && input[pos] != '/') pos++;
+                int attrLen = pos - attrStart;
+                if (attrLen == 0) { pos++; continue; }
+                ReadOnlySpan<char> attrSpan = input.AsSpan(attrStart, attrLen);
 
-                while (pos < limit && char.IsWhiteSpace(tag[pos])) pos++;
+                while (pos < limit && char.IsWhiteSpace(input[pos])) pos++;
 
                 bool hasValue = false;
                 char quoteChar = '\0';
-                string rawValue = string.Empty;
-                if (pos < limit && tag[pos] == '=')
+                int valStart = pos;
+                int valLen = 0;
+                if (pos < limit && input[pos] == '=')
                 {
                     hasValue = true;
                     pos++;
-                    while (pos < limit && char.IsWhiteSpace(tag[pos])) pos++;
-                    if (pos < limit && (tag[pos] == '"' || tag[pos] == '\''))
+                    while (pos < limit && char.IsWhiteSpace(input[pos])) pos++;
+                    if (pos < limit && (input[pos] == '"' || input[pos] == '\''))
                     {
-                        quoteChar = tag[pos++];
-                        int valStart = pos;
-                        while (pos < limit && tag[pos] != quoteChar) pos++;
-                        rawValue = tag.Substring(valStart, pos - valStart);
-                        if (pos < limit && tag[pos] == quoteChar) pos++;
+                        quoteChar = input[pos++];
+                        valStart = pos;
+                        while (pos < limit && input[pos] != quoteChar) pos++;
+                        valLen = pos - valStart;
+                        if (pos < limit && input[pos] == quoteChar) pos++;
                     }
                     else
                     {
-                        int valStart = pos;
-                        while (pos < limit && !char.IsWhiteSpace(tag[pos]))
+                        valStart = pos;
+                        while (pos < limit && !char.IsWhiteSpace(input[pos]))
                         {
                             // 形如 <img src=x/onerror=alert(1)>：在无引号属性值中遇到 '/' 且后面紧跟另一属性(含 '=')时截断，
                             // 既保留合法无引号路径 src=images/a.png，又防止 '/' 粘连事件属性绕过清洗。
-                            if (tag[pos] == '/')
+                            if (input[pos] == '/')
                             {
                                 int look = pos + 1;
-                                while (look < limit && !char.IsWhiteSpace(tag[look]) && tag[look] != '=' && tag[look] != '/')
+                                while (look < limit && !char.IsWhiteSpace(input[look]) && input[look] != '=' && input[look] != '/')
                                     look++;
-                                if (look > pos + 1 && look < limit && tag[look] == '=')
+                                if (look > pos + 1 && look < limit && input[look] == '=')
                                     break;
                             }
                             pos++;
                         }
-                        rawValue = tag.Substring(valStart, pos - valStart);
+                        valLen = pos - valStart;
                     }
                 }
 
                 // 1) 事件属性 on* / srcdoc / srcset 一律剥掉
-                if ((attrName.Length >= 3 && attrName.StartsWith("on", StringComparison.OrdinalIgnoreCase) && IsAsciiLetters(attrName, 2))
-                    || string.Equals(attrName, "srcdoc", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(attrName, "srcset", StringComparison.OrdinalIgnoreCase))
+                if ((attrLen >= 3 && attrSpan.StartsWith("on", StringComparison.OrdinalIgnoreCase) && IsAsciiLetters(attrSpan.Slice(2)))
+                    || attrSpan.Equals("srcdoc", StringComparison.OrdinalIgnoreCase)
+                    || attrSpan.Equals("srcset", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
@@ -359,63 +435,64 @@ namespace MdViewer.Core
                 // 2) SVG 动画标签禁止改写 href/on* 或注入危险协议
                 if (isSvgAnim)
                 {
-                    if (string.Equals(attrName, "attributeName", StringComparison.OrdinalIgnoreCase))
+                    if (attrSpan.Equals("attributeName", StringComparison.OrdinalIgnoreCase))
                     {
-                        string targetAttr = rawValue.Trim();
-                        if (UrlAttrNames.Contains(targetAttr) || targetAttr.StartsWith("on", StringComparison.OrdinalIgnoreCase))
+                        ReadOnlySpan<char> targetAttr = input.AsSpan(valStart, valLen).Trim();
+                        if (IsUrlAttrName(targetAttr) || targetAttr.StartsWith("on", StringComparison.OrdinalIgnoreCase))
                             continue;
                     }
-                    else if ((string.Equals(attrName, "to", StringComparison.OrdinalIgnoreCase)
-                              || string.Equals(attrName, "from", StringComparison.OrdinalIgnoreCase)
-                              || string.Equals(attrName, "values", StringComparison.OrdinalIgnoreCase))
-                             && IsDangerousUrl(rawValue))
+                    else if ((attrSpan.Equals("to", StringComparison.OrdinalIgnoreCase)
+                              || attrSpan.Equals("from", StringComparison.OrdinalIgnoreCase)
+                              || attrSpan.Equals("values", StringComparison.OrdinalIgnoreCase))
+                             && IsDangerousUrlSpan(input.AsSpan(valStart, valLen)))
                     {
                         continue;
                     }
                 }
 
                 // 3) URL 类属性
-                if (hasValue && UrlAttrNames.Contains(attrName))
+                if (hasValue && IsUrlAttrName(attrSpan))
                 {
-                    if (IsDangerousUrl(rawValue))
+                    if (IsDangerousUrlSpan(input.AsSpan(valStart, valLen)))
                     {
-                        sb.Append(' ').Append(attrName).Append("=\"#\"");
+                        output.Append(' ').Append(input, attrStart, attrLen).Append("=\"#\"");
                     }
                     else
                     {
                         char q = quoteChar != '\0' ? quoteChar : '"';
-                        sb.Append(' ').Append(attrName).Append('=').Append(q).Append(rawValue).Append(q);
+                        output.Append(' ').Append(input, attrStart, attrLen).Append('=').Append(q)
+                              .Append(input, valStart, valLen).Append(q);
                     }
                     continue;
                 }
 
                 // 4) 行内 style
-                if (hasValue && string.Equals(attrName, "style", StringComparison.OrdinalIgnoreCase))
+                if (hasValue && attrSpan.Equals("style", StringComparison.OrdinalIgnoreCase))
                 {
-                    string decoded = WebUtility.HtmlDecode(rawValue);
+                    string rawStyle = input.Substring(valStart, valLen);
+                    string decoded = WebUtility.HtmlDecode(rawStyle);
                     string safe = SanitizeStyle(decoded);
                     if (safe.Length > 0)
-                        sb.Append(" style=\"").Append(WebUtility.HtmlEncode(safe)).Append('"');
+                        output.Append(" style=\"").Append(WebUtility.HtmlEncode(safe)).Append('"');
                     continue;
                 }
 
-                // 5) 其余普通属性原样保留
-                sb.Append(' ').Append(attrName);
+                // 5) 其余普通属性原样保留（零子串分配直接切片写入）
+                output.Append(' ').Append(input, attrStart, attrLen);
                 if (hasValue)
                 {
                     char q = quoteChar != '\0' ? quoteChar : '"';
-                    sb.Append('=').Append(q).Append(rawValue).Append(q);
+                    output.Append('=').Append(q).Append(input, valStart, valLen).Append(q);
                 }
             }
 
-            if (selfClosing) sb.Append(" /");
-            sb.Append('>');
-            return sb.ToString();
+            if (selfClosing) output.Append(" /");
+            output.Append('>');
         }
 
-        private static bool IsAsciiLetters(string text, int start)
+        private static bool IsAsciiLetters(ReadOnlySpan<char> text)
         {
-            for (int i = start; i < text.Length; i++)
+            for (int i = 0; i < text.Length; i++)
             {
                 char ch = text[i];
                 if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'))) return false;
@@ -463,9 +540,37 @@ namespace MdViewer.Core
         public static bool IsDangerousUrl(string value)
         {
             if (string.IsNullOrWhiteSpace(value)) return false;
+            return IsDangerousUrlSpan(value.AsSpan());
+        }
 
-            // 先还原数字实体（含无分号写法）与标准实体，再掐掉空白与不可见字符
-            string raw = NumericEntity.Replace(value, match =>
+        private static bool IsDangerousUrlSpan(ReadOnlySpan<char> value)
+        {
+            if (value.IsEmpty) return false;
+
+            // 快路径：不含 '&'（没有 HTML 实体需要解码）时直接跳过空白/控制符并检查首字母与协议前缀，零分配
+            if (value.IndexOf('&') < 0)
+            {
+                Span<char> prefix = stackalloc char[24];
+                int len = 0;
+                for (int i = 0; i < value.Length && len < prefix.Length; i++)
+                {
+                    char ch = value[i];
+                    if (ch <= 0x20 || ch == 0x7F || ch == '\u200B' || ch == '\uFEFF') continue;
+                    if (ch >= 'A' && ch <= 'Z') ch = (char)(ch + ('a' - 'A'));
+                    if (len == 0 && ch != 'j' && ch != 'v' && ch != 'd') return false;
+                    prefix[len++] = ch;
+                }
+                if (len == 0) return false;
+                ReadOnlySpan<char> normalized = prefix.Slice(0, len);
+                for (int i = 0; i < DangerousSchemes.Length; i++)
+                {
+                    if (normalized.StartsWith(DangerousSchemes[i].AsSpan(), StringComparison.Ordinal)) return true;
+                }
+                return false;
+            }
+
+            // 含 '&'：还原数字实体（含无分号写法）与标准实体，再掐掉空白与不可见字符
+            string raw = NumericEntity.Replace(value.ToString(), match =>
             {
                 try
                 {

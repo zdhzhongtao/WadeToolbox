@@ -101,3 +101,39 @@ export function fmtBytes(n: number): string {
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
   return `${(n / 1024 / 1024).toFixed(2)} MB`
 }
+
+/** 统计 UTF-8 字节数，不分配临时 Blob / Uint8Array */
+export function utf8ByteLength(text: string): number {
+  let bytes = 0
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    if (code < 0x80) {
+      bytes += 1
+    } else if (code < 0x800) {
+      bytes += 2
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1)
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4
+        i++
+      } else {
+        bytes += 3
+      }
+    } else {
+      bytes += 3
+    }
+  }
+  return bytes
+}
+
+/** 统计行数，等价于 text.split('\n').length 但零数组分配 */
+export function countLines(text: string): number {
+  let lines = 1
+  let pos = 0
+  while ((pos = text.indexOf('\n', pos)) !== -1) {
+    lines++
+    pos++
+  }
+  return lines
+}
+

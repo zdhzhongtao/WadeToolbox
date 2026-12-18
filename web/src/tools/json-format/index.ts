@@ -1,6 +1,6 @@
 import { el } from '../../core/dom'
 import { highlightJSON, jsonErrorPosition } from '../../core/highlight'
-import { copy, debounce, download, fmtBytes, toast } from '../../core/kit'
+import { copy, countLines, debounce, download, fmtBytes, toast, utf8ByteLength } from '../../core/kit'
 import { sendMenu } from '../../core/transfer'
 import { btn, check, foot, pane, seg, toolbar } from '../../core/ui'
 
@@ -27,7 +27,7 @@ function sortDeep(value: unknown): unknown {
   return value
 }
 
-export default function render(root: HTMLElement, ctx?: { src: string | null; params?: URLSearchParams }): void {
+export default function render(root: HTMLElement, ctx?: { src: string | null; params?: URLSearchParams }): () => void {
   let indent: 2 | 4 | '\t' = 2
   let sortKeys = false
   let lastGood = ''
@@ -75,13 +75,15 @@ export default function render(root: HTMLElement, ctx?: { src: string | null; pa
     try {
       const data: unknown = JSON.parse(text)
       const payload = sortKeys ? sortDeep(data) : data
-      const pretty = JSON.stringify(payload, null, indent === '\t' ? '\t' : indent)
-      const final = mode === 'minify' ? JSON.stringify(payload) : pretty
+      const final =
+        mode === 'minify'
+          ? JSON.stringify(payload)
+          : JSON.stringify(payload, null, indent === '\t' ? '\t' : indent)
       out.innerHTML = highlightJSON(final)
       msg.className = 'msg'
       msg.textContent = ''
       lastGood = final
-      outFoot.textContent = `${mode === 'minify' ? '已压缩' : '已格式化'} · ${final.split('\n').length} 行 · ${final.length} 字符 · ${fmtBytes(new Blob([final]).size)}`
+      outFoot.textContent = `${mode === 'minify' ? '已压缩' : '已格式化'} · ${countLines(final)} 行 · ${final.length} 字符 · ${fmtBytes(utf8ByteLength(final))}`
     } catch (err) {
       fail((err as Error).message)
     }
@@ -93,6 +95,7 @@ export default function render(root: HTMLElement, ctx?: { src: string | null; pa
   input.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       e.preventDefault()
+      lazyRun.cancel()
       run()
     }
   })
@@ -179,8 +182,10 @@ export default function render(root: HTMLElement, ctx?: { src: string | null; pa
     input.value = ctx.src
     if (wantMinify) setMode('minify')
     else run()
-    return
+  } else {
+    if (wantMinify) setMode('minify')
+    input.focus()
   }
-  if (wantMinify) setMode('minify')
-  input.focus()
+
+  return () => lazyRun.cancel()
 }

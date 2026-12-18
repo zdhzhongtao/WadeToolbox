@@ -854,23 +854,15 @@
                 }
             }
 
-            // 超长代码块（> 30 行）提供一键折叠/展开按钮，长文档扫读更清爽
+            // 超长代码块（> 30 行）提供一键折叠/展开按钮，长文档扫读更清爽（零数组分配计数）
             var rawText = (codeEl ? codeEl.textContent : pre.textContent) || '';
-            var lineCount = rawText.split('\n').length;
-            if (lineCount > 30) {
+            if (hasMoreThanLines(rawText, 30)) {
                 var foldBtn = document.createElement('button');
                 foldBtn.className = 'fold-btn';
                 foldBtn.type = 'button';
                 foldBtn.setAttribute('aria-label', '折叠或展开长代码块');
                 foldBtn.setAttribute('aria-pressed', 'false');
                 toolbar.appendChild(foldBtn);
-                (function (container, fBtn) {
-                    fBtn.addEventListener('click', function () {
-                        var on = container.classList.toggle('folded');
-                        fBtn.classList.toggle('on', on);
-                        fBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
-                    });
-                })(wrapper, foldBtn);
             }
 
             var wrapBtn = document.createElement('button');
@@ -887,38 +879,22 @@
             toolbar.appendChild(btn);
 
             wrapper.appendChild(toolbar);
-
-            (function (container, wBtn, cBtn) {
-                wBtn.addEventListener('click', function () {
-                    var on = container.classList.toggle('wrapped');
-                    wBtn.classList.toggle('on', on);
-                    wBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
-                });
-                cBtn.addEventListener('click', function () {
-                    var target = container.querySelector('code') || container.querySelector('pre');
-                    var text = readCodeText(target);
-                    var done = function (ok) {
-                        cBtn.classList.toggle('done', ok !== false);
-                        cBtn.setAttribute('aria-label', ok !== false ? '已复制' : '复制代码');
-                        setTimeout(function () {
-                            cBtn.classList.remove('done');
-                            cBtn.setAttribute('aria-label', '复制代码');
-                        }, 1200);
-                    };
-                    if (navigator.clipboard && navigator.clipboard.writeText) {
-                        navigator.clipboard.writeText(text)
-                            .then(function () { done(true); })
-                            .catch(function () { fallbackCopy(text, done); });
-                    } else {
-                        fallbackCopy(text, done);
-                    }
-                });
-            })(wrapper, wrapBtn, btn);
         }
 
         if (deferredHighlights.length > 0) {
             scheduleDeferredHighlight(deferredHighlights);
         }
+    }
+
+    function hasMoreThanLines(text, threshold) {
+        var lines = 1;
+        for (var i = 0; i < text.length; i++) {
+            if (text.charCodeAt(i) === 10) {
+                lines++;
+                if (lines > threshold) return true;
+            }
+        }
+        return false;
     }
 
     function readCodeText(codeEl) {
@@ -975,7 +951,7 @@
         for (var i = 0; i < codes.length; i++) applyCodeLineNumbers(codes[i]);
     }
 
-    // 标题悬停 # 锚点复制（阅读态）
+    // 标题悬停 # 锚点复制（阅读态，点击由 root 统一事件委托处理，避免每标题一个闭包）
     function setupHeadingAnchors() {
         if (exporting || irMode) return;
         var headings = root.querySelectorAll('h1[id], h2[id], h3[id], h4[id], h5[id], h6[id]');
@@ -987,29 +963,9 @@
             btn.className = 'heading-anchor';
             btn.setAttribute('aria-hidden', 'true');
             btn.setAttribute('tabindex', '-1');
+            btn.setAttribute('data-anchor', h.id);
             btn.title = '复制章节锚点';
             btn.textContent = '#';
-            (function (anchorBtn, anchorId) {
-                anchorBtn.addEventListener('click', function (e) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    var text = '#' + anchorId;
-                    var done = function () {
-                        anchorBtn.textContent = '✓';
-                        anchorBtn.classList.add('copied');
-                        post('notice', '已复制章节锚点：' + text);
-                        setTimeout(function () {
-                            anchorBtn.textContent = '#';
-                            anchorBtn.classList.remove('copied');
-                        }, 1200);
-                    };
-                    if (navigator.clipboard && navigator.clipboard.writeText) {
-                        navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text, done); });
-                    } else {
-                        fallbackCopy(text, done);
-                    }
-                });
-            })(btn, h.id);
             h.appendChild(btn);
         }
     }
@@ -1127,6 +1083,90 @@
 
     // 点表头排序。数值列按数值排，其余按本地化字符串排；第三次点击恢复原始顺序。
     // 表头可能有多行（colspan/rowspan 分组），所以按「逻辑列号」而不是 cellIndex 取列。
+    // 排序点击与键盘事件统一委托给 root，彻底消除每张表、每个表头的重复闭包分配。
+    var tableSortMeta = typeof WeakMap === 'function' ? new WeakMap() : null;
+
+    function tableCellText(row, column) {
+        var index = 0;
+        for (var i = 0; i < row.cells.length; i++) {
+            var cell = row.cells[i];
+            var span = Math.max(1, cell.colSpan || 1);
+            if (column >= index && column < index + span) return (cell.textContent || '').trim();
+            index += span;
+        }
+        return '';
+    }
+
+    function tableCurrencyOf(text) {
+        var m = /[￥$€£]/.exec(text || '');
+        return m ? m[0] : '';
+    }
+
+    function tableParseNumber(text) {
+        if (!text) return null;
+        var cleaned = text.replace(/[,，\s￥$€£%]/g, '');
+        if (!/^-?\d+(\.\d+)?$/.test(cleaned)) return null;
+        var value = parseFloat(cleaned);
+        return isNaN(value) ? null : value;
+    }
+
+    function tableCompareCells(a, b) {
+        if (a === b) return 0;
+        var na = tableParseNumber(a);
+        var nb = tableParseNumber(b);
+        // 百分数与普通数、不同货币不放在一起比大小
+        if (na !== null && nb !== null
+            && (a.indexOf('%') >= 0) === (b.indexOf('%') >= 0)
+            && tableCurrencyOf(a) === tableCurrencyOf(b)) {
+            return na < nb ? -1 : 1;
+        }
+        return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+    }
+
+    function sortTableByHeader(th) {
+        var table = th.closest ? th.closest('table') : null;
+        if (!table) return;
+        var meta = tableSortMeta ? tableSortMeta.get(table) : table.__mdvSortMeta;
+        if (!meta) return;
+        var column = parseInt(th.getAttribute('data-sort-col'), 10);
+        if (!isFinite(column) || column < 0) return;
+
+        var tbody = meta.body;
+        if (!meta.original) {
+            meta.original = [];
+            for (var i = 0; i < tbody.rows.length; i++) meta.original.push(tbody.rows[i]);
+        }
+
+        var step = th.getAttribute('data-sort');
+        var next = step === 'asc' ? 'desc' : (step === 'desc' ? 'none' : 'asc');
+
+        var all = Array.prototype.slice.call(tbody.rows);
+        if (next === 'none') {
+            for (var r = 0; r < meta.original.length; r++) tbody.appendChild(meta.original[r]);
+        } else {
+            var sign = next === 'asc' ? 1 : -1;
+            var decorated = all.map(function (row, index) { return { row: row, index: index, key: tableCellText(row, column) }; });
+            decorated.sort(function (a, b) {
+                var result = sign * tableCompareCells(a.key, b.key);
+                return result !== 0 ? result : a.index - b.index;   // 稳定排序
+            });
+            for (var k = 0; k < decorated.length; k++) tbody.appendChild(decorated[k].row);
+        }
+
+        for (var t = 0; t < meta.headers.length; t++) {
+            meta.headers[t].removeAttribute('data-sort');
+            meta.headers[t].setAttribute('aria-sort', 'none');
+        }
+        if (next !== 'none') {
+            th.setAttribute('data-sort', next);
+            th.setAttribute('aria-sort', next === 'asc' ? 'ascending' : 'descending');
+        }
+
+        // 排序把行搬走了，标注的字符偏移随之变化；重新量一遍交给宿主存回去
+        var moved = measureAnnotations();
+        if (moved.length > 0) post('annotationsMoved', moved);
+    }
+
     function setupTableSort(table) {
         if (table.getAttribute('data-sort-ready') === '1') return;
         var head = table.tHead;
@@ -1135,7 +1175,6 @@
         if (!body || body.rows.length < 2) return;
         table.setAttribute('data-sort-ready', '1');
 
-        var original = null;
         var headers = [];
         var colMap = [];
         var occupied = [];
@@ -1160,98 +1199,17 @@
         if (headers.length === 0) return;
 
         for (var h = 0; h < headers.length; h++) {
-            (function (th, column) {
-                th.classList.add('sortable');
-                th.setAttribute('tabindex', '0');
-                th.setAttribute('aria-sort', 'none');
-                th.title = '点击排序';
-                th.addEventListener('click', function (e) {
-                    if (e.target && e.target.closest && e.target.closest('a')) return;
-                    sortBy(table, body, column, th);
-                });
-                th.addEventListener('keydown', function (e) {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        sortBy(table, body, column, th);
-                    }
-                });
-            })(headers[h], colMap[h]);
+            var th = headers[h];
+            th.classList.add('sortable');
+            th.setAttribute('data-sort-col', String(colMap[h]));
+            th.setAttribute('tabindex', '0');
+            th.setAttribute('aria-sort', 'none');
+            th.title = '点击排序';
         }
 
-        function snapshot() {
-            if (original) return;
-            original = [];
-            for (var i = 0; i < body.rows.length; i++) original.push(body.rows[i]);
-        }
-
-        function sortBy(tbl, tbody, column, th) {
-            snapshot();
-            var step = th.getAttribute('data-sort');
-            var next = step === 'asc' ? 'desc' : (step === 'desc' ? 'none' : 'asc');
-
-            var all = Array.prototype.slice.call(tbody.rows);
-            if (next === 'none') {
-                for (var r = 0; r < original.length; r++) tbody.appendChild(original[r]);
-            } else {
-                var sign = next === 'asc' ? 1 : -1;
-                var decorated = all.map(function (row, index) { return { row: row, index: index }; });
-                decorated.sort(function (a, b) {
-                    var result = sign * compare(cellText(a.row, column), cellText(b.row, column));
-                    return result !== 0 ? result : a.index - b.index;   // 稳定排序
-                });
-                for (var k = 0; k < decorated.length; k++) tbody.appendChild(decorated[k].row);
-            }
-
-            for (var t = 0; t < headers.length; t++) {
-                headers[t].removeAttribute('data-sort');
-                headers[t].setAttribute('aria-sort', 'none');
-            }
-            if (next !== 'none') {
-                th.setAttribute('data-sort', next);
-                th.setAttribute('aria-sort', next === 'asc' ? 'ascending' : 'descending');
-            }
-
-            // 排序把行搬走了，标注的字符偏移随之变化；重新量一遍交给宿主存回去
-            var moved = measureAnnotations();
-            if (moved.length > 0) post('annotationsMoved', moved);
-        }
-
-        function cellText(row, column) {
-            var index = 0;
-            for (var i = 0; i < row.cells.length; i++) {
-                var cell = row.cells[i];
-                var span = Math.max(1, cell.colSpan || 1);
-                if (column >= index && column < index + span) return (cell.textContent || '').trim();
-                index += span;
-            }
-            return '';
-        }
-
-        function currencyOf(text) {
-            var m = /[￥$€£]/.exec(text || '');
-            return m ? m[0] : '';
-        }
-
-        function compare(a, b) {
-            if (a === b) return 0;
-            var na = parseNumber(a);
-            var nb = parseNumber(b);
-            // 百分数与普通数、不同货币不放在一起比大小
-            if (na !== null && nb !== null
-                && (a.indexOf('%') >= 0) === (b.indexOf('%') >= 0)
-                && currencyOf(a) === currencyOf(b)) {
-                return na < nb ? -1 : 1;
-            }
-            return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
-        }
-
-        function parseNumber(text) {
-            if (!text) return null;
-            var cleaned = text.replace(/[,，\s￥$€£%]/g, '');
-            if (!/^-?\d+(\.\d+)?$/.test(cleaned)) return null;
-            var value = parseFloat(cleaned);
-            return isNaN(value) ? null : value;
-        }
+        var meta = { body: body, headers: headers, original: null };
+        if (tableSortMeta) tableSortMeta.set(table, meta);
+        else table.__mdvSortMeta = meta;
     }
 
     // ───────────────────────── 图片 ─────────────────────────
@@ -1265,11 +1223,14 @@
     function markFailedImages() {
         var images = root.querySelectorAll('img');
         for (var i = 0; i < images.length; i++) {
-            (function (img) {
-                img.addEventListener('error', function () { markBroken(img); });
-                // 有些图在 DOMContentLoaded 之前就已经失败了，error 事件不会再触发一次
-                if (img.complete && img.naturalWidth === 0) markBroken(img);
-            })(images[i]);
+            var img = images[i];
+            if (!exporting && i >= 2) {
+                if (!img.getAttribute('loading')) img.setAttribute('loading', 'lazy');
+                if (!img.getAttribute('decoding')) img.setAttribute('decoding', 'async');
+            }
+            // 有些图在 DOMContentLoaded 之前就已经失败了，error 事件不会再触发一次；
+            // 运行期的图片失败统一由 root 捕获阶段 error 委托处理。
+            if (img.complete && img.naturalWidth === 0) markBroken(img);
         }
     }
 
@@ -1454,7 +1415,7 @@
     }
 
     function setupLightbox() {
-        var api = ensureLightboxSingleton();
+        ensureLightboxSingleton();
         var images = root.querySelectorAll('img');
         for (var i = 0; i < images.length; i++) {
             var img = images[i];
@@ -1463,13 +1424,6 @@
             if (img.closest && img.closest('a[href]')) continue;
             img.setAttribute('data-lb', '1');
             img.classList.add('zoomable');
-            (function (target) {
-                target.addEventListener('click', function (e) {
-                    if (target.classList.contains('img-failed')) return;
-                    e.preventDefault();
-                    api.openImage(target);
-                });
-            })(img);
         }
     }
 
@@ -1539,13 +1493,18 @@
 
     function clearAnnotations() {
         var marks = root.querySelectorAll('mark.annot');
+        if (marks.length === 0) return;
+        var dirtyParents = [];
         for (var i = 0; i < marks.length; i++) {
             var mark = marks[i];
             var parent = mark.parentNode;
             if (!parent) continue;
             while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
             parent.removeChild(mark);
-            parent.normalize();
+            if (dirtyParents.indexOf(parent) < 0) dirtyParents.push(parent);
+        }
+        for (var p = 0; p < dirtyParents.length; p++) {
+            dirtyParents[p].normalize();
         }
     }
 
@@ -3171,10 +3130,108 @@
         });
     }
 
+    var rootDelegationBound = false;
+    function bindRootDelegation() {
+        if (rootDelegationBound || !root) return;
+        rootDelegationBound = true;
+
+        // 捕获阶段统一监听图片加载失败，替代每张图单独绑定 error 闭包
+        root.addEventListener('error', function (e) {
+            if (e.target && e.target.tagName === 'IMG') markBroken(e.target);
+        }, true);
+
+        // 容器级统一点击委托：代码块工具栏、标题锚点复制、表头排序、图片灯箱
+        root.addEventListener('click', function (e) {
+            var t = e.target;
+            if (!t) return;
+
+            var codeBtn = t.closest ? t.closest('.fold-btn, .wrap-btn, .copy-btn') : null;
+            if (codeBtn) {
+                var container = codeBtn.closest('.code-block');
+                if (!container) return;
+                if (codeBtn.classList.contains('fold-btn')) {
+                    var folded = container.classList.toggle('folded');
+                    codeBtn.classList.toggle('on', folded);
+                    codeBtn.setAttribute('aria-pressed', folded ? 'true' : 'false');
+                } else if (codeBtn.classList.contains('wrap-btn')) {
+                    var wrapped = container.classList.toggle('wrapped');
+                    codeBtn.classList.toggle('on', wrapped);
+                    codeBtn.setAttribute('aria-pressed', wrapped ? 'true' : 'false');
+                } else if (codeBtn.classList.contains('copy-btn')) {
+                    var codeTarget = container.querySelector('code') || container.querySelector('pre');
+                    var codeText = readCodeText(codeTarget);
+                    var doneCopy = function (ok) {
+                        codeBtn.classList.toggle('done', ok !== false);
+                        codeBtn.setAttribute('aria-label', ok !== false ? '已复制' : '复制代码');
+                        setTimeout(function () {
+                            codeBtn.classList.remove('done');
+                            codeBtn.setAttribute('aria-label', '复制代码');
+                        }, 1200);
+                    };
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                        navigator.clipboard.writeText(codeText)
+                            .then(function () { doneCopy(true); })
+                            .catch(function () { fallbackCopy(codeText, doneCopy); });
+                    } else {
+                        fallbackCopy(codeText, doneCopy);
+                    }
+                }
+                return;
+            }
+
+            var anchorBtn = t.closest ? t.closest('.heading-anchor') : null;
+            if (anchorBtn) {
+                e.preventDefault();
+                e.stopPropagation();
+                var anchorId = anchorBtn.getAttribute('data-anchor') || (anchorBtn.parentNode && anchorBtn.parentNode.id) || '';
+                if (!anchorId) return;
+                var hashText = '#' + anchorId;
+                var doneAnchor = function () {
+                    anchorBtn.textContent = '✓';
+                    anchorBtn.classList.add('copied');
+                    post('notice', '已复制章节锚点：' + hashText);
+                    setTimeout(function () {
+                        anchorBtn.textContent = '#';
+                        anchorBtn.classList.remove('copied');
+                    }, 1200);
+                };
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    navigator.clipboard.writeText(hashText).then(doneAnchor, function () { fallbackCopy(hashText, doneAnchor); });
+                } else {
+                    fallbackCopy(hashText, doneAnchor);
+                }
+                return;
+            }
+
+            var sortTh = t.closest ? t.closest('th.sortable[data-sort-col]') : null;
+            if (sortTh) {
+                if (t.closest && t.closest('a')) return;
+                sortTableByHeader(sortTh);
+                return;
+            }
+
+            if (t.tagName === 'IMG' && t.classList.contains('zoomable')) {
+                if (t.classList.contains('img-failed')) return;
+                if (t.closest && t.closest('a[href]')) return;
+                e.preventDefault();
+                ensureLightboxSingleton().openImage(t);
+            }
+        });
+
+        root.addEventListener('keydown', function (e) {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            var sortTh = e.target && e.target.closest ? e.target.closest('th.sortable[data-sort-col]') : null;
+            if (!sortTh) return;
+            e.preventDefault();
+            sortTableByHeader(sortTh);
+        });
+    }
+
     // ───────────────────────── 初始化 ─────────────────────────
 
     document.addEventListener('DOMContentLoaded', function () {
         var initGen = docGen;
+        bindRootDelegation();
         if (!exporting) {
             makeBar();
             makeBackTop();

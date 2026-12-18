@@ -33,6 +33,20 @@ function renderHtml(md: string): string {
   return DOMPurify.sanitize(raw, { USE_PROFILES: { html: true } })
 }
 
+function countMarkdownStats(md: string): { lines: number; chars: number } {
+  let lines = 1
+  let chars = 0
+  for (let i = 0; i < md.length; i++) {
+    const code = md.charCodeAt(i)
+    if (code === 10) {
+      lines++
+    } else if (code !== 32 && code !== 9 && code !== 13 && code !== 12 && code !== 11 && code !== 160 && code !== 0x3000) {
+      chars++
+    }
+  }
+  return { lines, chars }
+}
+
 export default function render(root: HTMLElement, ctx: { src: string | null }) {
   const input = el('textarea', {
     class: 'ta',
@@ -45,6 +59,7 @@ export default function render(root: HTMLElement, ctx: { src: string | null }) {
   const msg = el('div', { class: 'msg' })
 
   let lastHtml = ''
+  let lastMd: string | null = null
 
   /** 打印时只保留预览：global.css 里 body.printing-md 会藏掉左侧编辑框 */
   function stopPrint(): void {
@@ -54,6 +69,8 @@ export default function render(root: HTMLElement, ctx: { src: string | null }) {
 
   function run(): void {
     const md = input.value
+    if (md === lastMd) return
+    lastMd = md
     if (!md.trim()) {
       preview.innerHTML = ''
       stat.textContent = ''
@@ -65,11 +82,12 @@ export default function render(root: HTMLElement, ctx: { src: string | null }) {
       preview.innerHTML = lastHtml
       msg.className = 'msg'
       msg.textContent = ''
-      const chars = md.replace(/\s/g, '').length
+      const { lines, chars } = countMarkdownStats(md)
       // 长文档上这次全量遍历代价明显，超过 200KB 就不统计节点数了
       const nodes = md.length > 200 * 1024 ? '' : ` · ${preview.querySelectorAll('*').length} 个节点`
-      stat.textContent = `${md.split('\n').length} 行 · ${chars} 字${nodes}`
+      stat.textContent = `${lines} 行 · ${chars} 字${nodes}`
     } catch (err) {
+      lastMd = null
       msg.className = 'msg err'
       msg.textContent = (err as Error).message
     }
@@ -99,10 +117,12 @@ export default function render(root: HTMLElement, ctx: { src: string | null }) {
 
   const bar = toolbar(
     btn('示例', () => {
+      lazy.cancel()
       input.value = SAMPLE
       run()
     }, 'ghost'),
     btn('清空', () => {
+      lazy.cancel()
       input.value = ''
       run()
       input.focus()

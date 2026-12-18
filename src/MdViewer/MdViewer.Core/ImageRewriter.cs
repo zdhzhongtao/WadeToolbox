@@ -36,6 +36,7 @@ namespace MdViewer.Core
             if (string.IsNullOrEmpty(html)) return string.Empty;
             if (string.IsNullOrWhiteSpace(virtualHost)) return html;
             if (string.IsNullOrWhiteSpace(baseDir)) return html;
+            if (html.IndexOf("<img", StringComparison.OrdinalIgnoreCase) < 0) return html;
 
             string root = "https://" + virtualHost.Trim().Trim('/') + "/";
             string bust = string.IsNullOrWhiteSpace(cacheBustToken)
@@ -65,6 +66,7 @@ namespace MdViewer.Core
             if (string.IsNullOrEmpty(html)) return string.Empty;
             if (string.IsNullOrWhiteSpace(virtualHost)) return html;
             if (string.IsNullOrWhiteSpace(baseDir)) return html;
+            if (html.IndexOf("<a", StringComparison.OrdinalIgnoreCase) < 0) return html;
 
             string root = "https://" + virtualHost.Trim().Trim('/') + "/";
 
@@ -95,6 +97,7 @@ namespace MdViewer.Core
         public static string NormalizeRelative(string html)
         {
             if (string.IsNullOrEmpty(html)) return string.Empty;
+            if (html.IndexOf("<img", StringComparison.OrdinalIgnoreCase) < 0) return html;
             return ImgTag.Replace(html, tag => ReplaceAttr(tag.Value, SrcAttr, value =>
             {
                 if (string.IsNullOrWhiteSpace(value)) return null;

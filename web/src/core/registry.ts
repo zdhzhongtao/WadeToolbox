@@ -396,10 +396,19 @@ export const TOOLS: ToolEntry[] = [
   },
 ]
 
+const TOOL_BY_ID = new Map<string, ToolEntry>()
+const CATEGORY_COUNTS = new Map<string, number>()
+
+for (const tool of TOOLS) {
+  TOOL_BY_ID.set(tool.id, tool)
+  CATEGORY_COUNTS.set(tool.category, (CATEGORY_COUNTS.get(tool.category) ?? 0) + 1)
+}
+
 export function findTool(id: string): ToolEntry | undefined {
-  return TOOLS.find((t) => t.id === id)
+  return TOOL_BY_ID.get(id)
 }
 
 export function countBy(category: string): number {
-  return TOOLS.filter((t) => t.category === category).length
+  return CATEGORY_COUNTS.get(category) ?? 0
 }
+

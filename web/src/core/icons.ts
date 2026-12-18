@@ -40,11 +40,25 @@ const P: Record<string, string> = {
 
 export type IconKey = keyof typeof P
 
+const SVG_CACHE = new Map<string, SVGElement>()
+
+function getSvgTemplate(key: string): SVGElement {
+  const resolved = key in P ? key : 'grid'
+  let svg = SVG_CACHE.get(resolved)
+  if (!svg) {
+    const tmp = document.createElement('span')
+    tmp.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[resolved]}</svg>`
+    svg = tmp.firstElementChild as SVGElement
+    SVG_CACHE.set(resolved, svg)
+  }
+  return svg
+}
+
 /** 返回一个 span 包裹的 SVG，尺寸由外层 CSS 决定 */
 export function icon(key: string, extraClass = ''): HTMLElement {
-  const body = P[key] ?? P.grid
   const span = document.createElement('span')
-  span.className = `ico ${extraClass}`.trim()
-  span.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`
+  span.className = extraClass ? `ico ${extraClass}` : 'ico'
+  span.appendChild(getSvgTemplate(key).cloneNode(true))
   return span
 }
+

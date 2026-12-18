@@ -165,19 +165,50 @@ namespace MdViewer
         public void PostJson(string json)
         {
             if (!IsReady || string.IsNullOrEmpty(json)) return;
+            Resume();
             View.CoreWebView2.PostWebMessageAsJson(json);
         }
 
         public void Navigate(string url)
         {
             if (!IsReady || string.IsNullOrEmpty(url)) return;
+            Resume();
             View.CoreWebView2.Navigate(url);
         }
 
         public Task<string> ExecuteScriptAsync(string script)
         {
             if (!IsReady) return Task.FromResult("null");
+            Resume();
             return View.CoreWebView2.ExecuteScriptAsync(script);
+        }
+
+        /// <summary>窗口最小化后台闲置时挂起 Chromium 渲染进程以降低内存与 CPU 占用。</summary>
+        public async Task<bool> TrySuspendAsync()
+        {
+            if (!IsReady) return false;
+            try
+            {
+                CoreWebView2 core = View.CoreWebView2;
+                if (core == null || core.IsSuspended) return true;
+                return await core.TrySuspendAsync();
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>如果渲染进程已挂起，恢复其运行。</summary>
+        public void Resume()
+        {
+            if (!IsReady) return;
+            try
+            {
+                CoreWebView2 core = View.CoreWebView2;
+                if (core != null && core.IsSuspended) core.Resume();
+            }
+            catch (Exception) { }
         }
 
         public void Dispose()

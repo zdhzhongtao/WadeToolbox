@@ -441,12 +441,15 @@ namespace MdViewer
 
                         // 页面 DOM 好了才还原滚动位置，早了会算错。
                         // 标注也在这里统一推送：Mermaid/KaTeX 均已完成，偏移量坐标系准确，
-                        // 同时避免 Render / RefreshNotesForDocument 阶段重复序列化与抢跑推送。
-                        PostAnnotationsToPage();
+                        // 同时跳过默认态与空标注的无操作 IPC，减少首屏消息往返与前端空扫描。
+                        PostAnnotationsToPage(skipIfEmpty: !_pageHasAnnotations);
                         RestoreScrollIfPending();
-                        PostToPage("splitRatio", App.Settings.SplitRatio.ToString("0.00", CultureInfo.InvariantCulture));
-                        PostToPage("focusReading", _focusReading ? "1" : "0");
-                        PostToPage("autoScroll", _autoScrollSpeed.ToString(CultureInfo.InvariantCulture));
+                        if (_currentMode == ModeSplit)
+                            PostToPage("splitRatio", App.Settings.SplitRatio.ToString("0.00", CultureInfo.InvariantCulture));
+                        if (_focusReading)
+                            PostToPage("focusReading", "1");
+                        if (_autoScrollSpeed > 0)
+                            PostToPage("autoScroll", _autoScrollSpeed.ToString(CultureInfo.InvariantCulture));
                         if (!string.IsNullOrEmpty(_pendingWikiAnchor))
                         {
                             PostToPage("scrollTo", _pendingWikiAnchor);
@@ -1109,6 +1112,8 @@ namespace MdViewer
                 _docHost = DocHost;
                 _currentDocId = string.IsNullOrEmpty(preloaded.PrebuiltDocId) ? "1" : preloaded.PrebuiltDocId;
                 _shellReady = false;
+                _pageHasAnnotations = false;
+                _pageHasBacklinks = false;
                 _shellCustomCssKey = string.Empty;
                 if (preloaded.PrebuiltInitialScrollRatio > 0.001) _restorePending = false;
 
@@ -1167,7 +1172,7 @@ namespace MdViewer
                 if (canHotSwap)
                 {
                     if (FindBar != null && FindBar.Visibility != Visibility.Visible) CancelFind();
-                    PostObjectToPage("swapDoc", new SwapDocPayload
+                    PostSwapDocToPage(new SwapDocPayload
                     {
                         docId = _currentDocId,
                         title = pageTitle,
@@ -1307,6 +1312,8 @@ namespace MdViewer
             // 表现就是「打开 A 却显示上一次读的那篇」。带个唯一参数绕开缓存。
             // （本地文件，每次重新读的成本可以忽略；assets / vendor 静态资源 URL 固定，照旧走缓存与 V8 CodeCache）
             string stamp = DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture);
+            _pageHasAnnotations = false;
+            _pageHasBacklinks = false;
             ArmFirstPaintFallback();
             StartupPerf.Mark("Navigate");
             _web.Navigate("https://" + CacheHost + "/" + fileName + "?v=" + stamp);
@@ -1423,12 +1430,30 @@ namespace MdViewer
             if (_web == null || !_web.IsReady) return;
             try
             {
-                string json = JsonSerializer.Serialize(new Message { kind = kind, payload = payload });
+                string json = JsonSerializer.Serialize(
+                    new PageMessage { kind = kind, payload = payload },
+                    HostJsonContext.Default.PageMessage);
                 _web.PostJson(json);
             }
             catch (Exception ex)
             {
                 Log.Error("给页面发消息失败", ex);
+            }
+        }
+
+        private void PostSwapDocToPage(SwapDocPayload payload)
+        {
+            if (_web == null || !_web.IsReady) return;
+            try
+            {
+                string json = JsonSerializer.Serialize(
+                    new SwapDocMessage { kind = "swapDoc", payload = payload },
+                    HostJsonContext.Default.SwapDocMessage);
+                _web.PostJson(json);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("热切文档失败", ex);
             }
         }
 
@@ -1471,15 +1496,17 @@ namespace MdViewer
             try
             {
                 MarkdownTheme theme = App.EffectiveMarkdownTheme;
-                string json = JsonSerializer.Serialize(new ThemeMessage
-                {
-                    kind = "theme",
-                    payload = new ThemePayload
+                string json = JsonSerializer.Serialize(
+                    new ThemeMessage
                     {
-                        id = theme.Id,
-                        mode = theme.IsDark ? "dark" : "light"
-                    }
-                });
+                        kind = "theme",
+                        payload = new ThemePayload
+                        {
+                            id = theme.Id,
+                            mode = theme.IsDark ? "dark" : "light"
+                        }
+                    },
+                    HostJsonContext.Default.ThemeMessage);
                 _web.PostJson(json);
             }
             catch (Exception ex)
@@ -1500,11 +1527,13 @@ namespace MdViewer
                 };
                 // payload 必须是对象：app.js 的 restore 分支直接读 data.y / data.ratio，
                 // 走 PostToPage 那种「字符串 payload」会拿到 undefined，结果滚回顶部。
-                string json = JsonSerializer.Serialize(new RestoreMessage
-                {
-                    kind = "restore",
-                    payload = payload
-                });
+                string json = JsonSerializer.Serialize(
+                    new RestoreMessage
+                    {
+                        kind = "restore",
+                        payload = payload
+                    },
+                    HostJsonContext.Default.RestoreMessage);
                 _web.PostJson(json);
             }
             catch (Exception ex)
@@ -1513,55 +1542,10 @@ namespace MdViewer
             }
         }
 
-        private sealed class Message
-        {
-            // 属性名要跟 app.js 里读的字段一致（小写，走 JSON 默认命名）
-            public string kind { get; set; }
-            public string payload { get; set; }
-        }
-
         private sealed class ObjectMessage
         {
             public string kind { get; set; }
             public object payload { get; set; }
-        }
-
-        /// <summary>主题消息的 payload 是个对象，所以单独一个类型。</summary>
-        private sealed class ThemeMessage
-        {
-            public string kind { get; set; }
-            public ThemePayload payload { get; set; }
-        }
-
-        private sealed class ThemePayload
-        {
-            public string id { get; set; }
-            public string mode { get; set; }
-        }
-
-        private sealed class ScrollPayload
-        {
-            public int y { get; set; }
-            public double ratio { get; set; }
-        }
-
-        /// <summary>restore 的 payload 也是对象，跟 app.js 里的读取方式保持一致。</summary>
-        private sealed class RestoreMessage
-        {
-            public string kind { get; set; }
-            public ScrollPayload payload { get; set; }
-        }
-
-        /// <summary>阅读态单壳页热切文档载荷。</summary>
-        private sealed class SwapDocPayload
-        {
-            public string docId { get; set; }
-            public string title { get; set; }
-            public string bodyHtml { get; set; }
-            public bool wide { get; set; }
-            public bool needMath { get; set; }
-            public bool needMermaid { get; set; }
-            public bool needHighlight { get; set; }
         }
 
         // ───────────────────────── 阅读位置 ─────────────────────────
@@ -1576,7 +1560,7 @@ namespace MdViewer
                     "window.__mdviewer ? window.__mdviewer.getScroll() : ''");
                 if (string.IsNullOrEmpty(raw) || raw == "\"\"") return;
 
-                string inner = JsonSerializer.Deserialize<string>(raw);
+                string inner = JsonSerializer.Deserialize(raw, HostJsonContext.Default.String);
                 if (string.IsNullOrWhiteSpace(inner)) return;
 
                 using (var document = JsonDocument.Parse(inner))
@@ -1675,6 +1659,9 @@ namespace MdViewer
             UpdateProgressIndicator(0);
             Title = "Markdown 阅读器";
             if (_shellReady && _web.IsReady) PostToPage("clearDoc", string.Empty);
+            _pageHasAnnotations = false;
+            _pageHasBacklinks = false;
+            DocumentCache.Clear();
             UnmapCurrentHosts();
             ImageStore.CleanupDraft(_draftId);
             _session.ResetForWelcome();

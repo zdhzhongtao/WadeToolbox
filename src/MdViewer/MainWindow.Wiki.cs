@@ -16,6 +16,8 @@ namespace MdViewer
     {
         private string _pendingWikiAnchor;
         private CancellationTokenSource _backlinksCts;
+        private bool _backlinksEverCompleted;
+        private bool _pageHasBacklinks;
 
         private void CancelBacklinks()
         {
@@ -96,6 +98,7 @@ namespace MdViewer
                     File.WriteAllText(newPath, "# " + Path.GetFileNameWithoutExtension(newPath) + "\n\n",
                         new UTF8Encoding(false));
 
+                WikiLinks.InvalidateCache(newPath);
                 _pendingWikiAnchor = string.IsNullOrWhiteSpace(fragment) ? null : HeadingAnchors.Slug(fragment);
                 OpenFile(newPath, true);
                 StatusRight.Text = "已新建并打开：" + Path.GetFileName(newPath);
@@ -129,7 +132,11 @@ namespace MdViewer
             CancelBacklinks();
             if (_currentMode != ModeRead || _currentKind != KindMarkdown || string.IsNullOrEmpty(_currentPath))
             {
-                PostToPage("backlinks", string.Empty);
+                if (_pageHasBacklinks)
+                {
+                    _pageHasBacklinks = false;
+                    PostToPage("backlinks", string.Empty);
+                }
                 return;
             }
 
@@ -145,8 +152,9 @@ namespace MdViewer
             IReadOnlyList<Backlink> links;
             try
             {
-                // 防抖 280ms：快速连续切换标签时直接取消上一篇的全盘扫描，不抢占首屏 CPU/IO
-                await Task.Delay(280, token);
+                // 首次冷启动给首屏更充裕的静默窗口（650ms），后续切页 260ms 防抖且命中内存增量缓存
+                int delayMs = _backlinksEverCompleted ? 260 : 650;
+                await Task.Delay(delayMs, token);
                 if (token.IsCancellationRequested || !NoteStore.SamePath(path, _currentPath) || _currentMode != ModeRead)
                     return;
                 links = await Task.Run(() => WikiLinks.FindBacklinks(path, root, 200, token), token);
@@ -162,7 +170,11 @@ namespace MdViewer
             }
 
             if (token.IsCancellationRequested || !NoteStore.SamePath(path, _currentPath) || _currentMode != ModeRead) return;
-            PostToPage("backlinks", WikiLinks.RenderBacklinksHtml(links));
+            _backlinksEverCompleted = true;
+            string html = WikiLinks.RenderBacklinksHtml(links);
+            if (html.Length == 0 && !_pageHasBacklinks) return;
+            _pageHasBacklinks = html.Length > 0;
+            PostToPage("backlinks", html);
         }
     }
 }

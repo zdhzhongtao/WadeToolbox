@@ -10,16 +10,18 @@ interface Op {
 
 const MAX_CELLS = 4_000_000
 
-function diffLines(a: string[], b: string[]): Op[] {
+function diffLines(a: string[], b: string[], aOffset = 0, bOffset = 0): Op[] {
   const n = a.length
   const m = b.length
   const w = m + 1
   const dp = new Uint32Array((n + 1) * w)
 
   for (let i = n - 1; i >= 0; i--) {
+    const row = i * w
+    const nextRow = (i + 1) * w
+    const ai = a[i]
     for (let j = m - 1; j >= 0; j--) {
-      dp[i * w + j] =
-        a[i] === b[j] ? dp[(i + 1) * w + j + 1] + 1 : Math.max(dp[(i + 1) * w + j], dp[i * w + j + 1])
+      dp[row + j] = ai === b[j] ? dp[nextRow + j + 1] + 1 : Math.max(dp[nextRow + j], dp[row + j + 1])
     }
   }
 
@@ -28,22 +30,22 @@ function diffLines(a: string[], b: string[]): Op[] {
   let j = 0
   while (i < n && j < m) {
     if (a[i] === b[j]) {
-      ops.push({ type: 'same', text: a[i] as string, ln: j + 1 })
+      ops.push({ type: 'same', text: a[i] as string, ln: bOffset + j + 1 })
       i++
       j++
     } else if (dp[(i + 1) * w + j] >= dp[i * w + j + 1]) {
-      ops.push({ type: 'del', text: a[i] as string, ln: i + 1 })
+      ops.push({ type: 'del', text: a[i] as string, ln: aOffset + i + 1 })
       i++
     } else {
-      ops.push({ type: 'add', text: b[j] as string, ln: j + 1 })
+      ops.push({ type: 'add', text: b[j] as string, ln: bOffset + j + 1 })
       j++
     }
   }
   while (i < n) {
-    ops.push({ type: 'del', text: a[i++] as string, ln: i })
+    ops.push({ type: 'del', text: a[i++] as string, ln: aOffset + i })
   }
   while (j < m) {
-    ops.push({ type: 'add', text: b[j++] as string, ln: j })
+    ops.push({ type: 'add', text: b[j++] as string, ln: bOffset + j })
   }
   return ops
 }
@@ -77,16 +79,52 @@ export default function render(root: HTMLElement, ctx: { src: string | null }) {
 
     const a = aRaw.split('\n')
     const b = bRaw.split('\n')
-    const na = a.map(norm)
-    const nb = b.map(norm)
+    const needNorm = trimLine || ignoreCase
+    const na = needNorm ? a.map(norm) : a
+    const nb = needNorm ? b.map(norm) : b
 
-    if (na.length * nb.length > MAX_CELLS) {
+    // 先剥掉首尾完全相同的公共行，只在真正有差异的中间段建 LCS DP 矩阵
+    const totalA = na.length
+    const totalB = nb.length
+    let prefix = 0
+    const minLen = Math.min(totalA, totalB)
+    while (prefix < minLen && na[prefix] === nb[prefix]) prefix++
+
+    let suffix = 0
+    while (
+      suffix < totalA - prefix &&
+      suffix < totalB - prefix &&
+      na[totalA - 1 - suffix] === nb[totalB - 1 - suffix]
+    ) {
+      suffix++
+    }
+
+    const midA = totalA - prefix - suffix
+    const midB = totalB - prefix - suffix
+
+    if (midA * midB > MAX_CELLS) {
       msg.className = 'msg warn'
-      msg.textContent = `两边行数太多（${na.length} × ${nb.length}），逐行比对会卡住浏览器，先拆分一下再比。`
+      msg.textContent = `差异区间行数太多（${midA} × ${midB}），逐行比对会卡住浏览器，先拆分一下再比。`
       return
     }
 
-    const ops = diffLines(na, nb)
+    const ops: Op[] = []
+    for (let k = 0; k < prefix; k++) {
+      ops.push({ type: 'same', text: na[k] as string, ln: k + 1 })
+    }
+    if (midA > 0 || midB > 0) {
+      const midOps = diffLines(
+        na.slice(prefix, totalA - suffix),
+        nb.slice(prefix, totalB - suffix),
+        prefix,
+        prefix,
+      )
+      for (const op of midOps) ops.push(op)
+    }
+    for (let k = 0; k < suffix; k++) {
+      const bIdx = totalB - suffix + k
+      ops.push({ type: 'same', text: nb[bIdx] as string, ln: bIdx + 1 })
+    }
 
     let added = 0
     let removed = 0

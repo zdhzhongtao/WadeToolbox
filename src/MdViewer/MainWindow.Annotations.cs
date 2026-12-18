@@ -41,6 +41,7 @@ namespace MdViewer
         private NoteBook _notes;
         private bool _notesScopeAll;
         private bool _notesPanelDirty;
+        private bool _pageHasAnnotations;
 
         private NoteBook Notes
         {
@@ -48,6 +49,7 @@ namespace MdViewer
             {
                 if (_notes == null)
                 {
+                    try { App.NotesInitTask?.GetAwaiter().GetResult(); } catch (Exception) { }
                     _notes = App.PreloadedNotes ?? NoteStore.Load(App.DataDir);
                 }
                 return _notes;
@@ -160,7 +162,7 @@ namespace MdViewer
 
             try
             {
-                var moved = JsonSerializer.Deserialize<List<MovedAnnotation>>(json);
+                var moved = JsonSerializer.Deserialize(json, HostJsonContext.Default.ListMovedAnnotation);
                 if (moved == null || moved.Count == 0) return;
 
                 bool changed = false;
@@ -189,20 +191,19 @@ namespace MdViewer
             }
         }
 
-        private sealed class MovedAnnotation
-        {
-            public string id { get; set; }
-            public int start { get; set; }
-            public int end { get; set; }
-            public string quote { get; set; }
-        }
         /// <summary>把当前文档的标注推给页面重画。</summary>
-        private void PostAnnotationsToPage()
+        private void PostAnnotationsToPage(bool skipIfEmpty = false)
         {
             if (!_webReady || string.IsNullOrEmpty(_currentPath)) return;
             try
             {
                 var items = NoteStore.AnnotationsFor(Notes, _currentPath);
+                if (skipIfEmpty && items.Count == 0)
+                {
+                    _pageHasAnnotations = false;
+                    return;
+                }
+                _pageHasAnnotations = items.Count > 0;
                 string json = NoteStore.ToPageJson(items);
 
                 // payload 是数组，不能走 PostToPage（那个只发字符串）
@@ -233,7 +234,7 @@ namespace MdViewer
                 if (seq != _openSeq || !NoteStore.SamePath(docPath, _currentPath)) return;
                 if (string.IsNullOrEmpty(raw) || raw == "\"\"") return;
 
-                string inner = JsonSerializer.Deserialize<string>(raw);
+                string inner = JsonSerializer.Deserialize(raw, HostJsonContext.Default.String);
                 if (string.IsNullOrWhiteSpace(inner)) return;
 
                 string anchor = string.Empty;
@@ -543,11 +544,13 @@ namespace MdViewer
             {
                 try
                 {
-                    string json = JsonSerializer.Serialize(new RestoreMessage
-                    {
-                        kind = "restore",
-                        payload = new ScrollPayload { y = 0, ratio = row.Ratio }
-                    });
+                    string json = JsonSerializer.Serialize(
+                        new RestoreMessage
+                        {
+                            kind = "restore",
+                            payload = new ScrollPayload { y = 0, ratio = row.Ratio }
+                        },
+                        HostJsonContext.Default.RestoreMessage);
                     _web.PostJson(json);
                 }
                 catch (Exception ex)
@@ -575,7 +578,7 @@ namespace MdViewer
 
             try
             {
-                string id = JsonSerializer.Serialize(row.Id ?? string.Empty);
+                string id = JsonSerializer.Serialize(row.Id ?? string.Empty, HostJsonContext.Default.String);
                 string script = "(function(){var id=" + id + ";var all=document.querySelectorAll('mark.annot');"
                     + "for(var i=0;i<all.length;i++){if(all[i].getAttribute('data-annot')===id){all[i].scrollIntoView({block:'center',behavior:'smooth'});break;}}})()";
                 await _web.ExecuteScriptAsync(script);

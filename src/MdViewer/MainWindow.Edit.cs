@@ -298,7 +298,7 @@ namespace MdViewer
                 string raw = await _web.ExecuteScriptAsync(
                     "window.__mdviewer ? window.__mdviewer.getSource() : ''");
                 if (raw == null) return null;
-                return JsonSerializer.Deserialize<string>(raw) ?? string.Empty;
+                return JsonSerializer.Deserialize(raw, HostJsonContext.Default.String) ?? string.Empty;
             }
             catch (Exception ex)
             {
@@ -489,7 +489,12 @@ namespace MdViewer
 
                     AtomicFile.WriteAllText(target, text, false);
                     DocumentCache.Invalidate(target);
-                    if (!string.IsNullOrEmpty(oldPath)) DocumentCache.Invalidate(oldPath);
+                    WikiLinks.InvalidateCache(target);
+                    if (!string.IsNullOrEmpty(oldPath))
+                    {
+                        DocumentCache.Invalidate(oldPath);
+                        WikiLinks.InvalidateCache(oldPath);
+                    }
                     ImageStore.CleanupDraft(_draftId);
                     _draftId = ImageStore.NewDraftId();
 

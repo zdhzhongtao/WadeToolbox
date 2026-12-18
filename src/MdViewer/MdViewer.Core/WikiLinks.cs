@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
@@ -19,7 +20,8 @@ namespace MdViewer.Core
 
     /// <summary>
     /// Wiki 双链的文件解析与反向链接扫描。
-    /// 只做本地路径匹配，不建索引库；扫描范围默认是当前目录或用户设置的书库根目录。
+    /// 内置基于 (LastWriteUtcTicks, FileLength) 的轻量内存索引缓存，并先做字节级 "[[" 预筛，
+    /// 仅在文件发生变更且含双链字节时才解码并提取链接，保留完整功能的同时大幅降低磁盘与 CPU 开销。
     /// </summary>
     public static class WikiLinks
     {
@@ -40,6 +42,41 @@ namespace MdViewer.Core
         private const long MaxScanFileBytes = 1024 * 1024;
         private const int MaxScanDepth = 4;
         private const int MaxBacklinks = 50;
+        private const int MaxCachedFiles = 1024;
+
+        private sealed class CachedWikiRef
+        {
+            public string Target;
+            public string TargetFileName;
+            public string TargetStem;
+            public string Snippet;
+        }
+
+        private sealed class CachedWikiFile
+        {
+            public long LastWriteUtcTicks;
+            public long FileLength;
+            public CachedWikiRef[] Refs;
+        }
+
+        private static readonly object CacheLock = new object();
+        private static readonly Dictionary<string, CachedWikiFile> FileCache =
+            new Dictionary<string, CachedWikiFile>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>清理反向链接文件索引缓存（传入路径时只失效单文件，留空清空全部）。</summary>
+        public static void InvalidateCache(string path = null)
+        {
+            lock (CacheLock)
+            {
+                if (string.IsNullOrWhiteSpace(path))
+                {
+                    FileCache.Clear();
+                    return;
+                }
+                try { FileCache.Remove(Path.GetFullPath(path)); }
+                catch (Exception) { FileCache.Remove(path); }
+            }
+        }
 
         /// <summary>
         /// 把 [[目标]] 解析成实际文件。支持省略扩展名、相对子目录、#锚点。
@@ -71,7 +108,7 @@ namespace MdViewer.Core
             return null;
         }
 
-        /// <summary>扫描目录找引用当前文档的 Markdown 文件。</summary>
+        /// <summary>扫描目录找引用当前文档的 Markdown 文件（命中增量缓存时跳过磁盘读取与正则扫描）。</summary>
         public static IReadOnlyList<Backlink> FindBacklinks(
             string currentPath,
             string scanRoot,
@@ -87,6 +124,7 @@ namespace MdViewer.Core
             try { currentFull = Path.GetFullPath(currentPath); }
             catch (Exception) { return result; }
 
+            string currentFileName = Path.GetFileName(currentFull);
             string currentStem = Path.GetFileNameWithoutExtension(currentFull);
             string root;
             try { root = Path.GetFullPath(scanRoot); }
@@ -100,49 +138,173 @@ namespace MdViewer.Core
                 if (cancellationToken.IsCancellationRequested) return result;
                 if (NoteStore.SamePath(file, currentFull)) continue;
 
-                string text;
-                try
-                {
-                    var info = new FileInfo(file);
-                    if (info.Length > MaxScanFileBytes) continue;
-                    text = TextLoader.ReadAllText(file);
-                }
-                catch (Exception) { continue; }
+                CachedWikiRef[] refs = GetOrScanFileRefs(file);
+                if (refs == null || refs.Length == 0) continue;
 
-                // 绝大多数普通 Markdown 不含 [[双链]]，先用 IndexOf 短路跳过正则匹配
-                if (text.IndexOf("[[", StringComparison.Ordinal) < 0) continue;
-
-                Match match = WikiPattern.Match(text);
-                while (match.Success)
+                string fileDir = Path.GetDirectoryName(file) ?? root;
+                for (int i = 0; i < refs.Length; i++)
                 {
-                    string target = TargetFromMatch(match.Groups[1].Value);
-                    if (target.Length > 0)
+                    CachedWikiRef item = refs[i];
+                    // 先做零 I/O 文件名/词干预筛，名称不可能匹配当前文档时跳过 ResolveTarget 的磁盘 File.Exists
+                    bool nameMayMatch =
+                        string.Equals(item.TargetStem, currentStem, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(item.TargetFileName, currentFileName, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(item.TargetFileName, currentStem, StringComparison.OrdinalIgnoreCase);
+                    if (!nameMayMatch) continue;
+
+                    string resolved = ResolveTarget(fileDir, item.Target);
+                    bool referencesCurrent = resolved != null
+                        ? NoteStore.SamePath(resolved, currentFull)
+                        : string.Equals(item.TargetStem, currentStem, StringComparison.OrdinalIgnoreCase);
+
+                    if (referencesCurrent)
                     {
-                        string resolved = ResolveTarget(Path.GetDirectoryName(file) ?? root, target);
-                        bool referencesCurrent = resolved != null
-                            ? NoteStore.SamePath(resolved, currentFull)
-                            : string.Equals(Path.GetFileNameWithoutExtension(target), currentStem,
-                                StringComparison.OrdinalIgnoreCase);
-
-                        if (referencesCurrent)
+                        result.Add(new Backlink
                         {
-                            result.Add(new Backlink
-                            {
-                                Path = Path.GetFullPath(file),
-                                Title = Path.GetFileNameWithoutExtension(file),
-                                RelativePath = Path.GetRelativePath(root, file).Replace('\\', '/'),
-                                Snippet = SnippetAround(text, match.Index, match.Length)
-                            });
-                            break;
-                        }
+                            Path = Path.GetFullPath(file),
+                            Title = Path.GetFileNameWithoutExtension(file),
+                            RelativePath = Path.GetRelativePath(root, file).Replace('\\', '/'),
+                            Snippet = item.Snippet
+                        });
+                        break;
                     }
-                    match = match.NextMatch();
                 }
             }
 
             result.Sort((a, b) => string.Compare(a.RelativePath, b.RelativePath, StringComparison.OrdinalIgnoreCase));
             if (result.Count > MaxBacklinks) result.RemoveRange(MaxBacklinks, result.Count - MaxBacklinks);
             return result;
+        }
+
+        private static CachedWikiRef[] GetOrScanFileRefs(string file)
+        {
+            string fullPath;
+            long ticks;
+            long length;
+            try
+            {
+                fullPath = Path.GetFullPath(file);
+                var info = new FileInfo(fullPath);
+                if (!info.Exists || info.Length <= 0 || info.Length > MaxScanFileBytes)
+                    return Array.Empty<CachedWikiRef>();
+                ticks = info.LastWriteTimeUtc.Ticks;
+                length = info.Length;
+            }
+            catch (Exception)
+            {
+                return Array.Empty<CachedWikiRef>();
+            }
+
+            lock (CacheLock)
+            {
+                if (FileCache.TryGetValue(fullPath, out CachedWikiFile cached)
+                    && cached.LastWriteUtcTicks == ticks
+                    && cached.FileLength == length)
+                {
+                    return cached.Refs;
+                }
+            }
+
+            CachedWikiRef[] scanned = ScanFileRefsFromDisk(fullPath, (int)length);
+
+            lock (CacheLock)
+            {
+                if (FileCache.Count >= MaxCachedFiles && !FileCache.ContainsKey(fullPath))
+                {
+                    // 简单封顶清理：防止遍历超大目录时缓存无限增长
+                    FileCache.Clear();
+                }
+                FileCache[fullPath] = new CachedWikiFile
+                {
+                    LastWriteUtcTicks = ticks,
+                    FileLength = length,
+                    Refs = scanned
+                };
+            }
+            return scanned;
+        }
+
+        private static CachedWikiRef[] ScanFileRefsFromDisk(string fullPath, int expectedBytes)
+        {
+            if (expectedBytes < 4) return Array.Empty<CachedWikiRef>();
+
+            byte[] rented = ArrayPool<byte>.Shared.Rent(expectedBytes);
+            try
+            {
+                int total = 0;
+                using (var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete))
+                {
+                    while (total < expectedBytes)
+                    {
+                        int read = stream.Read(rented, total, expectedBytes - total);
+                        if (read == 0) break;
+                        total += read;
+                    }
+                }
+
+                if (total < 4) return Array.Empty<CachedWikiRef>();
+
+                ReadOnlySpan<byte> span = rented.AsSpan(0, total);
+                // 任意常见编码（UTF-8/GB18030/UTF-16/UTF-32）里 '[' 都包含 0x5B 字节；
+                // 不含 0x5B 时零解码直接返回。
+                if (span.IndexOf((byte)0x5B) < 0) return Array.Empty<CachedWikiRef>();
+
+                // 非 UTF-16/UTF-32 编码下，"[[" 必然表现为相邻的 0x5B 0x5B；不命中时跳过字符串解码与正则
+                if (!MayBeWideEncoding(span) && span.IndexOf("[["u8) < 0)
+                    return Array.Empty<CachedWikiRef>();
+
+                string text = TextLoader.Decode(span);
+                if (text.IndexOf("[[", StringComparison.Ordinal) < 0)
+                    return Array.Empty<CachedWikiRef>();
+
+                List<CachedWikiRef> list = null;
+                Match match = WikiPattern.Match(text);
+                while (match.Success)
+                {
+                    string target = TargetFromMatch(match.Groups[1].Value);
+                    if (target.Length > 0)
+                    {
+                        if (list == null) list = new List<CachedWikiRef>(4);
+                        string normalizedTarget = target.Replace('/', '\\');
+                        list.Add(new CachedWikiRef
+                        {
+                            Target = target,
+                            TargetFileName = Path.GetFileName(normalizedTarget),
+                            TargetStem = Path.GetFileNameWithoutExtension(normalizedTarget),
+                            Snippet = SnippetAround(text, match.Index, match.Length)
+                        });
+                    }
+                    match = match.NextMatch();
+                }
+
+                return list == null ? Array.Empty<CachedWikiRef>() : list.ToArray();
+            }
+            catch (Exception)
+            {
+                return Array.Empty<CachedWikiRef>();
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
+
+        private static bool MayBeWideEncoding(ReadOnlySpan<byte> bytes)
+        {
+            if (bytes.Length >= 2)
+            {
+                if ((bytes[0] == 0xFF && bytes[1] == 0xFE)
+                    || (bytes[0] == 0xFE && bytes[1] == 0xFF)
+                    || (bytes.Length >= 4 && bytes[0] == 0x00 && bytes[1] == 0x00 && bytes[2] == 0xFE && bytes[3] == 0xFF))
+                    return true;
+            }
+            int sample = Math.Min(bytes.Length, 64);
+            for (int i = 0; i < sample; i++)
+            {
+                if (bytes[i] == 0) return true;
+            }
+            return false;
         }
 
         public static string RenderBacklinksHtml(IReadOnlyList<Backlink> links)

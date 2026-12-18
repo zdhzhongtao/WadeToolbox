@@ -9,14 +9,18 @@ namespace MdViewer.Core
     /// <summary>内嵌资源（CSS / JS）。禁止 CDN，也禁止读程序目录下的散文件。</summary>
     public static class Assets
     {
-        private static readonly Lazy<string> CssLazy = new Lazy<string>(() => Load("MdViewer.Core.Assets.style.css", "style.css"));
-        private static readonly Lazy<string> JsLazy = new Lazy<string>(() => Load("MdViewer.Core.Assets.app.js", "app.js"));
+        private const string StyleExactName = "MdViewer.Core.Assets.style.css";
+        private const string JsExactName = "MdViewer.Core.Assets.app.js";
+        private const string ThemesExactName = "themes.json";
+
+        private static readonly Lazy<string> CssLazy = new Lazy<string>(() => Load(StyleExactName, "style.css"));
+        private static readonly Lazy<string> JsLazy = new Lazy<string>(() => Load(JsExactName, "app.js"));
         private static readonly Lazy<string> VersionLazy = new Lazy<string>(ComputeAssetsVersion);
 
         public static string StyleCss => CssLazy.Value;
         public static string AppJs => JsLazy.Value;
 
-        /// <summary>由 style.css + themes.css + app.js 内容生成的短哈希，用于外部静态资源缓存失效。</summary>
+        /// <summary>由 style.css + themes.json + app.js 原始字节流生成的短哈希，用于外部静态资源缓存失效，不触发大字符串常驻内存。</summary>
         public static string AssetsVersion => VersionLazy.Value;
 
         /// <summary>
@@ -42,9 +46,9 @@ namespace MdViewer.Core
                 }
 
                 Directory.CreateDirectory(target);
-                AtomicFile.WriteAllText(Path.Combine(target, "style.css"), StyleCss ?? string.Empty, keepBackup: false);
+                WriteResourceAtomically(Path.Combine(target, "style.css"), StyleExactName, "style.css");
                 AtomicFile.WriteAllText(Path.Combine(target, "themes.css"), MarkdownThemes.Css ?? string.Empty, keepBackup: false);
-                AtomicFile.WriteAllText(Path.Combine(target, "app.js"), AppJs ?? string.Empty, keepBackup: false);
+                WriteResourceAtomically(Path.Combine(target, "app.js"), JsExactName, "app.js");
                 AtomicFile.WriteAllText(marker, expected, keepBackup: false);
                 return target;
             }
@@ -72,31 +76,100 @@ namespace MdViewer.Core
 
         private static string ComputeAssetsVersion()
         {
-            string combined = (StyleCss ?? string.Empty) + "\n---\n"
-                + (MarkdownThemes.Css ?? string.Empty) + "\n---\n"
-                + (AppJs ?? string.Empty);
-            byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(combined));
-            var sb = new StringBuilder(16);
-            for (int i = 0; i < 8; i++) sb.Append(hash[i].ToString("x2"));
-            return sb.ToString();
+            using (var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+            {
+                byte[] buffer = new byte[4096];
+                byte[] separator = { (byte)'\n', (byte)'-', (byte)'-', (byte)'-', (byte)'\n' };
+
+                AppendResourceHash(hasher, StyleExactName, "style.css", buffer);
+                hasher.AppendData(separator);
+                AppendResourceHash(hasher, ThemesExactName, "themes.json", buffer);
+                hasher.AppendData(separator);
+                AppendResourceHash(hasher, JsExactName, "app.js", buffer);
+
+                byte[] hash = hasher.GetHashAndReset();
+                return Convert.ToHexString(hash, 0, 8).ToLowerInvariant();
+            }
+        }
+
+        private static void AppendResourceHash(IncrementalHash hasher, string exactName, string fallbackSuffix, byte[] buffer)
+        {
+            using (Stream stream = OpenResourceStream(exactName, fallbackSuffix))
+            {
+                if (stream == null) return;
+                int read;
+                while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    hasher.AppendData(buffer, 0, read);
+                }
+            }
+        }
+
+        private static void WriteResourceAtomically(string dest, string exactName, string fallbackSuffix)
+        {
+            using (Stream stream = OpenResourceStream(exactName, fallbackSuffix))
+            {
+                if (stream == null)
+                {
+                    AtomicFile.WriteAllText(dest, string.Empty, keepBackup: false);
+                    return;
+                }
+
+                string tmp = dest + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    using (var file = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+                    {
+                        byte[] buffer = new byte[8192];
+                        int firstRead = stream.Read(buffer, 0, buffer.Length);
+                        if (firstRead > 0)
+                        {
+                            int offset = 0;
+                            if (firstRead >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF)
+                                offset = 3;
+                            if (firstRead > offset)
+                                file.Write(buffer, offset, firstRead - offset);
+
+                            int read;
+                            while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+                                file.Write(buffer, 0, read);
+                        }
+                    }
+
+                    try
+                    {
+                        File.Move(tmp, dest, true);
+                    }
+                    catch (IOException)
+                    {
+                        if (!File.Exists(dest)) throw;
+                    }
+                }
+                finally
+                {
+                    try { if (File.Exists(tmp)) File.Delete(tmp); } catch (Exception) { }
+                }
+            }
+        }
+
+        private static Stream OpenResourceStream(string exactName, string fallbackSuffix)
+        {
+            var assembly = typeof(Assets).GetTypeInfo().Assembly;
+            Stream stream = assembly.GetManifestResourceStream(exactName);
+            if (stream != null) return stream;
+
+            string suffix = "." + fallbackSuffix;
+            foreach (var candidate in assembly.GetManifestResourceNames())
+            {
+                if (candidate.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                    return assembly.GetManifestResourceStream(candidate);
+            }
+            return null;
         }
 
         private static string Load(string exactName, string fallbackSuffix)
         {
-            var assembly = typeof(Assets).GetTypeInfo().Assembly;
-            Stream stream = assembly.GetManifestResourceStream(exactName);
-            if (stream == null)
-            {
-                string suffix = "." + fallbackSuffix;
-                foreach (var candidate in assembly.GetManifestResourceNames())
-                {
-                    if (candidate.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
-                    {
-                        stream = assembly.GetManifestResourceStream(candidate);
-                        break;
-                    }
-                }
-            }
+            Stream stream = OpenResourceStream(exactName, fallbackSuffix);
             if (stream == null) return string.Empty;
 
             using (stream)

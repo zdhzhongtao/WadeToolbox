@@ -16,7 +16,28 @@ namespace MdViewer.Core
     /// <summary>渲染结果：可以插进页面的 html 片段 + 目录。</summary>
     public sealed class RenderedMarkdown
     {
-        public string BodyHtml { get; set; }
+        private string _bodyHtml;
+        private bool? _hasMath;
+        private bool? _hasMermaid;
+        private bool? _hasCodeBlock;
+        private bool? _hasHighlightedCodeBlock;
+
+        public string BodyHtml
+        {
+            get { return _bodyHtml; }
+            set
+            {
+                if (!ReferenceEquals(_bodyHtml, value))
+                {
+                    _bodyHtml = value;
+                    _hasMath = null;
+                    _hasMermaid = null;
+                    _hasCodeBlock = null;
+                    _hasHighlightedCodeBlock = null;
+                }
+            }
+        }
+
         public List<TocItem> Toc { get; set; }
 
         /// <summary>非空表示渲染降级了（例如嵌套过深被 Markdig 拒绝），宿主可以提示用户。</summary>
@@ -31,7 +52,13 @@ namespace MdViewer.Core
         /// <summary>正文里有数学公式 —— 决定要不要把 KaTeX 加载进来。</summary>
         public bool HasMath
         {
-            get { return !string.IsNullOrEmpty(BodyHtml) && BodyHtml.Contains("class=\"math\""); }
+            get
+            {
+                if (_hasMath.HasValue) return _hasMath.Value;
+                bool result = !string.IsNullOrEmpty(_bodyHtml) && _bodyHtml.IndexOf("class=\"math\"", StringComparison.Ordinal) >= 0;
+                _hasMath = result;
+                return result;
+            }
         }
 
         /// <summary>正文里有 mermaid 图表代码块。</summary>
@@ -39,8 +66,12 @@ namespace MdViewer.Core
         {
             get
             {
-                if (string.IsNullOrEmpty(BodyHtml)) return false;
-                return BodyHtml.Contains("language-mermaid") || BodyHtml.Contains("class=\"mermaid\"");
+                if (_hasMermaid.HasValue) return _hasMermaid.Value;
+                bool result = !string.IsNullOrEmpty(_bodyHtml)
+                    && (_bodyHtml.IndexOf("language-mermaid", StringComparison.Ordinal) >= 0
+                        || _bodyHtml.IndexOf("class=\"mermaid\"", StringComparison.Ordinal) >= 0);
+                _hasMermaid = result;
+                return result;
             }
         }
 
@@ -51,7 +82,13 @@ namespace MdViewer.Core
         /// <summary>正文里有代码块（含普通无语言代码块与 mermaid）。</summary>
         public bool HasCodeBlock
         {
-            get { return !string.IsNullOrEmpty(BodyHtml) && BodyHtml.Contains("<pre"); }
+            get
+            {
+                if (_hasCodeBlock.HasValue) return _hasCodeBlock.Value;
+                bool result = !string.IsNullOrEmpty(_bodyHtml) && _bodyHtml.IndexOf("<pre", StringComparison.Ordinal) >= 0;
+                _hasCodeBlock = result;
+                return result;
+            }
         }
 
         /// <summary>
@@ -63,15 +100,25 @@ namespace MdViewer.Core
         {
             get
             {
-                if (string.IsNullOrEmpty(BodyHtml) || !BodyHtml.Contains("<pre")) return false;
-                foreach (Match m in HighlightLangRegex.Matches(BodyHtml))
+                if (_hasHighlightedCodeBlock.HasValue) return _hasHighlightedCodeBlock.Value;
+                bool result = false;
+                if (HasCodeBlock)
                 {
-                    string lang = m.Groups[1].Value.ToLowerInvariant();
-                    if (lang == "mermaid" || lang == "text" || lang == "txt" || lang == "plain" || lang == "plaintext")
-                        continue;
-                    return true;
+                    foreach (Match m in HighlightLangRegex.Matches(_bodyHtml))
+                    {
+                        string lang = m.Groups[1].Value;
+                        if (string.Equals(lang, "mermaid", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(lang, "text", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(lang, "txt", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(lang, "plain", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(lang, "plaintext", StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        result = true;
+                        break;
+                    }
                 }
-                return false;
+                _hasHighlightedCodeBlock = result;
+                return result;
             }
         }
     }
@@ -522,6 +569,7 @@ namespace MdViewer.Core
         public static string NormalizeTaskLists(string html)
         {
             if (string.IsNullOrEmpty(html)) return string.Empty;
+            if (html.IndexOf("checkbox", StringComparison.OrdinalIgnoreCase) < 0) return html;
             int idx = 0;
             return Checkbox.Replace(html, match =>
             {
@@ -656,7 +704,7 @@ namespace MdViewer.Core
                 string encodedAssets = WebUtility.HtmlEncode(assetsBase);
                 sb.Append("<link rel=\"stylesheet\" href=\"").Append(encodedAssets)
                   .Append("style.css").Append(assetsQuery).Append("\">\r\n");
-                if (!string.IsNullOrEmpty(MarkdownThemes.Css))
+                if (MarkdownThemes.HasThemes)
                     sb.Append("<link rel=\"stylesheet\" href=\"").Append(encodedAssets)
                       .Append("themes.css").Append(assetsQuery).Append("\">\r\n");
             }

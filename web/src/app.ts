@@ -27,6 +27,16 @@ let gridHost: HTMLElement
 
 /* ---------------- 本地存储 ---------------- */
 
+let favsCache: string[] | null = null
+let favsSetCache: Set<string> | null = null
+let recentsCache: string[] | null = null
+let gridRafId = 0
+
+/** 预先拼好小写搜索串，避免每次按键重复 join + toLowerCase */
+const SEARCH_INDEX = new Map<string, string>(
+  TOOLS.map((t) => [t.id, `${t.name} ${t.desc} ${t.keywords.join(' ')}`.toLowerCase()]),
+)
+
 function readIds(key: string): string[] {
   try {
     const raw = localStorage.getItem(key)
@@ -35,6 +45,30 @@ function readIds(key: string): string[] {
   } catch {
     return []
   }
+}
+
+function getFavs(): string[] {
+  if (!favsCache) {
+    favsCache = readIds(FAV_KEY)
+    favsSetCache = new Set(favsCache)
+  }
+  return favsCache
+}
+
+function getFavsSet(): Set<string> {
+  if (!favsSetCache) getFavs()
+  return favsSetCache as Set<string>
+}
+
+function getRecents(): string[] {
+  if (!recentsCache) recentsCache = readIds(RECENT_KEY)
+  return recentsCache
+}
+
+function invalidateIdCaches(): void {
+  favsCache = null
+  favsSetCache = null
+  recentsCache = null
 }
 
 function writeIds(key: string, ids: string[]): void {
@@ -46,22 +80,40 @@ function writeIds(key: string, ids: string[]): void {
 }
 
 function toggleFav(id: string): void {
-  const favs = readIds(FAV_KEY)
-  const next = favs.includes(id) ? favs.filter((x) => x !== id) : [id, ...favs]
+  const favs = getFavs()
+  const favSet = getFavsSet()
+  const next = favSet.has(id) ? favs.filter((x) => x !== id) : [id, ...favs]
+  favsCache = next
+  favsSetCache = new Set(next)
   writeIds(FAV_KEY, next)
   renderGrid()
 }
 
 function pushRecent(id: string): void {
-  const list = readIds(RECENT_KEY).filter((x) => x !== id)
-  writeIds(RECENT_KEY, [id, ...list].slice(0, 8))
+  const next = [id, ...getRecents().filter((x) => x !== id)].slice(0, 8)
+  recentsCache = next
+  writeIds(RECENT_KEY, next)
+}
+
+function cancelScheduledGridRender(): void {
+  if (gridRafId) {
+    window.cancelAnimationFrame(gridRafId)
+    gridRafId = 0
+  }
+}
+
+function scheduleGridRender(): void {
+  if (gridRafId) return
+  gridRafId = window.requestAnimationFrame(() => {
+    gridRafId = 0
+    renderGrid()
+  })
 }
 
 /* ---------------- 卡片 ---------------- */
 
-function makeCard(tool: ToolEntry): HTMLElement {
-  const favs = readIds(FAV_KEY)
-  const on = favs.includes(tool.id)
+function makeCard(tool: ToolEntry, favs: Set<string>): HTMLElement {
+  const on = favs.has(tool.id)
 
   const favBtn = el('button', {
     class: `card-fav${on ? ' on' : ''}`,
@@ -112,20 +164,20 @@ function makeCard(tool: ToolEntry): HTMLElement {
 /* ---------------- 过滤 ---------------- */
 
 function filtered(): ToolEntry[] {
-  const favs = readIds(FAV_KEY)
-  const recents = readIds(RECENT_KEY)
   let list = TOOLS
 
-  if (filter === 'fav') list = list.filter((t) => favs.includes(t.id))
-  else if (filter === 'recent') {
-    list = recents.map((id) => findTool(id)).filter((t): t is ToolEntry => Boolean(t))
-  } else if (filter !== 'all') list = list.filter((t) => t.category === filter)
+  if (filter === 'fav') {
+    const favSet = getFavsSet()
+    list = list.filter((t) => favSet.has(t.id))
+  } else if (filter === 'recent') {
+    list = getRecents().map((id) => findTool(id)).filter((t): t is ToolEntry => Boolean(t))
+  } else if (filter !== 'all') {
+    list = list.filter((t) => t.category === filter)
+  }
 
   if (query) {
     const q = query.toLowerCase()
-    list = list.filter((t) =>
-      `${t.name} ${t.desc} ${t.keywords.join(' ')}`.toLowerCase().includes(q),
-    )
+    list = list.filter((t) => (SEARCH_INDEX.get(t.id) ?? '').includes(q))
   }
   return list
 }
@@ -133,6 +185,7 @@ function filtered(): ToolEntry[] {
 /* ---------------- 网格 ---------------- */
 
 function renderGrid(): void {
+  cancelScheduledGridRender()
   if (!gridHost) return
   gridHost.innerHTML = ''
   const items = filtered()
@@ -148,8 +201,11 @@ function renderGrid(): void {
     return
   }
 
+  const favSet = getFavsSet()
   const g = el('div', { class: 'grid' })
-  items.forEach((t) => g.append(makeCard(t)))
+  const frag = document.createDocumentFragment()
+  for (const t of items) frag.append(makeCard(t, favSet))
+  g.append(frag)
   gridHost.append(g)
 }
 
@@ -157,8 +213,8 @@ function renderGrid(): void {
 
 function buildSide(): HTMLElement {
   const side = el('aside', { class: 'side' })
-  const recents = readIds(RECENT_KEY)
-  const favs = readIds(FAV_KEY)
+  const recents = getRecents()
+  const favs = getFavs()
   const snippets = listSnippets()
 
   const addItem = (id: Filter, label: string, icoKey: string, count: number) => {
@@ -331,6 +387,7 @@ function renderSnippets(): void {
 /* ---------------- 工具页 ---------------- */
 
 function cleanup(): void {
+  cancelScheduledGridRender()
   if (dispose) {
     try {
       dispose()
@@ -432,7 +489,7 @@ function onSearchInput(e: Event): void {
     location.hash = '#/'
     return
   }
-  renderGrid()
+  scheduleGridRender()
 }
 
 /* ---------------- 全局拖拽 ---------------- */
@@ -547,6 +604,9 @@ export function renderApp(root: HTMLElement): void {
   root.append(bar, view)
 
   window.addEventListener('hashchange', onRoute)
+  window.addEventListener('storage', (e) => {
+    if (e.key === FAV_KEY || e.key === RECENT_KEY || e.key === null) invalidateIdCaches()
+  })
   window.addEventListener('keydown', (e) => {
     const target = e.target as HTMLElement | null
     const typing = target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)

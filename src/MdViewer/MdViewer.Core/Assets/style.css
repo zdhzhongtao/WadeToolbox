@@ -303,6 +303,12 @@ code {
     position: relative;
     margin: 1.2em 0;
 }
+/* 阅读态对离屏大型代码块与表格启用渲染隔离，大幅降低长文档首帧排版与滚动开销（导出/截图/打印时显式关闭） */
+body:not(.for-export):not(.capturing):not(.mode-split):not(.mode-ir) .markdown-body > .code-block,
+body:not(.for-export):not(.capturing):not(.mode-split):not(.mode-ir) .markdown-body > .table-wrap {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 240px;
+}
 .code-block > pre {
     margin: 0;
     padding: 36px 16px 14px 16px;
@@ -1600,6 +1606,11 @@ body.mode-ir .vditor-reset ::selection { background: var(--accent-soft, rgba(37,
     body.focus-reading .markdown-body > * { opacity: 1 !important; }
 
     th.sortable::after { content: none !important; }
+    .code-block,
+    .table-wrap {
+        content-visibility: visible !important;
+        contain-intrinsic-size: none !important;
+    }
     .table-wrap { overflow: visible !important; }
     body.wide .table-wrap table { width: 100% !important; }
     a { color: var(--fg); }

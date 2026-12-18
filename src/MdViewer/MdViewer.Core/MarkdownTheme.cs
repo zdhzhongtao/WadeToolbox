@@ -81,6 +81,9 @@ namespace MdViewer.Core
         /// <summary>所有主题的 CSS 变量块 + 打印浅色覆盖，由 BuildPage 注入页面（按需生成，不阻塞冷启动）。</summary>
         public static string Css => CssLazy.Value;
 
+        /// <summary>是否包含内置主题，用于外链模式判断是否输出 themes.css 而不触发 Css 字符串生成。</summary>
+        public static bool HasThemes => Items != null && Items.Length > 0;
+
         private static MarkdownTheme[] LoadItems()
         {
             var assembly = typeof(MarkdownThemes).GetTypeInfo().Assembly;

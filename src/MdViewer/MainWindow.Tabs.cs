@@ -681,6 +681,7 @@ namespace MdViewer
             if (_tabs.Count == 0) return;
 
             _switchingTab = true;
+            bool loaded = false;
             try
             {
                 if (!await ConfirmDiscardChangesAsync()) return;
@@ -689,14 +690,16 @@ namespace MdViewer
                     AppDialog.Warn(this, "这个文件已经不在了：\n" + path, "打不开");
                     _switchingTab = false;
                     await CloseTabAsync(path);
+                    loaded = true;
                     return;
                 }
                 await LoadDocumentAsync(path, false);
+                loaded = true;
             }
             finally
             {
                 _switchingTab = false;
-                RefreshTabBar();
+                if (!loaded) RefreshTabBar();
             }
         }
 

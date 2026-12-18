@@ -123,6 +123,8 @@ namespace MdViewer
             return IntPtr.Zero;
         }
 
+        private System.Windows.Threading.DispatcherTimer _idleSuspendTimer;
+
         private void Window_StateChanged(object sender, EventArgs e)
         {
             RefreshMaxIcon();
@@ -133,10 +135,48 @@ namespace MdViewer
                     ? new Thickness(0)
                     : new Thickness(1);
             }
+
+            if (WindowState == WindowState.Minimized)
+            {
+                ScheduleIdleSuspend();
+            }
+            else
+            {
+                CancelIdleSuspendAndResume();
+            }
+        }
+
+        private void ScheduleIdleSuspend()
+        {
+            if (_web == null || !_web.IsReady) return;
+            if (_idleSuspendTimer == null)
+            {
+                _idleSuspendTimer = new System.Windows.Threading.DispatcherTimer
+                {
+                    Interval = TimeSpan.FromSeconds(10)
+                };
+                _idleSuspendTimer.Tick += async (s, e) =>
+                {
+                    _idleSuspendTimer.Stop();
+                    if (WindowState != WindowState.Minimized) return;
+                    if (_busy || _editDirty || _speakState != "stopped") return;
+                    if (_web != null && _web.IsReady)
+                        await _web.TrySuspendAsync();
+                };
+            }
+            _idleSuspendTimer.Stop();
+            _idleSuspendTimer.Start();
+        }
+
+        private void CancelIdleSuspendAndResume()
+        {
+            if (_idleSuspendTimer != null) _idleSuspendTimer.Stop();
+            if (_web != null && _web.IsReady) _web.Resume();
         }
 
         private void Window_Activated(object sender, EventArgs e)
         {
+            CancelIdleSuspendAndResume();
             SyncWindowBorderVisual(true);
         }
 

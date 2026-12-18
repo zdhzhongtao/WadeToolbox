@@ -93,6 +93,9 @@ namespace MdViewer
         /// <summary>后台释放/校验 vendor 与静态资源的任务；Render 前 await 确保就绪。</summary>
         public static Task AssetsInitTask { get; private set; } = Task.CompletedTask;
 
+        /// <summary>后台预读标注与书签的独立任务（与静态资源解耦，不阻塞首屏 HTML 预构建与导航）。</summary>
+        public static Task NotesInitTask { get; private set; } = Task.CompletedTask;
+
         /// <summary>启动后台预读的标注与书签，避免首屏打开文档时在 UI 线程同步读 notes.json。</summary>
         public static NoteBook PreloadedNotes { get; private set; }
 
@@ -322,8 +325,17 @@ namespace MdViewer
                 }
             }
 
+            // 命令行已明确带文档路径时，立刻启动 WebView2 环境预热，与配置/历史/主题加载完全并行，压缩首屏等待。
+            if (!string.IsNullOrWhiteSpace(initialPath))
+            {
+                PrewarmWebViewEnvTask = WebViewHost.PrewarmEnvironmentAsync(
+                    WebViewDataDir, WebViewHost.DefaultBrowserArgs);
+            }
+
             // 后台并行校验/释放 vendor 与外链静态资源（热启动仅读两个 version.txt，<2ms）。
             AssetsInitTask = Task.Run(InitVendorAndAssets);
+            // 标注预读独立并行，不阻塞 AssetsInitTask 与首屏 HTML 预构建。
+            NotesInitTask = Task.Run(InitNotesInBackground);
 
             Settings = SettingsStore.Load(DataDir);
             // 历史单独存 history.json；HistoryStore.Load 内部已执行 HistoryStore.Normalize，无需重复 Normalize。
@@ -331,8 +343,7 @@ namespace MdViewer
             ApplyTheme(Theme.ForMarkdownTheme(EffectiveMarkdownTheme));
             StartupPerf.Mark("SettingsTheme");
 
-            // 预测本次启动要打开的首篇文档，在配置主题就绪后并行预热 WebView2 控制器 + 读取解析预构建 Markdown
-            // （避免在 SettingsStore/ApplyTheme 阶段就拉起 Chromium 争抢主线程 CPU）。
+            // 预测本次启动要打开的首篇文档，在配置主题就绪后并行预热（如尚未预热）+ 读取解析预构建 Markdown。
             string effectiveInitial = initialPath;
             if (string.IsNullOrWhiteSpace(effectiveInitial) && !options.IsSnapshot && Settings.RestoreLastDocument)
             {
@@ -342,8 +353,11 @@ namespace MdViewer
 
             if (!string.IsNullOrWhiteSpace(effectiveInitial))
             {
-                PrewarmWebViewEnvTask = WebViewHost.PrewarmEnvironmentAsync(
-                    WebViewDataDir, WebViewHost.DefaultBrowserArgs);
+                if (PrewarmWebViewEnvTask == null)
+                {
+                    PrewarmWebViewEnvTask = WebViewHost.PrewarmEnvironmentAsync(
+                        WebViewDataDir, WebViewHost.DefaultBrowserArgs);
+                }
                 StartPreloadMarkdownIfApplicable(effectiveInitial);
             }
 
@@ -390,8 +404,9 @@ namespace MdViewer
         {
             try
             {
+                // VendorAssets.Ensure 内部已完成 IsUsable 校验，非空即可用，无需二次 8 次 File.Exists。
                 VendorDir = VendorAssets.Ensure(CacheDir);
-                _vendorReady = VendorAssets.IsUsable(VendorDir);
+                _vendorReady = !string.IsNullOrEmpty(VendorDir);
                 if (!_vendorReady)
                     Log.Error("第三方渲染库释放不完整，数学公式与图表将降级显示", null);
             }
@@ -404,8 +419,9 @@ namespace MdViewer
 
             try
             {
+                // Assets.EnsureExternal 内部已完成 IsExternalUsable 校验，非空即可用，无需二次磁盘探针。
                 AssetsDir = Assets.EnsureExternal(CacheDir);
-                _assetsReady = Assets.IsExternalUsable(AssetsDir);
+                _assetsReady = !string.IsNullOrEmpty(AssetsDir);
             }
             catch (Exception ex)
             {
@@ -414,6 +430,11 @@ namespace MdViewer
                 Log.Error("释放页面静态资源失败，将回退内联模式", ex);
             }
 
+            StartupPerf.Mark("AssetsReady");
+        }
+
+        private static void InitNotesInBackground()
+        {
             try
             {
                 PreloadedNotes = NoteStore.Load(DataDir);
@@ -422,7 +443,6 @@ namespace MdViewer
             {
                 Log.Error("后台预读标注失败", ex);
             }
-            StartupPerf.Mark("AssetsReady");
         }
 
         private static void StartPreloadMarkdownIfApplicable(string rawPath)

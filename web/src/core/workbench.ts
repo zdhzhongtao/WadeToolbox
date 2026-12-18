@@ -4,7 +4,7 @@
  * 复制 / 下载 / 发送到 逻辑收在这里，单个工具只写核心的一行转换。
  */
 import { el } from './dom'
-import { copy, debounce, download, fmtBytes, toast } from './kit'
+import { copy, countLines, debounce, download, fmtBytes, toast, utf8ByteLength } from './kit'
 import type { Debounced } from './kit'
 import { btn, foot, pane, toolbar } from './ui'
 import { sendMenu, shareLink } from './transfer'
@@ -76,7 +76,7 @@ export function workbench(root: HTMLElement, opts: WorkbenchOpts): Workbench {
 
   function outSummary(text: string): string {
     if (!text) return ''
-    return `${text.split('\n').length} 行 · ${text.length} 字符 · ${fmtBytes(new Blob([text]).size)}`
+    return `${countLines(text)} 行 · ${text.length} 字符 · ${fmtBytes(utf8ByteLength(text))}`
   }
 
   const wb: Workbench = {
@@ -113,7 +113,7 @@ export function workbench(root: HTMLElement, opts: WorkbenchOpts): Workbench {
     },
     run() {
       const text = input.value
-      inFoot.textContent = text ? `${text.length} 字符 · ${fmtBytes(new Blob([text]).size)}` : ''
+      inFoot.textContent = text ? `${text.length} 字符 · ${fmtBytes(utf8ByteLength(text))}` : ''
       wb.clearMsg()
       try {
         const ret = opts.run(text, wb)

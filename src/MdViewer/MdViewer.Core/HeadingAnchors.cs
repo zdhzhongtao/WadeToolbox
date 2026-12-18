@@ -52,19 +52,20 @@ namespace MdViewer.Core
             int limit = maxLevel < 1 ? 1 : (maxLevel > 6 ? 6 : maxLevel);
             var result = new HeadingScan { Html = html ?? string.Empty, Toc = new List<TocItem>() };
             if (string.IsNullOrEmpty(html)) return result;
+            if (html.IndexOf("<h", StringComparison.OrdinalIgnoreCase) < 0) return result;
 
             var seen = new Dictionary<string, int>(StringComparer.Ordinal);
             var toc = result.Toc;
 
             result.Html = HeadingTag.Replace(html, match =>
             {
-                int level = int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
+                int level = match.Groups[1].Value[0] - '0';
                 string attrs = match.Groups[2].Value ?? string.Empty;
                 string inner = match.Groups[3].Value ?? string.Empty;
                 string plainText = null;
 
                 string id = null;
-                var existing = ExistingId.Match(attrs);
+                Match existing = attrs.Length > 0 ? ExistingId.Match(attrs) : Match.Empty;
                 if (existing.Success)
                     id = existing.Groups[1].Success ? existing.Groups[1].Value : existing.Groups[2].Value;
                 if (string.IsNullOrWhiteSpace(id))
@@ -78,7 +79,7 @@ namespace MdViewer.Core
 
                 // 重复的显式 id 也要改写成唯一值，否则目录里是 "dup-1"、页面里还是两个 "dup"，
                 // 点第二条目录永远跳不过去。
-                attrs = SetId(attrs, id);
+                attrs = SetId(attrs, id, existing);
 
                 if (level <= limit)
                 {
@@ -121,9 +122,12 @@ namespace MdViewer.Core
             return sb.Length == 0 ? "section" : sb.ToString();
         }
 
+        private static readonly char[] InvalidIdChars = { '"', '<', '>' };
+
         private static string SanitizeId(string id)
         {
             if (string.IsNullOrEmpty(id)) return string.Empty;
+            if (id.IndexOfAny(InvalidIdChars) < 0) return id;
             var sb = new StringBuilder(id.Length);
             for (int i = 0; i < id.Length; i++)
             {
@@ -134,18 +138,16 @@ namespace MdViewer.Core
             return sb.ToString();
         }
 
-        /// <summary>把标签属性里的 id 换成给定值；没有就补一个。</summary>
-        private static string SetId(string attrs, string id)
+        /// <summary>把标签属性里的 id 换成给定值；没有就补一个（复用已匹配到的 ExistingId，避免重复跑正则）。</summary>
+        private static string SetId(string attrs, string safeId, Match existing)
         {
-            string safe = SanitizeId(id);
-            Match existing = ExistingId.Match(attrs);
-            if (existing.Success)
+            if (existing != null && existing.Success)
             {
                 string prefix = existing.Index > 0 && !char.IsWhiteSpace(attrs[existing.Index - 1]) ? " " : string.Empty;
-                return attrs.Substring(0, existing.Index) + prefix + "id=\"" + safe + "\"" + attrs.Substring(existing.Index + existing.Length);
+                return attrs.Substring(0, existing.Index) + prefix + "id=\"" + safeId + "\"" + attrs.Substring(existing.Index + existing.Length);
             }
 
-            return attrs + " id=\"" + safe + "\"";
+            return attrs + " id=\"" + safeId + "\"";
         }
 
         private static string Unique(Dictionary<string, int> seen, string id)

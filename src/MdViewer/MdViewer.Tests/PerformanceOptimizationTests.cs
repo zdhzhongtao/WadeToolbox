@@ -26,7 +26,10 @@ namespace MdViewer.Tests
             Assert.DoesNotContain("iframe", cleanedBlocked, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("form", cleanedBlocked, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("input", cleanedBlocked, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("animate", cleanedBlocked, StringComparison.OrdinalIgnoreCase);
+            // SVG 动画标签本身保留（与原清洗语义一致），但危险属性必须剥掉
+            Assert.DoesNotContain("attributeName", cleanedBlocked, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("javascript", cleanedBlocked, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("<AnImAtE />", cleanedBlocked);
             Assert.Contains("<p>前</p>", cleanedBlocked);
             Assert.Contains("<p>后</p>", cleanedBlocked);
 

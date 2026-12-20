@@ -40,97 +40,97 @@ $toolDefs = @(
         Key     = 'MdViewer'
         Title   = 'Markdown 阅读器'
         Kind    = 'installer'
-        Project = Join-Path $script:root 'src\MdViewer\MdViewer.csproj'
+        Project = Join-Path $script:root 'desktop\MdViewer\MdViewer.csproj'
         ExeName = 'MdViewer.exe'
         Tests   = @(
-            (Join-Path $script:root 'src\MdViewer\MdViewer.Tests\MdViewer.Tests.csproj'),
-            (Join-Path $script:root 'src\MdViewer\MdViewer.UiTests\MdViewer.UiTests.csproj')
+            (Join-Path $script:root 'desktop\MdViewer\MdViewer.Tests\MdViewer.Tests.csproj'),
+            (Join-Path $script:root 'desktop\MdViewer\MdViewer.UiTests\MdViewer.UiTests.csproj')
         )
     },
     [pscustomobject]@{
         Key     = 'MoneyCalc'
         Title   = '财务小算盘'
         Kind    = 'single'
-        Project = Join-Path $script:root 'src\MoneyCalc\MoneyCalc.csproj'
+        Project = Join-Path $script:root 'desktop\MoneyCalc\MoneyCalc.csproj'
         ExeName = 'MoneyCalc.exe'
         Tests   = @(
-            (Join-Path $script:root 'src\MoneyCalc\MoneyCalc.Tests\MoneyCalc.Tests.csproj')
+            (Join-Path $script:root 'desktop\MoneyCalc\MoneyCalc.Tests\MoneyCalc.Tests.csproj')
         )
     },
     [pscustomobject]@{
         Key     = 'SheetSplitter'
         Title   = '表格拆合器'
         Kind    = 'single'
-        Project = Join-Path $script:root 'src\SheetSplitter\SheetSplitter.csproj'
+        Project = Join-Path $script:root 'desktop\SheetSplitter\SheetSplitter.csproj'
         ExeName = 'SheetSplitter.exe'
         Tests   = @(
-            (Join-Path $script:root 'src\SheetSplitter\SheetSplitter.Tests\SheetSplitter.Tests.csproj')
+            (Join-Path $script:root 'desktop\SheetSplitter\SheetSplitter.Tests\SheetSplitter.Tests.csproj')
         )
     },
     [pscustomobject]@{
         Key     = 'TableDiff'
         Title   = '表格比对器'
         Kind    = 'single'
-        Project = Join-Path $script:root 'src\TableDiff\TableDiff.csproj'
+        Project = Join-Path $script:root 'desktop\TableDiff\TableDiff.csproj'
         ExeName = 'TableDiff.exe'
         Tests   = @(
-            (Join-Path $script:root 'src\TableDiff\TableDiff.Tests\TableDiff.Tests.csproj')
+            (Join-Path $script:root 'desktop\TableDiff\TableDiff.Tests\TableDiff.Tests.csproj')
         )
     },
     [pscustomobject]@{
         Key     = 'WorkEnc'
         Title   = '上班鼓励器'
         Kind    = 'single'
-        Project = Join-Path $script:root 'src\WorkEnc\WorkEncourager.csproj'
+        Project = Join-Path $script:root 'desktop\WorkEnc\WorkEncourager.csproj'
         ExeName = 'WorkEncourager.exe'
         Tests   = @(
-            (Join-Path $script:root 'src\WorkEnc\WorkEnc.Tests\WorkEnc.Tests.csproj')
+            (Join-Path $script:root 'desktop\WorkEnc\WorkEnc.Tests\WorkEnc.Tests.csproj')
         )
     },
     [pscustomobject]@{
         Key     = 'WorkspaceLauncher'
         Title   = '项目工作区启动台'
         Kind    = 'single'
-        Project = Join-Path $script:root 'src\WorkspaceLauncher\WorkspaceLauncher.csproj'
+        Project = Join-Path $script:root 'desktop\WorkspaceLauncher\WorkspaceLauncher.csproj'
         ExeName = 'WorkspaceLauncher.exe'
         Tests   = @(
-            (Join-Path $script:root 'src\WorkspaceLauncher\WorkspaceLauncher.Tests\WorkspaceLauncher.Tests.csproj')
+            (Join-Path $script:root 'desktop\WorkspaceLauncher\WorkspaceLauncher.Tests\WorkspaceLauncher.Tests.csproj')
         )
     },
     [pscustomobject]@{
         Key     = 'DocForge'
         Title   = '技术交付文档工厂'
         Kind    = 'single'
-        Project = Join-Path $script:root 'src\DocForge\DocForge.csproj'
+        Project = Join-Path $script:root 'desktop\DocForge\DocForge.csproj'
         ExeName = 'DocForge.exe'
         ExtraExes = @(
             [pscustomobject]@{
-                Project = Join-Path $script:root 'src\DocForge\DocForge.Cli\DocForge.Cli.csproj'
+                Project = Join-Path $script:root 'desktop\DocForge\DocForge.Cli\DocForge.Cli.csproj'
                 ExeName = 'DocForge.Cli.exe'
             }
         )
         Tests   = @(
-            (Join-Path $script:root 'src\DocForge\DocForge.Tests\DocForge.Tests.csproj')
+            (Join-Path $script:root 'desktop\DocForge\DocForge.Tests\DocForge.Tests.csproj')
         )
     },
     [pscustomobject]@{
         Key     = 'DuckLens'
         Title   = '本地大数据表 SQL 快查器'
         Kind    = 'single'
-        Project = Join-Path $script:root 'src\DuckLens\DuckLens.csproj'
+        Project = Join-Path $script:root 'desktop\DuckLens\DuckLens.csproj'
         ExeName = 'DuckLens.exe'
         Tests   = @(
-            (Join-Path $script:root 'src\DuckLens\DuckLens.Tests\DuckLens.Tests.csproj')
+            (Join-Path $script:root 'desktop\DuckLens\DuckLens.Tests\DuckLens.Tests.csproj')
         )
     },
     [pscustomobject]@{
         Key     = 'AiCliConsoleTray'
         Title   = 'AI CLI 快切面板'
         Kind    = 'single'
-        Project = Join-Path $script:root 'src\AiCliConsoleTray\AiCliConsoleTray.csproj'
+        Project = Join-Path $script:root 'desktop\AiCliConsoleTray\AiCliConsoleTray.csproj'
         ExeName = 'AiCliConsoleTray.exe'
         Tests   = @(
-            (Join-Path $script:root 'src\AiCliConsoleTray\AiCliConsoleTray.Tests\AiCliConsoleTray.Tests.csproj')
+            (Join-Path $script:root 'desktop\AiCliConsoleTray\AiCliConsoleTray.Tests\AiCliConsoleTray.Tests.csproj')
         )
     }
 )
@@ -369,7 +369,7 @@ function Invoke-ToolTests {
 function Invoke-InstallerBuild {
     param($Def)
 
-    $setupScript = Join-Path $script:root 'src\MdViewer\installer\build-setup.ps1'
+    $setupScript = Join-Path $script:root 'desktop\MdViewer\installer\build-setup.ps1'
     if (-not (Test-Path $setupScript)) { throw "找不到打包脚本：$setupScript" }
     Write-Host '  · 构建安装包（Inno Setup）…' -ForegroundColor Gray
     & $setupScript

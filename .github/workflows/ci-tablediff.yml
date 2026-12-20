@@ -5,11 +5,11 @@ on:
     branches: [main, 'release/**']
     tags: ['tablediff-v*']
     paths:
-      - 'src/TableDiff/**'
+      - 'desktop/TableDiff/**'
       - '.github/workflows/ci-tablediff.yml'
   pull_request:
     paths:
-      - 'src/TableDiff/**'
+      - 'desktop/TableDiff/**'
   workflow_dispatch:
 
 permissions:
@@ -32,18 +32,18 @@ jobs:
       # 只还原测试项目时主项目会缺 obj/project.assets.json，报 NETSDK1004。
       - name: 还原依赖
         run: |
-          dotnet restore src/TableDiff/TableDiff.csproj
-          dotnet restore src/TableDiff/TableDiff.Tests/TableDiff.Tests.csproj
+          dotnet restore desktop/TableDiff/TableDiff.csproj
+          dotnet restore desktop/TableDiff/TableDiff.Tests/TableDiff.Tests.csproj
 
       - name: 编译
-        run: dotnet build src/TableDiff/TableDiff.csproj -c Release --no-restore
+        run: dotnet build desktop/TableDiff/TableDiff.csproj -c Release --no-restore
 
       - name: 跑单元测试
-        run: dotnet test src/TableDiff/TableDiff.Tests/TableDiff.Tests.csproj -c Release --logger "trx;LogFileName=test-results.trx"
+        run: dotnet test desktop/TableDiff/TableDiff.Tests/TableDiff.Tests.csproj -c Release --logger "trx;LogFileName=test-results.trx"
 
       - name: 发布单文件
         run: >
-          dotnet publish src/TableDiff/TableDiff.csproj -c Release -r win-x64
+          dotnet publish desktop/TableDiff/TableDiff.csproj -c Release -r win-x64
           --self-contained true -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true -o out
 

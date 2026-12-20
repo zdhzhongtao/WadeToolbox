@@ -8,7 +8,7 @@
  *
  * 产物：
  *   web/release/WadeToolbox-Web.html      —— 给人下载 / 丢桌面
- *   ../src/MdViewer/Assets/toolbox.html   —— 嵌进 MdViewer 的 exe 里，工具栏按钮释放出来打开
+ *   ../desktop/MdViewer/Assets/toolbox.html   —— 嵌进 MdViewer 的 exe 里，工具栏按钮释放出来打开
  */
 import { build as esbuildBuild } from 'esbuild'
 import fs from 'node:fs'
@@ -21,7 +21,7 @@ const repoRoot = path.resolve(webRoot, '..')
 
 const targets = [
   path.join(webRoot, 'release', 'WadeToolbox-Web.html'),
-  path.join(repoRoot, 'src', 'MdViewer', 'Assets', 'toolbox.html'),
+  path.join(repoRoot, 'desktop', 'MdViewer', 'Assets', 'toolbox.html'),
 ]
 
 const DEFINE = { 'import.meta.env.PROD': 'true', 'import.meta.env.DEV': 'false' }

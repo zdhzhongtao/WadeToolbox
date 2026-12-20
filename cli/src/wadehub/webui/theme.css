@@ -1,0 +1,186 @@
+:root {
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "Consolas", "SFMono-Regular", Menlo, Monaco, monospace;
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  --transition-fast: 160ms ease;
+
+  /* Light theme defaults */
+  --bg-canvas: #f4f6f9;
+  --bg-surface: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-subtle: #f1f5f9;
+  --bg-hover: #e8eef6;
+  --bg-active: #e0e7ff;
+  --bg-code: #f8fafc;
+
+  --border-subtle: #e2e8f0;
+  --border-strong: #cbd5e1;
+
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --text-inverse: #ffffff;
+
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-soft: #eef2ff;
+  --accent-text: #3730a3;
+
+  --ok: #059669;
+  --ok-soft: #ecfdf5;
+  --ok-border: #a7f3d0;
+
+  --warn: #d97706;
+  --warn-soft: #fffbeb;
+  --warn-border: #fde68a;
+
+  --danger: #dc2626;
+  --danger-hover: #b91c1c;
+  --danger-soft: #fef2f2;
+  --danger-border: #fecaca;
+
+  --info: #0284c7;
+  --info-soft: #f0f9ff;
+  --info-border: #bae6fd;
+
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.08);
+  --shadow-lg: 0 16px 36px rgba(15, 23, 42, 0.16);
+
+  --ansi-black: #334155;
+  --ansi-red: #dc2626;
+  --ansi-green: #059669;
+  --ansi-yellow: #b45309;
+  --ansi-blue: #2563eb;
+  --ansi-magenta: #9333ea;
+  --ansi-cyan: #0891b2;
+  --ansi-white: #64748b;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg-canvas: #0b1120;
+    --bg-surface: #111827;
+    --bg-elevated: #1e293b;
+    --bg-subtle: #182235;
+    --bg-hover: #243247;
+    --bg-active: #1e2a5a;
+    --bg-code: #0f172a;
+
+    --border-subtle: #243247;
+    --border-strong: #334155;
+
+    --text-primary: #f1f5f9;
+    --text-secondary: #cbd5e1;
+    --text-muted: #94a3b8;
+    --text-inverse: #0f172a;
+
+    --accent: #818cf8;
+    --accent-hover: #6366f1;
+    --accent-soft: #1e1b4b;
+    --accent-text: #c7d2fe;
+
+    --ok: #34d399;
+    --ok-soft: #062c22;
+    --ok-border: #065f46;
+
+    --warn: #fbbf24;
+    --warn-soft: #312008;
+    --warn-border: #78350f;
+
+    --danger: #f87171;
+    --danger-hover: #ef4444;
+    --danger-soft: #351013;
+    --danger-border: #7f1d1d;
+
+    --info: #38bdf8;
+    --info-soft: #082f49;
+    --info-border: #075985;
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --shadow-md: 0 6px 16px rgba(0, 0, 0, 0.45);
+    --shadow-lg: 0 20px 44px rgba(0, 0, 0, 0.6);
+
+    --ansi-black: #94a3b8;
+    --ansi-red: #f87171;
+    --ansi-green: #34d399;
+    --ansi-yellow: #fbbf24;
+    --ansi-blue: #60a5fa;
+    --ansi-magenta: #c084fc;
+    --ansi-cyan: #22d3ee;
+    --ansi-white: #e2e8f0;
+  }
+}
+
+:root[data-theme="dark"] {
+  --bg-canvas: #0b1120;
+  --bg-surface: #111827;
+  --bg-elevated: #1e293b;
+  --bg-subtle: #182235;
+  --bg-hover: #243247;
+  --bg-active: #1e2a5a;
+  --bg-code: #0f172a;
+
+  --border-subtle: #243247;
+  --border-strong: #334155;
+
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --text-inverse: #0f172a;
+
+  --accent: #818cf8;
+  --accent-hover: #6366f1;
+  --accent-soft: #1e1b4b;
+  --accent-text: #c7d2fe;
+
+  --ok: #34d399;
+  --ok-soft: #062c22;
+  --ok-border: #065f46;
+
+  --warn: #fbbf24;
+  --warn-soft: #312008;
+  --warn-border: #78350f;
+
+  --danger: #f87171;
+  --danger-hover: #ef4444;
+  --danger-soft: #351013;
+  --danger-border: #7f1d1d;
+
+  --info: #38bdf8;
+  --info-soft: #082f49;
+  --info-border: #075985;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 6px 16px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 20px 44px rgba(0, 0, 0, 0.6);
+
+  --ansi-black: #94a3b8;
+  --ansi-red: #f87171;
+  --ansi-green: #34d399;
+  --ansi-yellow: #fbbf24;
+  --ansi-blue: #60a5fa;
+  --ansi-magenta: #c084fc;
+  --ansi-cyan: #22d3ee;
+  --ansi-white: #e2e8f0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

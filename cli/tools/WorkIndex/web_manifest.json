@@ -1,0 +1,187 @@
+{
+  "schema_version": 1,
+  "id": "workindex",
+  "name": "工作目录全局检索",
+  "package": "workindex",
+  "src_dir": "src",
+  "entry": "wi.cmd",
+  "description": "本地 SQLite FTS5 全文秒搜与混合语义问答（只读工作目录）",
+  "icon": "search",
+  "color": "#10b981",
+  "order": 30,
+  "watch_paths": [
+    "%APPDATA%/WorkIndex/config.toml"
+  ],
+  "log_files": [
+    {
+      "id": "index-log",
+      "label": "索引运行日志",
+      "path": "%LOCALAPPDATA%/WorkIndex/logs/index.log",
+      "format": "text"
+    }
+  ],
+  "groups": [
+    { "id": "query", "label": "检索与问答", "commands": ["search", "ask"] },
+    { "id": "index", "label": "索引维护", "commands": ["index", "stats", "failures", "init"] },
+    { "id": "schedule", "label": "定时增量任务", "commands": ["schedule-status", "schedule-install", "schedule-uninstall"] }
+  ],
+  "config_view": [
+    {
+      "label": "当前索引规模与分布",
+      "command": "stats",
+      "path": "%APPDATA%/WorkIndex/config.toml",
+      "action_command": "init",
+      "action_label": "初始化配置目录"
+    },
+    {
+      "label": "每日增量定时任务",
+      "command": "schedule-status",
+      "action_command": "schedule-install",
+      "action_label": "配置定时任务"
+    }
+  ],
+  "commands": [
+    {
+      "id": "search",
+      "argv": ["search"],
+      "label": "全文检索",
+      "description": "支持多词 AND、双引号短语以及以 - 开头的关键词",
+      "mode": "read",
+      "output": "json",
+      "inject_args": ["--no-color"],
+      "display": { "layout": "table", "rows_path": "results" },
+      "params": [
+        { "name": "query", "label": "关键词或短语", "kind": "positional", "position": 0, "type": "string" },
+        { "name": "vault", "label": "仅检索 PersonalNote 与项目笔记", "kind": "flag", "flag": "--vault", "type": "bool" },
+        { "name": "source", "label": "来源标签 (source)", "kind": "option", "flag": "--source", "type": "string", "multiple": true },
+        { "name": "project", "label": "项目目录", "kind": "option", "flag": "--project", "type": "string", "multiple": true },
+        { "name": "ext", "label": "扩展名", "kind": "option", "flag": "--ext", "type": "string", "multiple": true },
+        { "name": "path_substr", "label": "相对路径子串", "kind": "option", "flag": "--path", "type": "string" },
+        { "name": "after", "label": "修改时间起始", "kind": "option", "flag": "--after", "type": "date" },
+        { "name": "before", "label": "修改时间截止", "kind": "option", "flag": "--before", "type": "date" },
+        {
+          "name": "sort",
+          "label": "排序",
+          "kind": "option",
+          "flag": "--sort",
+          "type": "enum",
+          "enum": ["relevance", "recent", "path"],
+          "default": "relevance"
+        },
+        { "name": "limit", "label": "最多返回条数", "kind": "option", "flag": "--limit", "type": "int", "default": 20 }
+      ]
+    },
+    {
+      "id": "ask",
+      "argv": ["ask"],
+      "label": "自然语言混合检索",
+      "description": "从自然语言问题提取关键词，AND 优先、不足时 OR 放宽并重排",
+      "mode": "read",
+      "output": "json",
+      "inject_args": ["--no-color"],
+      "display": { "layout": "table", "rows_path": "results" },
+      "params": [
+        { "name": "question", "label": "自然语言问题", "kind": "positional", "position": 0, "type": "string", "required": true },
+        { "name": "vault", "label": "仅检索笔记库", "kind": "flag", "flag": "--vault", "type": "bool" },
+        { "name": "source", "label": "来源标签 (source)", "kind": "option", "flag": "--source", "type": "string", "multiple": true },
+        { "name": "project", "label": "项目目录", "kind": "option", "flag": "--project", "type": "string", "multiple": true },
+        { "name": "ext", "label": "扩展名", "kind": "option", "flag": "--ext", "type": "string", "multiple": true },
+        { "name": "path_substr", "label": "相对路径子串", "kind": "option", "flag": "--path", "type": "string" },
+        { "name": "after", "label": "修改时间起始", "kind": "option", "flag": "--after", "type": "date" },
+        { "name": "before", "label": "修改时间截止", "kind": "option", "flag": "--before", "type": "date" },
+        { "name": "limit", "label": "最多返回条数", "kind": "option", "flag": "--limit", "type": "int", "default": 10 }
+      ]
+    },
+    {
+      "id": "index",
+      "argv": ["index"],
+      "label": "执行增量/全量索引",
+      "description": "仅更新本地 SQLite WAL 索引库，支持安全取消",
+      "mode": "write",
+      "confirm": false,
+      "cancelable": true,
+      "output": "json",
+      "async": true,
+      "timeout": 600,
+      "params": [
+        { "name": "full", "label": "清空并全量重建", "kind": "flag", "flag": "--full", "type": "bool" },
+        { "name": "root", "label": "root", "kind": "option", "flag": "--root", "type": "string", "hidden": true }
+      ]
+    },
+    {
+      "id": "stats",
+      "argv": ["stats"],
+      "label": "索引统计",
+      "description": "查看索引规模、扩展名/项目分布与上次运行信息",
+      "mode": "read",
+      "output": "json",
+      "params": [
+        { "name": "top", "label": "展示前 N 项", "kind": "option", "flag": "--top", "type": "int", "default": 20 }
+      ]
+    },
+    {
+      "id": "failures",
+      "argv": ["failures"],
+      "label": "读取失败文件清单",
+      "description": "列出读取失败、编码异常、二进制或超上限文件",
+      "mode": "read",
+      "output": "json",
+      "params": [
+        { "name": "limit", "label": "最多展示条数", "kind": "option", "flag": "--limit", "type": "int", "default": 100 }
+      ]
+    },
+    {
+      "id": "init",
+      "argv": ["init"],
+      "label": "初始化配置目录",
+      "description": "生成默认 config.toml 与运行目录",
+      "mode": "write",
+      "confirm": true,
+      "previewable": false,
+      "output": "text",
+      "params": [
+        { "name": "force", "label": "覆盖已有配置", "kind": "flag", "flag": "--force", "type": "bool", "risk": "danger" },
+        { "name": "root", "label": "root", "kind": "option", "flag": "--root", "type": "string", "hidden": true }
+      ]
+    },
+    {
+      "id": "schedule-status",
+      "argv": ["schedule", "status"],
+      "label": "查看计划任务状态",
+      "mode": "read",
+      "output": "json",
+      "params": [
+        { "name": "times", "label": "时间列表（可选，逗号分隔 HH:MM）", "kind": "option", "flag": "--times", "type": "string", "placeholder": "12:00,19:00" }
+      ]
+    },
+    {
+      "id": "schedule-install",
+      "argv": ["schedule", "install"],
+      "label": "注册每日增量索引任务",
+      "description": "先预演将执行的 schtasks 命令，确认后注册",
+      "mode": "write",
+      "confirm": true,
+      "previewable": true,
+      "output": "json",
+      "preview_args": ["--dry-run"],
+      "commit_args": [],
+      "params": [
+        { "name": "times", "label": "每日时间（逗号分隔 HH:MM）", "kind": "option", "flag": "--times", "type": "string", "placeholder": "12:00,19:00" },
+        { "name": "wi_cmd", "label": "wi_cmd", "kind": "option", "flag": "--wi-cmd", "type": "string", "hidden": true }
+      ]
+    },
+    {
+      "id": "schedule-uninstall",
+      "argv": ["schedule", "uninstall"],
+      "label": "卸载定时索引任务",
+      "description": "无干跑预演，确认后卸载已注册的计划任务",
+      "mode": "write",
+      "confirm": true,
+      "previewable": false,
+      "output": "json",
+      "params": [
+        { "name": "times", "label": "指定卸载时间（留空自动卸载全部）", "kind": "option", "flag": "--times", "type": "string" }
+      ]
+    }
+  ]
+}

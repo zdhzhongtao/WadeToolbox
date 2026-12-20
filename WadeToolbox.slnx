@@ -1,50 +1,50 @@
 <Solution>
   <Folder Name="/01.MdViewer/">
-    <Project Path="src/MdViewer/MdViewer.csproj" />
-    <Project Path="src/MdViewer/MdViewer.Core/MdViewer.Core.csproj" />
-    <Project Path="src/MdViewer/MdViewer.Tests/MdViewer.Tests.csproj" />
-    <Project Path="src/MdViewer/MdViewer.UiTests/MdViewer.UiTests.csproj" />
+    <Project Path="desktop/MdViewer/MdViewer.csproj" />
+    <Project Path="desktop/MdViewer/MdViewer.Core/MdViewer.Core.csproj" />
+    <Project Path="desktop/MdViewer/MdViewer.Tests/MdViewer.Tests.csproj" />
+    <Project Path="desktop/MdViewer/MdViewer.UiTests/MdViewer.UiTests.csproj" />
   </Folder>
   <Folder Name="/02.MoneyCalc/">
-    <Project Path="src/MoneyCalc/MoneyCalc.csproj" />
-    <Project Path="src/MoneyCalc/MoneyCalc.Core/MoneyCalc.Core.csproj" />
-    <Project Path="src/MoneyCalc/MoneyCalc.Tests/MoneyCalc.Tests.csproj" />
+    <Project Path="desktop/MoneyCalc/MoneyCalc.csproj" />
+    <Project Path="desktop/MoneyCalc/MoneyCalc.Core/MoneyCalc.Core.csproj" />
+    <Project Path="desktop/MoneyCalc/MoneyCalc.Tests/MoneyCalc.Tests.csproj" />
   </Folder>
   <Folder Name="/03.SheetSplitter/">
-    <Project Path="src/SheetSplitter/SheetSplitter.csproj" />
-    <Project Path="src/SheetSplitter/SheetSplitter.Core/SheetSplitter.Core.csproj" />
-    <Project Path="src/SheetSplitter/SheetSplitter.Tests/SheetSplitter.Tests.csproj" />
+    <Project Path="desktop/SheetSplitter/SheetSplitter.csproj" />
+    <Project Path="desktop/SheetSplitter/SheetSplitter.Core/SheetSplitter.Core.csproj" />
+    <Project Path="desktop/SheetSplitter/SheetSplitter.Tests/SheetSplitter.Tests.csproj" />
   </Folder>
   <Folder Name="/04.TableDiff/">
-    <Project Path="src/TableDiff/TableDiff.csproj" />
-    <Project Path="src/TableDiff/TableDiff.Core/TableDiff.Core.csproj" />
-    <Project Path="src/TableDiff/TableDiff.Tests/TableDiff.Tests.csproj" />
+    <Project Path="desktop/TableDiff/TableDiff.csproj" />
+    <Project Path="desktop/TableDiff/TableDiff.Core/TableDiff.Core.csproj" />
+    <Project Path="desktop/TableDiff/TableDiff.Tests/TableDiff.Tests.csproj" />
   </Folder>
   <Folder Name="/05.WorkEnc/">
-    <Project Path="src/WorkEnc/WorkEncourager.csproj" />
-    <Project Path="src/WorkEnc/WorkEnc.Core/WorkEnc.Core.csproj" />
-    <Project Path="src/WorkEnc/WorkEnc.Tests/WorkEnc.Tests.csproj" />
+    <Project Path="desktop/WorkEnc/WorkEncourager.csproj" />
+    <Project Path="desktop/WorkEnc/WorkEnc.Core/WorkEnc.Core.csproj" />
+    <Project Path="desktop/WorkEnc/WorkEnc.Tests/WorkEnc.Tests.csproj" />
   </Folder>
   <Folder Name="/06.WorkspaceLauncher/">
-    <Project Path="src/WorkspaceLauncher/WorkspaceLauncher.csproj" />
-    <Project Path="src/WorkspaceLauncher/WorkspaceLauncher.Core/WorkspaceLauncher.Core.csproj" />
-    <Project Path="src/WorkspaceLauncher/WorkspaceLauncher.Tests/WorkspaceLauncher.Tests.csproj" />
+    <Project Path="desktop/WorkspaceLauncher/WorkspaceLauncher.csproj" />
+    <Project Path="desktop/WorkspaceLauncher/WorkspaceLauncher.Core/WorkspaceLauncher.Core.csproj" />
+    <Project Path="desktop/WorkspaceLauncher/WorkspaceLauncher.Tests/WorkspaceLauncher.Tests.csproj" />
   </Folder>
   <Folder Name="/07.DocForge/">
-    <Project Path="src/DocForge/DocForge.csproj" />
-    <Project Path="src/DocForge/DocForge.Cli/DocForge.Cli.csproj" />
-    <Project Path="src/DocForge/DocForge.Core/DocForge.Core.csproj" />
-    <Project Path="src/DocForge/DocForge.Tests/DocForge.Tests.csproj" />
+    <Project Path="desktop/DocForge/DocForge.csproj" />
+    <Project Path="desktop/DocForge/DocForge.Cli/DocForge.Cli.csproj" />
+    <Project Path="desktop/DocForge/DocForge.Core/DocForge.Core.csproj" />
+    <Project Path="desktop/DocForge/DocForge.Tests/DocForge.Tests.csproj" />
   </Folder>
   <Folder Name="/08.DuckLens/">
-    <Project Path="src/DuckLens/DuckLens.csproj" />
-    <Project Path="src/DuckLens/DuckLens.Core/DuckLens.Core.csproj" />
-    <Project Path="src/DuckLens/DuckLens.Tests/DuckLens.Tests.csproj" />
+    <Project Path="desktop/DuckLens/DuckLens.csproj" />
+    <Project Path="desktop/DuckLens/DuckLens.Core/DuckLens.Core.csproj" />
+    <Project Path="desktop/DuckLens/DuckLens.Tests/DuckLens.Tests.csproj" />
   </Folder>
   <Folder Name="/09.AiCliConsoleTray/">
-    <Project Path="src/AiCliConsoleTray/AiCliConsoleTray.csproj" />
-    <Project Path="src/AiCliConsoleTray/AiCliConsoleTray.Core/AiCliConsoleTray.Core.csproj" />
-    <Project Path="src/AiCliConsoleTray/AiCliConsoleTray.Tests/AiCliConsoleTray.Tests.csproj" />
+    <Project Path="desktop/AiCliConsoleTray/AiCliConsoleTray.csproj" />
+    <Project Path="desktop/AiCliConsoleTray/AiCliConsoleTray.Core/AiCliConsoleTray.Core.csproj" />
+    <Project Path="desktop/AiCliConsoleTray/AiCliConsoleTray.Tests/AiCliConsoleTray.Tests.csproj" />
   </Folder>
   <Folder Name="/SolutionItems/">
     <File Path=".gitignore" />
@@ -56,9 +56,10 @@
     <File Path="web/README.md" />
   </Folder>
   <Folder Name="/SolutionItems/Cli/">
-    <File Path="cli/AiCliConsole/README.md" />
-    <File Path="cli/VaultJanitor/README.md" />
-    <File Path="cli/WorkIndex/README.md" />
+    <File Path="cli/README.md" />
+    <File Path="cli/tools/AiCliConsole/README.md" />
+    <File Path="cli/tools/VaultJanitor/README.md" />
+    <File Path="cli/tools/WorkIndex/README.md" />
   </Folder>
   <Folder Name="/SolutionItems/Workflows/">
     <File Path=".github/workflows/ci-mdviewer.yml" />

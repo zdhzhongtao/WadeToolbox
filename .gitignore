@@ -5,8 +5,8 @@ publish/
 out/
 dist/
 # Vditor 离线资源放在 vendor/vditor/dist/，这个是源码依赖不是构建产物，必须入库
-!src/MdViewer/MdViewer.Core/Assets/vendor/vditor/dist/
-!src/MdViewer/MdViewer.Core/Assets/vendor/vditor/dist/**
+!desktop/MdViewer/MdViewer.Core/Assets/vendor/vditor/dist/
+!desktop/MdViewer/MdViewer.Core/Assets/vendor/vditor/dist/**
 *.dll
 *.pdb
 *.exe
@@ -35,7 +35,7 @@ node_modules/
 .vite/
 web/dist/
 # 单文件打包产物：web/ 下这份是给人下载的，不进库；
-# src/MdViewer/Assets/toolbox.html 是同一份内容，那个必须提交（编译要嵌进 exe）
+# desktop/MdViewer/Assets/toolbox.html 是同一份内容，那个必须提交（编译要嵌进 exe）
 web/release/
 
 # ===== WorkBuddy 项目数据 =====
@@ -43,12 +43,12 @@ web/release/
 *.tmp
 *.bak
 
-# ===== Python CLI 工具 (cli/) =====
+# ===== Python CLI 框架与工具 (cli/) =====
 __pycache__/
 *.py[cod]
 *.egg-info/
 .pytest_cache/
 .venv/
-cli/*/archive/
-cli/*/exports/
+cli/tools/*/archive/
+cli/tools/*/exports/
 

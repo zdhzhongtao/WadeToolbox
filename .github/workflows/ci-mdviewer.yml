@@ -5,11 +5,11 @@ on:
     branches: [main, 'release/**']
     tags: ['mdviewer-v*']
     paths:
-      - 'src/MdViewer/**'
+      - 'desktop/MdViewer/**'
       - '.github/workflows/ci-mdviewer.yml'
   pull_request:
     paths:
-      - 'src/MdViewer/**'
+      - 'desktop/MdViewer/**'
   workflow_dispatch:
 
 permissions:
@@ -37,22 +37,22 @@ jobs:
       # 只还原测试项目时主项目会缺 obj/project.assets.json，报 NETSDK1004。
       - name: 还原依赖
         run: |
-          dotnet restore src/MdViewer/MdViewer.csproj
-          dotnet restore src/MdViewer/MdViewer.Tests/MdViewer.Tests.csproj
-          dotnet restore src/MdViewer/MdViewer.UiTests/MdViewer.UiTests.csproj
+          dotnet restore desktop/MdViewer/MdViewer.csproj
+          dotnet restore desktop/MdViewer/MdViewer.Tests/MdViewer.Tests.csproj
+          dotnet restore desktop/MdViewer/MdViewer.UiTests/MdViewer.UiTests.csproj
 
       - name: 编译
-        run: dotnet build src/MdViewer/MdViewer.csproj -c Release --no-restore
+        run: dotnet build desktop/MdViewer/MdViewer.csproj -c Release --no-restore
 
       - name: 跑单元测试
         run: |
-          dotnet test src/MdViewer/MdViewer.Tests/MdViewer.Tests.csproj -c Release --logger "trx;LogFileName=test-results.trx"
-          dotnet test src/MdViewer/MdViewer.UiTests/MdViewer.UiTests.csproj -c Release --logger "trx;LogFileName=ui-test-results.trx"
+          dotnet test desktop/MdViewer/MdViewer.Tests/MdViewer.Tests.csproj -c Release --logger "trx;LogFileName=test-results.trx"
+          dotnet test desktop/MdViewer/MdViewer.UiTests/MdViewer.UiTests.csproj -c Release --logger "trx;LogFileName=ui-test-results.trx"
 
       - name: 跑页面脚本测试
         run: |
-          npm ci --prefix src/MdViewer/PageTests
-          npm test --prefix src/MdViewer/PageTests
+          npm ci --prefix desktop/MdViewer/PageTests
+          npm test --prefix desktop/MdViewer/PageTests
 
       # tag 是 mdviewer-v0.3.0 这种形状，不能直接当 -p:Version 用（会被判非法版本号）。
       # 先剥掉前缀；不是 tag 触发的构建就沿用 csproj 里的版本。
@@ -63,7 +63,7 @@ jobs:
           if ($env:GITHUB_REF_TYPE -eq 'tag') {
             $v = $env:GITHUB_REF_NAME -replace '^mdviewer-v', ''
           } else {
-            $m = Select-String -Path src/MdViewer/MdViewer.csproj -Pattern '<Version>([^<]+)</Version>'
+            $m = Select-String -Path desktop/MdViewer/MdViewer.csproj -Pattern '<Version>([^<]+)</Version>'
             $v = if ($m) { $m.Matches[0].Groups[1].Value } else { '0.0.0' }
           }
           if ($v -notmatch '^\d+(\.\d+){1,3}') { throw "抠不出合法版本号：$v" }
@@ -74,7 +74,7 @@ jobs:
       # 两个都是真单文件，没有 dll / runtimes 目录。
       - name: 发布 local 版（精简，依赖运行时）
         run: >
-          dotnet publish src/MdViewer/MdViewer.csproj -c Release -r win-x64
+          dotnet publish desktop/MdViewer/MdViewer.csproj -c Release -r win-x64
           --self-contained false -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none
           -p:SatelliteResourceLanguages=zh-Hans -p:AllowedReferenceRelatedFileExtensions=.pdb
@@ -83,7 +83,7 @@ jobs:
 
       - name: 发布 portable 版（自带运行时）
         run: >
-          dotnet publish src/MdViewer/MdViewer.csproj -c Release -r win-x64
+          dotnet publish desktop/MdViewer/MdViewer.csproj -c Release -r win-x64
           --self-contained true -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
           -p:DebugType=none -p:SatelliteResourceLanguages=zh-Hans
@@ -98,7 +98,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path out/dist | Out-Null
           Copy-Item out/local/MdViewer.exe    "out/dist/MdViewer-$ver-local.exe"    -Force
           Copy-Item out/portable/MdViewer.exe "out/dist/MdViewer-$ver-portable.exe" -Force
-          Copy-Item src/MdViewer/THIRD-PARTY-NOTICES.md "out/dist/THIRD-PARTY-NOTICES.md" -Force
+          Copy-Item desktop/MdViewer/THIRD-PARTY-NOTICES.md "out/dist/THIRD-PARTY-NOTICES.md" -Force
           Get-ChildItem out/dist | ForEach-Object { "{0}  {1:N1} MB" -f $_.Name, ($_.Length / 1MB) }
 
       - name: 上传构建产物

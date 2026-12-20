@@ -1,0 +1,305 @@
+{
+  "schema_version": 1,
+  "id": "vaultjanitor",
+  "name": "Obsidian 笔记库管家",
+  "package": "vaultjanitor",
+  "src_dir": "src",
+  "entry": "vault-janitor.cmd",
+  "description": "PersonalNote 只读体检、离线报告、可回滚修复与收件箱归档入库",
+  "icon": "book",
+  "color": "#0ea5e9",
+  "order": 20,
+  "artifact_dirs": [
+    "%LOCALAPPDATA%/VaultJanitor/reports",
+    "%LOCALAPPDATA%/VaultJanitor/plans",
+    "%LOCALAPPDATA%/VaultJanitor/logs"
+  ],
+  "watch_paths": [
+    "%APPDATA%/VaultJanitor/config.toml"
+  ],
+  "log_files": [
+    {
+      "id": "operations",
+      "label": "修复与回滚日志",
+      "path": "%LOCALAPPDATA%/VaultJanitor/logs/operations.jsonl",
+      "format": "jsonl"
+    }
+  ],
+  "groups": [
+    { "id": "inspect", "label": "体检与报告", "commands": ["scan", "report"] },
+    { "id": "repair", "label": "修复与回滚", "commands": ["fix", "apply", "backups", "restore"] },
+    { "id": "intake", "label": "收件箱归档", "commands": ["intake", "init-config"] }
+  ],
+  "config_view": [
+    {
+      "label": "历史备份与数据目录状态",
+      "command": "backups",
+      "path": "%APPDATA%/VaultJanitor/config.toml",
+      "action_command": "init-config",
+      "action_label": "初始化默认配置"
+    }
+  ],
+  "workflows": [
+    {
+      "id": "vault-fix",
+      "label": "笔记库体检并修复",
+      "description": "体检生成报告 → 生成修复计划 → 预演校验 → 确认执行修复",
+      "steps": [
+        { "id": "report", "command": "report", "label": "1. 体检并生成报告" },
+        { "id": "fix", "command": "fix", "label": "2. 生成修复计划", "depends": ["report"] },
+        {
+          "id": "apply",
+          "command": "apply",
+          "label": "3. 预演并执行修复",
+          "depends": ["fix"],
+          "params": { "plan": "{fix.plan_path}" }
+        }
+      ]
+    },
+    {
+      "id": "vault-intake",
+      "label": "收件箱归档入库",
+      "description": "选择收件箱源文档/目录 → 预览归档清单 → 确认入库",
+      "inputs": [
+        {
+          "name": "source",
+          "label": "源文档或收件箱目录",
+          "type": "path",
+          "required": true,
+          "path_root": ["%USERPROFILE%/Desktop", "%USERPROFILE%/Downloads"]
+        }
+      ],
+      "steps": [
+        {
+          "id": "intake",
+          "command": "intake",
+          "label": "1. 预览并确认入库",
+          "params": { "source": "{input.source}" }
+        }
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "id": "scan",
+      "argv": ["scan"],
+      "label": "只读扫描全库",
+      "description": "只读扫描笔记库并更新 SQLite 缓存（大库建议优先使用 report）",
+      "mode": "read",
+      "output": "json",
+      "async": true,
+      "timeout": 600,
+      "params": [
+        { "name": "include_backup", "label": "包含 _backup 目录", "kind": "flag", "flag": "--include-backup", "type": "bool" },
+        { "name": "exclude", "label": "额外排除目录", "kind": "option", "flag": "--exclude", "type": "string", "multiple": true },
+        { "name": "no_html_refs", "label": "跳过 HTML 资源引用解析", "kind": "flag", "flag": "--no-html-refs", "type": "bool" },
+        { "name": "config", "label": "config", "kind": "option", "flag": "--config", "type": "string", "hidden": true },
+        { "name": "vault", "label": "vault", "kind": "option", "flag": "--vault", "type": "string", "hidden": true },
+        { "name": "data_dir", "label": "data_dir", "kind": "option", "flag": "--data-dir", "type": "string", "hidden": true }
+      ]
+    },
+    {
+      "id": "report",
+      "argv": ["report"],
+      "label": "体检并生成报告",
+      "description": "生成单文件离线 HTML 报告与 findings.json",
+      "mode": "write",
+      "confirm": false,
+      "output": "json",
+      "async": true,
+      "timeout": 600,
+      "params": [
+        { "name": "include_backup", "label": "包含 _backup 目录", "kind": "flag", "flag": "--include-backup", "type": "bool" },
+        { "name": "exclude", "label": "额外排除目录", "kind": "option", "flag": "--exclude", "type": "string", "multiple": true },
+        { "name": "no_html_refs", "label": "跳过 HTML 资源引用解析", "kind": "flag", "flag": "--no-html-refs", "type": "bool" },
+        { "name": "config", "label": "config", "kind": "option", "flag": "--config", "type": "string", "hidden": true },
+        { "name": "vault", "label": "vault", "kind": "option", "flag": "--vault", "type": "string", "hidden": true },
+        { "name": "data_dir", "label": "data_dir", "kind": "option", "flag": "--data-dir", "type": "string", "hidden": true },
+        { "name": "from_json", "label": "from_json", "kind": "option", "flag": "--from-json", "type": "string", "hidden": true },
+        { "name": "out_dir", "label": "out_dir", "kind": "option", "flag": "--out-dir", "type": "string", "hidden": true },
+        { "name": "open", "label": "open", "kind": "flag", "flag": "--open", "type": "bool", "hidden": true }
+      ],
+      "artifacts": [
+        { "path": "html", "label": "离线 HTML 报告" },
+        { "path": "json", "label": "findings.json" }
+      ]
+    },
+    {
+      "id": "fix",
+      "argv": ["fix"],
+      "label": "生成修复计划",
+      "description": "基于最新 findings.json 生成修复计划（只产计划不改笔记库）",
+      "mode": "write",
+      "confirm": false,
+      "output": "json",
+      "params": [
+        { "name": "actions", "label": "修复动作（逗号分隔，如 F-01,F-02,F-04）", "kind": "option", "flag": "--actions", "type": "string", "multiple": true, "join": "," },
+        { "name": "include_heading_only", "label": "包含仅含单标题残篇", "kind": "flag", "flag": "--include-heading-only", "type": "bool" },
+        { "name": "findings", "label": "findings", "kind": "option", "flag": "--findings", "type": "string", "hidden": true },
+        { "name": "keep_dup", "label": "keep_dup", "kind": "option", "flag": "--keep-dup", "type": "string", "hidden": true },
+        { "name": "out", "label": "out", "kind": "option", "flag": "--out", "type": "string", "hidden": true },
+        { "name": "config", "label": "config", "kind": "option", "flag": "--config", "type": "string", "hidden": true },
+        { "name": "vault", "label": "vault", "kind": "option", "flag": "--vault", "type": "string", "hidden": true },
+        { "name": "data_dir", "label": "data_dir", "kind": "option", "flag": "--data-dir", "type": "string", "hidden": true }
+      ],
+      "artifacts": [{ "path": "plan_path", "label": "修复计划 JSON" }]
+    },
+    {
+      "id": "apply",
+      "argv": ["apply"],
+      "label": "执行修复计划",
+      "description": "核对哈希 -> 备份 zip -> 原子写/隔离；失败自动回滚",
+      "mode": "danger",
+      "confirm": true,
+      "previewable": true,
+      "output": "json",
+      "preview_args": ["--dry-run"],
+      "commit_args": [],
+      "escalations": [
+        {
+          "flag": "--confirm-large",
+          "label": "单次修改文件数超过阈值，确认继续",
+          "when_result_path": "needs_large_confirmation",
+          "error_match": "--confirm-large"
+        },
+        {
+          "flag": "--confirm-moves",
+          "label": "单次隔离/移动文件数超过阈值，确认继续",
+          "when_result_path": "needs_moves_confirmation",
+          "error_match": "--confirm-moves"
+        }
+      ],
+      "result": {
+        "status_path": "status",
+        "status_map": {
+          "applied": "ok",
+          "dry_run": "ok",
+          "noop": "ok",
+          "skipped_all": "ok",
+          "failed_and_rolled_back": "failed",
+          "rollback_partial": "failed"
+        }
+      },
+      "params": [
+        {
+          "name": "plan",
+          "label": "修复计划文件",
+          "kind": "positional",
+          "position": 0,
+          "type": "path",
+          "required": true,
+          "path_root": ["%LOCALAPPDATA%/VaultJanitor/plans"]
+        },
+        { "name": "config", "label": "config", "kind": "option", "flag": "--config", "type": "string", "hidden": true },
+        { "name": "vault", "label": "vault", "kind": "option", "flag": "--vault", "type": "string", "hidden": true },
+        { "name": "data_dir", "label": "data_dir", "kind": "option", "flag": "--data-dir", "type": "string", "hidden": true }
+      ]
+    },
+    {
+      "id": "backups",
+      "argv": ["backups"],
+      "label": "历史备份",
+      "description": "列出历史修复备份记录",
+      "mode": "read",
+      "output": "json",
+      "display": { "layout": "table", "rows_path": "backups" },
+      "params": [
+        { "name": "config", "label": "config", "kind": "option", "flag": "--config", "type": "string", "hidden": true },
+        { "name": "vault", "label": "vault", "kind": "option", "flag": "--vault", "type": "string", "hidden": true },
+        { "name": "data_dir", "label": "data_dir", "kind": "option", "flag": "--data-dir", "type": "string", "hidden": true }
+      ]
+    },
+    {
+      "id": "restore",
+      "argv": ["restore"],
+      "label": "回滚备份",
+      "description": "按 backup_id 校验并逐字节回滚（无干跑预演）",
+      "mode": "danger",
+      "confirm": true,
+      "previewable": false,
+      "output": "json",
+      "escalations": [
+        {
+          "flag": "--force",
+          "label": "存在人工修改冲突，确认强制覆盖回滚",
+          "error_match": "请加 --force"
+        }
+      ],
+      "params": [
+        {
+          "name": "backup",
+          "label": "备份",
+          "kind": "positional",
+          "position": 0,
+          "type": "enum",
+          "required": true,
+          "options_from": {
+            "command": "backups",
+            "items_path": "backups",
+            "value_path": "backup_id",
+            "label_path": "backup_id",
+            "description_path": "created_at"
+          }
+        },
+        { "name": "config", "label": "config", "kind": "option", "flag": "--config", "type": "string", "hidden": true },
+        { "name": "vault", "label": "vault", "kind": "option", "flag": "--vault", "type": "string", "hidden": true },
+        { "name": "data_dir", "label": "data_dir", "kind": "option", "flag": "--data-dir", "type": "string", "hidden": true }
+      ]
+    },
+    {
+      "id": "intake",
+      "argv": ["intake"],
+      "label": "收件箱归档入库",
+      "description": "默认只预览，确认后附加 --apply 复制入库并随迁附件",
+      "mode": "write",
+      "confirm": true,
+      "previewable": true,
+      "output": "json",
+      "preview_args": [],
+      "commit_args": ["--apply"],
+      "result": { "status_path": "status" },
+      "artifacts": [{ "path": "manifest_path", "label": "入库清单 JSON" }],
+      "params": [
+        {
+          "name": "source",
+          "label": "源文档或收件箱目录",
+          "kind": "positional",
+          "position": 0,
+          "type": "path",
+          "required": true,
+          "path_root": ["%USERPROFILE%/Desktop", "%USERPROFILE%/Downloads"]
+        },
+        { "name": "project", "label": "归属项目分区", "kind": "option", "flag": "--project", "type": "string" },
+        { "name": "target_dir", "label": "目标相对目录", "kind": "option", "flag": "--target-dir", "type": "string" },
+        { "name": "source_tag", "label": "来源标签 (frontmatter source)", "kind": "option", "flag": "--source-tag", "type": "string", "default": "desktop" },
+        { "name": "move_to_trash", "label": "入库后移至回收站", "kind": "flag", "flag": "--move-to-trash", "type": "bool", "risk": "danger" },
+        { "name": "recursive", "label": "递归子目录", "kind": "flag", "flag": "--recursive", "type": "bool" },
+        { "name": "include_images", "label": "纳入未引用截图/图片", "kind": "flag", "flag": "--include-images", "type": "bool" },
+        { "name": "config", "label": "config", "kind": "option", "flag": "--config", "type": "string", "hidden": true },
+        { "name": "vault", "label": "vault", "kind": "option", "flag": "--vault", "type": "string", "hidden": true },
+        { "name": "data_dir", "label": "data_dir", "kind": "option", "flag": "--data-dir", "type": "string", "hidden": true }
+      ]
+    },
+    {
+      "id": "init-config",
+      "argv": ["init-config"],
+      "label": "初始化默认配置",
+      "description": "生成默认 %APPDATA%\\VaultJanitor\\config.toml 模板",
+      "mode": "write",
+      "confirm": true,
+      "previewable": false,
+      "output": "json",
+      "escalations": [
+        {
+          "flag": "--force",
+          "label": "配置文件已存在，确认覆盖为默认模板",
+          "error_match": "exists"
+        }
+      ],
+      "params": [
+        { "name": "config", "label": "config", "kind": "option", "flag": "--config", "type": "string", "hidden": true },
+        { "name": "vault", "label": "vault", "kind": "option", "flag": "--vault", "type": "string", "hidden": true }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,642 @@
+{
+  "schema_version": 1,
+  "id": "aicli",
+  "name": "AI CLI 控制台",
+  "package": "aicli",
+  "src_dir": "src",
+  "entry": "aicli.cmd",
+  "description": "统一管理 Claude Code / Codex / Kimi 预设、DPAPI 密钥、护栏、探活、凭据提醒与 token 用量",
+  "icon": "terminal",
+  "color": "#6366f1",
+  "order": 10,
+  "artifact_dirs": [
+    "%LOCALAPPDATA%/AiCliConsole/reports",
+    "%LOCALAPPDATA%/AiCliConsole/backups"
+  ],
+  "watch_paths": [
+    "%APPDATA%/AiCliConsole/config.toml",
+    "%APPDATA%/AiCliConsole/creds.json",
+    "%LOCALAPPDATA%/AiCliConsole/state.json",
+    "%USERPROFILE%/.claude/settings.json",
+    "%USERPROFILE%/.codex/config.toml",
+    "%USERPROFILE%/.kimi-code/config.toml"
+  ],
+  "log_files": [
+    {
+      "id": "history",
+      "label": "配置变更历史",
+      "path": "%LOCALAPPDATA%/AiCliConsole/history.jsonl",
+      "format": "jsonl"
+    }
+  ],
+  "groups": [
+    {
+      "id": "status",
+      "label": "状态与体检",
+      "commands": ["status", "doctor", "providers", "test", "models-sync"]
+    },
+    {
+      "id": "preset",
+      "label": "模型预设与回滚",
+      "commands": ["use", "restore-list", "restore"]
+    },
+    {
+      "id": "usage",
+      "label": "用量、单价与报告",
+      "commands": ["usage", "report", "export-usage", "price-list", "price-set", "price-remove"]
+    },
+    {
+      "id": "creds",
+      "label": "凭据与密钥",
+      "commands": [
+        "secrets-list",
+        "creds-health-list",
+        "creds-health-add",
+        "creds-health-update",
+        "creds-health-remove",
+        "creds-health-run"
+      ]
+    }
+  ],
+  "config_view": [
+    {
+      "label": "提供方与预设目录",
+      "command": "providers",
+      "params": { "check": true },
+      "path": "%APPDATA%/AiCliConsole/config.toml",
+      "action_command": "use",
+      "action_label": "切换模型预设"
+    },
+    {
+      "label": "模型单价表",
+      "command": "price-list",
+      "path": "%APPDATA%/AiCliConsole/config.toml",
+      "action_command": "price-set",
+      "action_label": "设置模型单价"
+    },
+    {
+      "label": "凭据到期提醒",
+      "command": "creds-health-list",
+      "path": "%APPDATA%/AiCliConsole/creds.json",
+      "action_command": "creds-health-add",
+      "action_label": "登记凭据元数据"
+    }
+  ],
+  "commands": [
+    {
+      "id": "status",
+      "argv": ["status"],
+      "label": "查看三工具状态",
+      "description": "查看 Claude Code、Codex 与 Kimi Code 当前配置状态（密钥仅显示末4位）",
+      "mode": "read",
+      "output": "json",
+      "result": { "warning_exit_codes": [1] },
+      "params": [
+        {
+          "name": "tool",
+          "label": "工具",
+          "kind": "positional",
+          "position": 0,
+          "type": "enum",
+          "enum": ["claude", "codex", "kimi"],
+          "required": false
+        }
+      ]
+    },
+    {
+      "id": "doctor",
+      "argv": ["doctor"],
+      "label": "配置体检",
+      "description": "检查可解析性、护栏、与旧脚本差异、备份与日志目录",
+      "mode": "read",
+      "output": "json",
+      "result": { "warning_exit_codes": [1] }
+    },
+    {
+      "id": "providers",
+      "argv": ["providers"],
+      "label": "提供方与预设目录",
+      "description": "列出或校验提供方与预设目录",
+      "mode": "read",
+      "output": "json",
+      "result": { "warning_exit_codes": [1] },
+      "params": [
+        {
+          "name": "tool",
+          "label": "工具",
+          "kind": "option",
+          "flag": "--tool",
+          "type": "enum",
+          "enum": ["claude", "codex", "kimi"]
+        },
+        {
+          "name": "check",
+          "label": "运行护栏校验",
+          "kind": "flag",
+          "flag": "--check",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "id": "test",
+      "argv": ["test"],
+      "label": "端点连通性探活",
+      "description": "探测当前配置端点连通性、鉴权与模型是否存在（不发对话）",
+      "mode": "read",
+      "output": "json",
+      "result": { "warning_exit_codes": [1] },
+      "params": [
+        {
+          "name": "tool",
+          "label": "工具",
+          "kind": "positional",
+          "position": 0,
+          "type": "enum",
+          "enum": ["claude", "codex", "kimi"],
+          "required": false
+        },
+        {
+          "name": "timeout",
+          "label": "超时秒数",
+          "kind": "option",
+          "flag": "--timeout",
+          "type": "number",
+          "default": 10
+        }
+      ]
+    },
+    {
+      "id": "models-sync",
+      "argv": ["models-sync"],
+      "label": "比对远程模型目录",
+      "description": "拉取提供方 /models 与本地预设比对，标出下线、改名与新增模型",
+      "mode": "read",
+      "output": "json",
+      "result": { "warning_exit_codes": [1] },
+      "params": [
+        {
+          "name": "tool",
+          "label": "工具",
+          "kind": "option",
+          "flag": "--tool",
+          "type": "enum",
+          "enum": ["claude", "codex", "kimi"]
+        },
+        {
+          "name": "provider",
+          "label": "提供方 ID",
+          "kind": "option",
+          "flag": "--provider",
+          "type": "string"
+        },
+        {
+          "name": "timeout",
+          "label": "超时秒数",
+          "kind": "option",
+          "flag": "--timeout",
+          "type": "number",
+          "default": 10
+        }
+      ]
+    },
+    {
+      "id": "use",
+      "argv": ["use"],
+      "label": "切换模型预设",
+      "description": "先预览脱敏 diff，确认后自动备份并切换预设",
+      "mode": "danger",
+      "confirm": true,
+      "previewable": true,
+      "output": "json",
+      "preview_args": ["--dry-run"],
+      "commit_args": ["--yes"],
+      "escalations": [
+        {
+          "flag": "--force",
+          "label": "检测到目标配置被外部修改，确认强制覆盖",
+          "when_result_path": "external_modified",
+          "error_match": "外部修改"
+        }
+      ],
+      "result": { "ok_path": "ok" },
+      "params": [
+        {
+          "name": "tool",
+          "label": "工具",
+          "kind": "positional",
+          "position": 0,
+          "type": "enum",
+          "enum": ["claude", "codex", "kimi"],
+          "required": true
+        },
+        {
+          "name": "preset",
+          "label": "预设",
+          "kind": "positional",
+          "position": 1,
+          "type": "enum",
+          "required": true,
+          "options_from": {
+            "command": "providers",
+            "items_path": "presets.{tool}",
+            "value_path": "name",
+            "label_path": "name",
+            "description_path": "provider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "restore-list",
+      "argv": ["restore"],
+      "label": "查看可用备份",
+      "description": "列出指定工具的历史配置备份编号与摘要",
+      "mode": "read",
+      "output": "json",
+      "inject_args": ["--list"],
+      "params": [
+        {
+          "name": "tool",
+          "label": "工具",
+          "kind": "positional",
+          "position": 0,
+          "type": "enum",
+          "enum": ["claude", "codex", "kimi"],
+          "required": true
+        }
+      ]
+    },
+    {
+      "id": "restore",
+      "argv": ["restore"],
+      "label": "回滚到备份",
+      "description": "回滚前再次自动备份当前状态",
+      "mode": "danger",
+      "confirm": true,
+      "previewable": true,
+      "output": "json",
+      "preview_args": ["--dry-run"],
+      "commit_args": ["--yes"],
+      "escalations": [
+        {
+          "flag": "--force",
+          "label": "检测到目标配置被外部修改，确认强制覆盖回滚",
+          "when_result_path": "external_modified",
+          "error_match": "外部修改"
+        }
+      ],
+      "result": { "ok_path": "ok" },
+      "params": [
+        {
+          "name": "tool",
+          "label": "工具",
+          "kind": "positional",
+          "position": 0,
+          "type": "enum",
+          "enum": ["claude", "codex", "kimi"],
+          "required": true
+        },
+        {
+          "name": "backup_id",
+          "label": "备份编号（留空回滚最新）",
+          "kind": "positional",
+          "position": 1,
+          "type": "enum",
+          "required": false,
+          "options_from": {
+            "command": "restore-list",
+            "args": { "tool": "{tool}" },
+            "items_path": "",
+            "value_path": "backup_id",
+            "label_path": "backup_id",
+            "description_path": "size"
+          }
+        }
+      ]
+    },
+    {
+      "id": "usage",
+      "argv": ["usage"],
+      "label": "查询 token 用量",
+      "description": "增量解析本地会话日志并输出 token 用量与估算成本",
+      "mode": "read",
+      "output": "json",
+      "display": { "layout": "table", "rows_path": "rows" },
+      "params": [
+        {
+          "name": "by",
+          "label": "汇总维度",
+          "kind": "option",
+          "flag": "--by",
+          "type": "enum",
+          "enum": ["day", "tool", "model", "project"],
+          "default": "tool"
+        },
+        {
+          "name": "date_from",
+          "label": "起始日期",
+          "kind": "option",
+          "flag": "--from",
+          "type": "date"
+        },
+        {
+          "name": "date_to",
+          "label": "结束日期",
+          "kind": "option",
+          "flag": "--to",
+          "type": "date"
+        },
+        {
+          "name": "tool",
+          "label": "工具筛选",
+          "kind": "option",
+          "flag": "--tool",
+          "type": "enum",
+          "enum": ["claude", "codex", "kimi"]
+        },
+        {
+          "name": "no_sync",
+          "label": "跳过增量扫描（仅查缓存）",
+          "kind": "flag",
+          "flag": "--no-sync",
+          "type": "bool"
+        },
+        {
+          "name": "rebuild",
+          "label": "清空缓存并全量重扫",
+          "kind": "flag",
+          "flag": "--rebuild",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "id": "report",
+      "argv": ["report"],
+      "label": "生成 HTML 用量报告",
+      "description": "生成自包含离线 HTML 用量报告并在沙箱中预览或下载",
+      "mode": "write",
+      "confirm": false,
+      "output": "json",
+      "async": true,
+      "inject_args": ["--no-open"],
+      "params": [
+        { "name": "date_from", "label": "起始日期", "kind": "option", "flag": "--from", "type": "date" },
+        { "name": "date_to", "label": "结束日期", "kind": "option", "flag": "--to", "type": "date" },
+        { "name": "no_sync", "label": "跳过增量扫描", "kind": "flag", "flag": "--no-sync", "type": "bool" },
+        { "name": "out", "label": "输出路径", "kind": "option", "flag": "--out", "type": "string", "hidden": true }
+      ],
+      "artifacts": [{ "path": "report_path", "label": "HTML 用量报告" }]
+    },
+    {
+      "id": "export-usage",
+      "argv": ["export", "usage"],
+      "label": "导出用量 CSV",
+      "description": "导出 UTF-8 BOM CSV 明细或维度汇总",
+      "mode": "write",
+      "confirm": false,
+      "output": "json",
+      "async": true,
+      "params": [
+        {
+          "name": "by",
+          "label": "导出维度",
+          "kind": "option",
+          "flag": "--by",
+          "type": "enum",
+          "enum": ["detail", "day", "tool", "model", "project"],
+          "default": "detail"
+        },
+        { "name": "date_from", "label": "起始日期", "kind": "option", "flag": "--from", "type": "date" },
+        { "name": "date_to", "label": "结束日期", "kind": "option", "flag": "--to", "type": "date" },
+        {
+          "name": "tool",
+          "label": "工具筛选",
+          "kind": "option",
+          "flag": "--tool",
+          "type": "enum",
+          "enum": ["claude", "codex", "kimi"]
+        },
+        { "name": "no_sync", "label": "跳过增量扫描", "kind": "flag", "flag": "--no-sync", "type": "bool" },
+        { "name": "out", "label": "输出路径", "kind": "option", "flag": "--out", "type": "string", "hidden": true }
+      ],
+      "artifacts": [{ "path": "path", "label": "用量 CSV" }]
+    },
+    {
+      "id": "price-list",
+      "argv": ["price", "list"],
+      "label": "查看模型单价表",
+      "mode": "read",
+      "output": "json",
+      "display": { "layout": "table", "rows_path": "prices" }
+    },
+    {
+      "id": "price-set",
+      "argv": ["price", "set"],
+      "label": "设置模型单价",
+      "description": "配置模型单价（元 / 百万 token），无干跑模式",
+      "mode": "write",
+      "confirm": true,
+      "previewable": false,
+      "output": "json",
+      "params": [
+        { "name": "model", "label": "模型名称", "kind": "positional", "position": 0, "type": "string", "required": true },
+        { "name": "input", "label": "输入单价（元/1M）", "kind": "option", "flag": "--input", "type": "number", "required": true },
+        { "name": "output", "label": "输出单价（元/1M）", "kind": "option", "flag": "--output", "type": "number", "required": true },
+        { "name": "cache_read", "label": "缓存读单价（元/1M）", "kind": "option", "flag": "--cache-read", "type": "number", "default": 0 },
+        { "name": "cache_write", "label": "缓存写单价（元/1M）", "kind": "option", "flag": "--cache-write", "type": "number", "default": 0 }
+      ]
+    },
+    {
+      "id": "price-remove",
+      "argv": ["price", "remove"],
+      "label": "移除模型单价",
+      "description": "从单价表中移除指定模型，无干跑模式",
+      "mode": "write",
+      "confirm": true,
+      "previewable": false,
+      "output": "json",
+      "params": [
+        { "name": "model", "label": "模型名称", "kind": "positional", "position": 0, "type": "string", "required": true }
+      ]
+    },
+    {
+      "id": "secrets-list",
+      "argv": ["secrets", "list"],
+      "label": "查看密钥清单（掩码）",
+      "description": "仅显示 DPAPI 密钥名称、末4位掩码与更新时间",
+      "mode": "read",
+      "output": "json",
+      "display": { "layout": "table", "rows_path": "secrets" }
+    },
+    {
+      "id": "secrets-set",
+      "argv": ["secrets", "set"],
+      "label": "录入 DPAPI 密钥",
+      "mode": "danger",
+      "expose": false,
+      "output": "json"
+    },
+    {
+      "id": "secrets-delete",
+      "argv": ["secrets", "delete"],
+      "label": "删除 DPAPI 密钥",
+      "mode": "danger",
+      "expose": false,
+      "output": "json"
+    },
+    {
+      "id": "secrets-import",
+      "argv": ["secrets", "import"],
+      "label": "从配置导入密钥",
+      "mode": "danger",
+      "expose": false,
+      "output": "json"
+    },
+    {
+      "id": "creds-health-list",
+      "argv": ["creds-health", "list"],
+      "label": "凭据到期健康检查",
+      "description": "列出已登记凭据元数据与即将到期/已过期告警",
+      "mode": "read",
+      "output": "json",
+      "result": { "ok_path": "ok", "false_ok_status": "warning" },
+      "display": { "layout": "table", "rows_path": "items" },
+      "params": [
+        {
+          "name": "window",
+          "label": "提前提醒天数",
+          "kind": "option",
+          "flag": "--window",
+          "type": "int",
+          "default": 7
+        }
+      ]
+    },
+    {
+      "id": "creds-health-add",
+      "argv": ["creds-health", "add"],
+      "label": "登记凭据元数据",
+      "description": "仅存元数据不存明文密钥；续期命令与路径参数禁止通过 Web 传入",
+      "mode": "write",
+      "confirm": true,
+      "previewable": false,
+      "output": "json",
+      "params": [
+        { "name": "id", "label": "登记 ID", "kind": "option", "flag": "--id", "type": "string", "required": true },
+        { "name": "kind", "label": "类型", "kind": "option", "flag": "--kind", "type": "enum", "enum": ["ado_pat", "dataverse_secret", "pfx_cert"], "required": true },
+        { "name": "expires", "label": "到期日", "kind": "option", "flag": "--expires", "type": "date", "required": true },
+        { "name": "label", "label": "显示名称", "kind": "option", "flag": "--label", "type": "string" },
+        { "name": "customer", "label": "客户/项目名", "kind": "option", "flag": "--customer", "type": "string" },
+        { "name": "hint", "label": "续期指引", "kind": "option", "flag": "--hint", "type": "string" },
+        { "name": "git_check", "label": "git 校验地址", "kind": "option", "flag": "--git-check", "type": "string" },
+        { "name": "path", "label": "证书/凭据路径", "kind": "option", "flag": "--path", "type": "string", "hidden": true },
+        { "name": "command", "label": "续期命令", "kind": "option", "flag": "--command", "type": "string", "hidden": true }
+      ]
+    },
+    {
+      "id": "creds-health-update",
+      "argv": ["creds-health", "update"],
+      "label": "更新凭据元数据",
+      "description": "更新已登记凭据到期日与备注；续期命令与路径参数禁止通过 Web 篡改",
+      "mode": "write",
+      "confirm": true,
+      "previewable": false,
+      "output": "json",
+      "params": [
+        {
+          "name": "id",
+          "label": "凭据登记 ID",
+          "kind": "positional",
+          "position": 0,
+          "type": "enum",
+          "required": true,
+          "options_from": {
+            "command": "creds-health-list",
+            "items_path": "items",
+            "value_path": "id",
+            "label_path": "label",
+            "description_path": "expires_on"
+          }
+        },
+        { "name": "expires", "label": "新的到期日", "kind": "option", "flag": "--expires", "type": "date" },
+        { "name": "label", "label": "显示名称", "kind": "option", "flag": "--label", "type": "string" },
+        { "name": "customer", "label": "客户/项目名", "kind": "option", "flag": "--customer", "type": "string" },
+        { "name": "hint", "label": "续期指引", "kind": "option", "flag": "--hint", "type": "string" },
+        { "name": "git_check", "label": "git 校验地址", "kind": "option", "flag": "--git-check", "type": "string" },
+        { "name": "path", "label": "证书/凭据路径", "kind": "option", "flag": "--path", "type": "string", "hidden": true },
+        { "name": "command", "label": "续期命令", "kind": "option", "flag": "--command", "type": "string", "hidden": true }
+      ]
+    },
+    {
+      "id": "creds-health-remove",
+      "argv": ["creds-health", "remove"],
+      "label": "移除凭据登记",
+      "description": "仅删除元数据登记，不删除凭据本身",
+      "mode": "danger",
+      "confirm": true,
+      "previewable": true,
+      "output": "json",
+      "preview_args": [],
+      "commit_args": ["--yes"],
+      "result": { "ok_path": "ok" },
+      "params": [
+        {
+          "name": "id",
+          "label": "凭据登记 ID",
+          "kind": "positional",
+          "position": 0,
+          "type": "enum",
+          "required": true,
+          "options_from": {
+            "command": "creds-health-list",
+            "items_path": "items",
+            "value_path": "id",
+            "label_path": "label",
+            "description_path": "expires_on"
+          }
+        }
+      ]
+    },
+    {
+      "id": "creds-health-run",
+      "argv": ["creds-health", "run"],
+      "label": "执行凭据续期命令",
+      "description": "先预演将执行的登记命令，确认后再执行并校验 git 访问",
+      "mode": "danger",
+      "confirm": true,
+      "previewable": true,
+      "output": "json",
+      "preview_args": [],
+      "commit_args": ["--yes"],
+      "timeout": 240,
+      "result": { "ok_path": "ok" },
+      "params": [
+        {
+          "name": "id",
+          "label": "凭据登记 ID",
+          "kind": "positional",
+          "position": 0,
+          "type": "enum",
+          "required": true,
+          "options_from": {
+            "command": "creds-health-list",
+            "items_path": "items",
+            "value_path": "id",
+            "label_path": "label",
+            "description_path": "message"
+          }
+        },
+        {
+          "name": "timeout",
+          "label": "命令超时秒数",
+          "kind": "option",
+          "flag": "--timeout",
+          "type": "number",
+          "default": 180
+        }
+      ]
+    }
+  ]
+}

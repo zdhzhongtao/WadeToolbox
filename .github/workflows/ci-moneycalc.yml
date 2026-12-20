@@ -5,11 +5,11 @@ on:
     branches: [main, 'release/**']
     tags: ['moneycalc-v*']
     paths:
-      - 'src/MoneyCalc/**'
+      - 'desktop/MoneyCalc/**'
       - '.github/workflows/ci-moneycalc.yml'
   pull_request:
     paths:
-      - 'src/MoneyCalc/**'
+      - 'desktop/MoneyCalc/**'
   workflow_dispatch:
 
 permissions:
@@ -32,18 +32,18 @@ jobs:
       # 只还原测试项目时主项目会缺 obj/project.assets.json，报 NETSDK1004。
       - name: 还原依赖
         run: |
-          dotnet restore src/MoneyCalc/MoneyCalc.csproj
-          dotnet restore src/MoneyCalc/MoneyCalc.Tests/MoneyCalc.Tests.csproj
+          dotnet restore desktop/MoneyCalc/MoneyCalc.csproj
+          dotnet restore desktop/MoneyCalc/MoneyCalc.Tests/MoneyCalc.Tests.csproj
 
       - name: 编译
-        run: dotnet build src/MoneyCalc/MoneyCalc.csproj -c Release --no-restore
+        run: dotnet build desktop/MoneyCalc/MoneyCalc.csproj -c Release --no-restore
 
       - name: 跑单元测试
-        run: dotnet test src/MoneyCalc/MoneyCalc.Tests/MoneyCalc.Tests.csproj -c Release --logger "trx;LogFileName=test-results.trx"
+        run: dotnet test desktop/MoneyCalc/MoneyCalc.Tests/MoneyCalc.Tests.csproj -c Release --logger "trx;LogFileName=test-results.trx"
 
       - name: 发布单文件
         run: >
-          dotnet publish src/MoneyCalc/MoneyCalc.csproj -c Release -r win-x64
+          dotnet publish desktop/MoneyCalc/MoneyCalc.csproj -c Release -r win-x64
           --self-contained true -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true -o out
 

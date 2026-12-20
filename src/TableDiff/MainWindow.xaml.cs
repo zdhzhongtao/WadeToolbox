@@ -22,7 +22,7 @@ namespace TableDiff
         private bool _loading = true;
         private bool _busy;
 
-        public MainWindow()
+        public MainWindow(string initialFile = null)
         {
             InitializeComponent();
             _settings = App.Settings;
@@ -32,10 +32,21 @@ namespace TableDiff
 
             _loading = false;
 
-            if (!string.IsNullOrEmpty(_settings.PathA) && File.Exists(_settings.PathA))
-                _ = LoadFileAsync('A', _settings.PathA, _settings.SheetA);
-            if (!string.IsNullOrEmpty(_settings.PathB) && File.Exists(_settings.PathB))
-                _ = LoadFileAsync('B', _settings.PathB, _settings.SheetB);
+            if (!string.IsNullOrEmpty(initialFile) && File.Exists(initialFile))
+            {
+                // 命令行传入文件（如 DuckLens 接力）：载入到 A 侧，B 侧保留上次设置
+                _ = LoadFileAsync('A', initialFile, null);
+                if (!string.IsNullOrEmpty(_settings.PathB) && File.Exists(_settings.PathB)
+                    && !string.Equals(_settings.PathB, initialFile, StringComparison.OrdinalIgnoreCase))
+                    _ = LoadFileAsync('B', _settings.PathB, _settings.SheetB);
+            }
+            else
+            {
+                if (!string.IsNullOrEmpty(_settings.PathA) && File.Exists(_settings.PathA))
+                    _ = LoadFileAsync('A', _settings.PathA, _settings.SheetA);
+                if (!string.IsNullOrEmpty(_settings.PathB) && File.Exists(_settings.PathB))
+                    _ = LoadFileAsync('B', _settings.PathB, _settings.SheetB);
+            }
 
             UpdateButtons();
         }

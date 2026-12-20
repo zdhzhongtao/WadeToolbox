@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+
+    <AssemblyName>DocForge</AssemblyName>
+    <RootNamespace>DocForge</RootNamespace>
+    <Product>技术交付文档工厂与脱敏网关</Product>
+    <AssemblyTitle>技术交付文档工厂与脱敏网关</AssemblyTitle>
+    <StartupObject>DocForge.Program</StartupObject>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+
+    <Version>0.1.0</Version>
+    <Company>zhend</Company>
+    <DebugType>none</DebugType>
+    <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="DocForge.Core\DocForge.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\mermaid.min.js" LogicalName="DocForge.Assets.mermaid.min.js" Condition="Exists('Assets\mermaid.min.js')" />
+    <EmbeddedResource Include="Templates\default.dotx" LogicalName="DocForge.Templates.default.dotx" Condition="Exists('Templates\default.dotx')" />
+    <EmbeddedResource Include="Templates\template.json" LogicalName="DocForge.Templates.template.json" Condition="Exists('Templates\template.json')" />
+  </ItemGroup>
+
+  <!-- 主项目只编译根目录及 Views 源码，排除子项目（Core / Tests / Cli）里的文件；CLI 入口由 DocForge.Cli.csproj 独立编译为 DocForge.Cli.exe -->
+  <ItemGroup>
+    <Compile Remove="Cli\**\*.cs" />
+    <Compile Remove="DocForge.Core\**\*.cs" />
+    <Compile Remove="DocForge.Tests\**\*.cs" />
+    <Compile Remove="DocForge.Cli\**\*.cs" />
+    <None Remove="Cli\**" />
+    <None Remove="DocForge.Core\**" />
+    <None Remove="DocForge.Tests\**" />
+    <None Remove="DocForge.Cli\**" />
+    <EmbeddedResource Remove="DocForge.Core\**" />
+    <EmbeddedResource Remove="DocForge.Tests\**" />
+    <EmbeddedResource Remove="DocForge.Cli\**" />
+  </ItemGroup>
+
+</Project>

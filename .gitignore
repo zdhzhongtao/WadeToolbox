@@ -42,3 +42,13 @@ web/release/
 .workbuddy/
 *.tmp
 *.bak
+
+# ===== Python CLI 工具 (cli/) =====
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+cli/*/archive/
+cli/*/exports/
+

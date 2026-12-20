@@ -1,0 +1,83 @@
+<Window x:Class="WorkspaceLauncher.Views.ProdConfirmDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="生产环境 · 二次确认"
+        Width="580" SizeToContent="Height" MaxHeight="520"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource ThemeWindowBg}"
+        FontFamily="Microsoft YaHei UI" FontSize="13"
+        Loaded="Window_Loaded">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- 红色警示头 -->
+        <Border Grid.Row="0" Background="{DynamicResource ThemeDanger}" Padding="20,14">
+            <StackPanel>
+                <TextBlock Text="⚠ 生产环境入口 · 二次确认"
+                           Foreground="#FFFFFF" FontSize="16" FontWeight="SemiBold" />
+                <TextBlock Text="你即将打开生产环境地址，请仔细核对项目名称与完整 URL。"
+                           Foreground="#FEE2E2" FontSize="12" Margin="0,4,0,0" />
+            </StackPanel>
+        </Border>
+
+        <!-- 核对详情 -->
+        <StackPanel Grid.Row="1" Margin="20,16">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="90" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="8" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="8" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="所属项目" Foreground="{DynamicResource ThemeTextMuted}" VerticalAlignment="Center" />
+                <TextBlock Grid.Row="0" Grid.Column="1" x:Name="ProjectNameText" FontSize="15" FontWeight="SemiBold"
+                           Foreground="{DynamicResource ThemeDanger}" TextWrapping="Wrap" />
+
+                <TextBlock Grid.Row="2" Grid.Column="0" Text="入口名称" Foreground="{DynamicResource ThemeTextMuted}" VerticalAlignment="Center" />
+                <TextBlock Grid.Row="2" Grid.Column="1" x:Name="EntryLabelText" FontWeight="SemiBold" TextWrapping="Wrap" />
+
+                <TextBlock Grid.Row="4" Grid.Column="0" Text="打开方式" Foreground="{DynamicResource ThemeTextMuted}" VerticalAlignment="Center" />
+                <TextBlock Grid.Row="4" Grid.Column="1" x:Name="BrowserInfoText" Foreground="{DynamicResource ThemeTextSecondary}" TextWrapping="Wrap" />
+            </Grid>
+
+            <TextBlock Text="完整 URL（请逐字核对）：" Foreground="{DynamicResource ThemeTextMuted}"
+                       FontSize="12" Margin="0,14,0,6" />
+            <Border Background="{DynamicResource ThemeDangerBg}"
+                    BorderBrush="{DynamicResource ThemeDangerBorder}"
+                    BorderThickness="1.5" CornerRadius="6" Padding="10,8">
+                <TextBox x:Name="FullUrlBox" IsReadOnly="True" BorderThickness="0" Background="Transparent"
+                         Foreground="{DynamicResource ThemeTextPrimary}"
+                         FontFamily="Consolas, Microsoft YaHei UI" FontSize="12.5"
+                         TextWrapping="Wrap" Padding="0" VerticalContentAlignment="Top"
+                         MaxHeight="120" VerticalScrollBarVisibility="Auto" />
+            </Border>
+        </StackPanel>
+
+        <!-- 底部按钮：默认焦点与回车均绑定到「取消」 -->
+        <Border Grid.Row="2" Background="{DynamicResource ThemeCardBg}"
+                BorderBrush="{DynamicResource ThemeDivider}" BorderThickness="0,1,0,0"
+                Padding="20,12">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="CancelButton" Content="取消（默认）"
+                        Style="{StaticResource GhostButton}"
+                        IsCancel="True" IsDefault="True" TabIndex="0"
+                        MinWidth="116" Click="CancelButton_Click" />
+                <Button x:Name="ConfirmButton" Content="确认打开生产环境"
+                        Style="{StaticResource DangerSolidButton}"
+                        IsDefault="False" TabIndex="1"
+                        Margin="10,0,0,0" Click="ConfirmButton_Click" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

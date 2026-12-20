@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+
+    <AssemblyName>DocForge.Cli</AssemblyName>
+    <RootNamespace>DocForge.Cli</RootNamespace>
+    <Product>技术交付文档工厂与脱敏网关（命令行）</Product>
+    <AssemblyTitle>技术交付文档工厂与脱敏网关（命令行）</AssemblyTitle>
+    <StartupObject>DocForge.Cli.Program</StartupObject>
+
+    <Version>0.1.0</Version>
+    <Company>zhend</Company>
+    <DebugType>none</DebugType>
+    <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DocForge.Core\DocForge.Core.csproj" />
+  </ItemGroup>
+
+  <!-- 复用主项目中的 CLI 实现、内置模板读取与离屏 Mermaid 渲染器（仅链接编译，不跨工具引用） -->
+  <ItemGroup>
+    <Compile Include="..\Cli\CliRunner.cs" Link="CliRunner.cs" />
+    <Compile Include="..\EmbeddedAssets.cs" Link="EmbeddedAssets.cs" />
+    <Compile Include="..\WebView2MermaidRenderer.cs" Link="WebView2MermaidRenderer.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\Assets\mermaid.min.js" LogicalName="DocForge.Assets.mermaid.min.js" Condition="Exists('..\Assets\mermaid.min.js')" />
+    <EmbeddedResource Include="..\Templates\default.dotx" LogicalName="DocForge.Templates.default.dotx" Condition="Exists('..\Templates\default.dotx')" />
+    <EmbeddedResource Include="..\Templates\template.json" LogicalName="DocForge.Templates.template.json" Condition="Exists('..\Templates\template.json')" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Remove="..\DocForge.Core\**\*.cs" />
+    <Compile Remove="..\DocForge.Tests\**\*.cs" />
+  </ItemGroup>
+
+</Project>

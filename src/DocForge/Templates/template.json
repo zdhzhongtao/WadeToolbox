@@ -1,0 +1,18 @@
+{
+  "id": "default",
+  "name": "通用简约技术报告",
+  "description": "仓库内置的脱敏通用模板，不含任何真实公司或客户 Logo，适合技术方案、架构说明与排障报告。",
+  "dotxFile": "default.dotx",
+  "customerProfile": "",
+  "accentHex": "1E3A5F",
+  "secondaryHex": "2563EB",
+  "headingFont": "Microsoft YaHei",
+  "bodyFont": "Microsoft YaHei",
+  "codeFont": "Consolas",
+  "headerText": "{{title}}",
+  "footerText": "{{project}} · 技术交付文档",
+  "confidentialLabel": "交付评审稿",
+  "coverEyebrow": "TECHNICAL DELIVERY DOCUMENT",
+  "includeCover": true,
+  "includeToc": true
+}

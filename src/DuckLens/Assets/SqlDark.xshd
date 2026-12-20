@@ -1,0 +1,62 @@
+<?xml version="1.0"?>
+<SyntaxDefinition name="DuckLensSQL-Dark" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+  <Color name="Comment" foreground="#64748B" fontStyle="italic" />
+  <Color name="String" foreground="#4ADE80" />
+  <Color name="Number" foreground="#FDBA74" />
+  <Color name="Keyword" foreground="#38BDF8" fontWeight="bold" />
+  <Color name="Function" foreground="#C4B5FD" />
+  <Color name="Type" foreground="#2DD4BF" />
+  <Color name="Identifier" foreground="#FDE68A" />
+
+  <RuleSet ignoreCase="true">
+    <Span color="Comment" begin="--" />
+    <Span color="Comment" multiline="true" begin="/\*" end="\*/" />
+    <Span color="String">
+      <Begin>'</Begin>
+      <End>'</End>
+      <RuleSet>
+        <Span begin="''" end="" />
+      </RuleSet>
+    </Span>
+    <Span color="Identifier">
+      <Begin>"</Begin>
+      <End>"</End>
+      <RuleSet>
+        <Span begin="&quot;&quot;" end="" />
+      </RuleSet>
+    </Span>
+
+    <Keywords color="Keyword">
+      <Word>SELECT</Word><Word>FROM</Word><Word>WHERE</Word><Word>AS</Word>
+      <Word>JOIN</Word><Word>LEFT</Word><Word>RIGHT</Word><Word>INNER</Word><Word>OUTER</Word><Word>FULL</Word><Word>CROSS</Word><Word>ON</Word><Word>USING</Word>
+      <Word>GROUP</Word><Word>BY</Word><Word>HAVING</Word><Word>ORDER</Word><Word>ASC</Word><Word>DESC</Word><Word>NULLS</Word><Word>FIRST</Word><Word>LAST</Word>
+      <Word>LIMIT</Word><Word>OFFSET</Word><Word>DISTINCT</Word><Word>ALL</Word><Word>UNION</Word><Word>INTERSECT</Word><Word>EXCEPT</Word>
+      <Word>WITH</Word><Word>RECURSIVE</Word><Word>CASE</Word><Word>WHEN</Word><Word>THEN</Word><Word>ELSE</Word><Word>END</Word>
+      <Word>AND</Word><Word>OR</Word><Word>NOT</Word><Word>IN</Word><Word>IS</Word><Word>NULL</Word><Word>EXISTS</Word><Word>BETWEEN</Word>
+      <Word>LIKE</Word><Word>ILIKE</Word><Word>GLOB</Word><Word>FILTER</Word><Word>OVER</Word><Word>PARTITION</Word><Word>WINDOW</Word><Word>QUALIFY</Word>
+      <Word>TRUE</Word><Word>FALSE</Word><Word>CREATE</Word><Word>VIEW</Word><Word>TABLE</Word><Word>TEMP</Word><Word>TEMPORARY</Word><Word>DROP</Word><Word>ALTER</Word>
+      <Word>INSERT</Word><Word>INTO</Word><Word>VALUES</Word><Word>UPDATE</Word><Word>SET</Word><Word>DELETE</Word><Word>EXPLAIN</Word><Word>ANALYZE</Word>
+      <Word>DESCRIBE</Word><Word>SUMMARIZE</Word><Word>SHOW</Word><Word>PRAGMA</Word><Word>PIVOT</Word><Word>UNPIVOT</Word><Word>EXCLUDE</Word><Word>REPLACE</Word>
+      <Word>COPY</Word><Word>TO</Word><Word>CAST</Word><Word>TRY_CAST</Word><Word>ANTI</Word><Word>SEMI</Word>
+    </Keywords>
+
+    <Keywords color="Function">
+      <Word>COUNT</Word><Word>SUM</Word><Word>AVG</Word><Word>MIN</Word><Word>MAX</Word><Word>COALESCE</Word><Word>NULLIF</Word><Word>IFNULL</Word>
+      <Word>ROUND</Word><Word>ABS</Word><Word>LENGTH</Word><Word>TRIM</Word><Word>LTRIM</Word><Word>RTRIM</Word><Word>LOWER</Word><Word>UPPER</Word>
+      <Word>SUBSTRING</Word><Word>SUBSTR</Word><Word>CONCAT</Word><Word>CONCAT_WS</Word><Word>REGEXP_MATCHES</Word><Word>REGEXP_REPLACE</Word>
+      <Word>ROW_NUMBER</Word><Word>RANK</Word><Word>DENSE_RANK</Word><Word>LAG</Word><Word>LEAD</Word><Word>STRING_AGG</Word><Word>LIST</Word>
+      <Word>READ_CSV</Word><Word>READ_PARQUET</Word><Word>READ_JSON_AUTO</Word><Word>STRFTIME</Word><Word>STRPTIME</Word><Word>DATE_TRUNC</Word><Word>NOW</Word>
+      <Word>TYPEOF</Word><Word>PRINTF</Word><Word>LPAD</Word><Word>RPAD</Word><Word>SPLIT_PART</Word>
+    </Keywords>
+
+    <Keywords color="Type">
+      <Word>VARCHAR</Word><Word>TEXT</Word><Word>INT</Word><Word>INTEGER</Word><Word>BIGINT</Word><Word>HUGEINT</Word><Word>SMALLINT</Word><Word>TINYINT</Word>
+      <Word>DOUBLE</Word><Word>FLOAT</Word><Word>DECIMAL</Word><Word>NUMERIC</Word><Word>BOOLEAN</Word><Word>BOOL</Word>
+      <Word>DATE</Word><Word>TIME</Word><Word>TIMESTAMP</Word><Word>INTERVAL</Word><Word>BLOB</Word><Word>UUID</Word>
+    </Keywords>
+
+    <Rule color="Number">
+      \b0[xX][0-9a-fA-F]+\b|\b(\d+(\.\d+)?|\.\d+)([eE][+-]?\d+)?\b
+    </Rule>
+  </RuleSet>
+</SyntaxDefinition>

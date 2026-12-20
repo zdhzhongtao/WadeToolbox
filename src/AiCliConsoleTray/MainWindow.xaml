@@ -1,0 +1,86 @@
+<Window x:Class="AiCliConsoleTray.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="AI CLI 快切面板" Height="560" Width="560" MinHeight="380" MinWidth="480"
+        WindowStartupLocation="CenterScreen"
+        ResizeMode="CanResize"
+        Icon="Assets/app.ico"
+        FontFamily="Microsoft YaHei UI" FontSize="13"
+        Background="{DynamicResource WindowBackground}">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <DockPanel Grid.Row="0" Margin="0,0,0,10">
+            <TextBlock Text="AI CLI 快切面板" FontSize="18" FontWeight="SemiBold"
+                       Foreground="{DynamicResource PrimaryText}" VerticalAlignment="Center" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="SettingsBtn" Content="设置" Width="56" Margin="0,0,8,0" Click="SettingsBtn_Click" />
+                <Button x:Name="RefreshBtn" Content="刷新" Width="56" Margin="0,0,8,0" Click="RefreshBtn_Click" />
+                <Button x:Name="ThemeBtn" Content="深浅色" Width="64" Margin="0,0,8,0" Click="ThemeBtn_Click" />
+                <Button x:Name="HideBtn" Content="隐藏到托盘" Width="90" Click="HideBtn_Click" />
+            </StackPanel>
+        </DockPanel>
+
+        <Border x:Name="CredsBanner" Grid.Row="1" Background="{DynamicResource WarningBackground}"
+                CornerRadius="6" Padding="10" Margin="0,0,0,10" Visibility="Collapsed">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="凭据到期提醒" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryText}" />
+                <ScrollViewer MaxHeight="96" VerticalScrollBarVisibility="Auto" Margin="0,6,0,0">
+                    <ItemsControl x:Name="CredsList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding DisplayText}" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource PrimaryText}" Margin="0,0,0,3" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+
+        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+            <ItemsControl x:Name="ToolsList">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Background="{DynamicResource CardBackground}" BorderBrush="{DynamicResource BorderBrush}"
+                                BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,0,0,10">
+                            <StackPanel>
+                                <DockPanel>
+                                    <TextBlock Text="{Binding Tool}" FontWeight="SemiBold" FontSize="14"
+                                               Foreground="{DynamicResource PrimaryText}" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding CurrentModel}" Foreground="{DynamicResource SecondaryText}"
+                                               HorizontalAlignment="Right" VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis" MaxWidth="300" />
+                                </DockPanel>
+                                <TextBlock Text="{Binding StatusHint}" Foreground="{DynamicResource SecondaryText}"
+                                           FontSize="11.5" TextWrapping="Wrap" Margin="0,4,0,0" />
+                                <TextBlock Text="{Binding WarningText}" Foreground="{DynamicResource WarningText}"
+                                           FontSize="11.5" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                <Grid Margin="0,8,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <ComboBox Grid.Column="0" ItemsSource="{Binding Presets}"
+                                              SelectedItem="{Binding SelectedPreset, Mode=TwoWay}"
+                                              DisplayMemberPath="DisplayText" Height="30"
+                                              HorizontalAlignment="Stretch" />
+                                    <Button Grid.Column="1" Content="切换" Width="64" Margin="8,0,0,0"
+                                            Click="SwitchBtn_Click" Tag="{Binding}" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+
+        <TextBlock x:Name="StatusText" Grid.Row="3" Margin="0,10,0,0" TextWrapping="Wrap"
+                   Foreground="{DynamicResource SecondaryText}" Text="就绪。" />
+    </Grid>
+</Window>

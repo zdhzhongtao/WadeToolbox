@@ -64,7 +64,20 @@ namespace TableDiff
                 return;
             }
 
-            var window = new MainWindow();
+            // 支持从 DuckLens 等工具通过命令行传入一个表格文件路径，自动载入到 A 侧
+            string initialFile = null;
+            if (e.Args != null)
+            {
+                foreach (string a in e.Args)
+                {
+                    if (!string.IsNullOrWhiteSpace(a) && !a.StartsWith("--", StringComparison.Ordinal) && System.IO.File.Exists(a))
+                    {
+                        initialFile = a;
+                        break;
+                    }
+                }
+            }
+            var window = new MainWindow(initialFile);
             MainWindow = window;
             window.Show();
         }

@@ -1,0 +1,261 @@
+<Window x:Class="DocForge.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="DocForge · 技术交付文档工厂与脱敏网关"
+        Width="1120" Height="790"
+        MinWidth="920" MinHeight="640"
+        WindowStartupLocation="CenterScreen"
+        AllowDrop="True"
+        DragOver="Window_DragOver"
+        Drop="Window_Drop"
+        Background="{DynamicResource ThemeWindowBg}">
+
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- 顶栏 -->
+        <Grid Grid.Row="0" Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel>
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="DocForge · 技术交付文档工厂与脱敏网关" Style="{StaticResource TitleText}" />
+                    <Border Background="{DynamicResource ThemeSuccessBg}"
+                            BorderBrush="{DynamicResource ThemeSuccessBorder}"
+                            BorderThickness="1" CornerRadius="5" Padding="7,2" Margin="10,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="源文件严格只读 · 全程离线" FontSize="11.5"
+                                   Foreground="{DynamicResource ThemeSuccess}" FontWeight="SemiBold" />
+                    </Border>
+                </StackPanel>
+                <TextBlock Text="① 拖入 Markdown / 交付目录  →  ② S-01~S-05 扫敏与一致性脱敏预览  →  ③ 套用本地 .dotx 模板导出 .docx / 无脚本 HTML"
+                           Style="{StaticResource MutedText}" Margin="0,3,0,0" />
+            </StackPanel>
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Content="S-05 客户规则" Style="{StaticResource GhostButton}"
+                        Click="EditRulesBtn_Click" Margin="0,0,8,0" />
+                <Button Content="本地模板目录" Style="{StaticResource GhostButton}"
+                        Click="OpenTemplatesBtn_Click" Margin="0,0,8,0" />
+                <Button x:Name="ThemeBtn" Content="深色" Style="{StaticResource GhostButton}"
+                        Click="ThemeBtn_Click" />
+            </StackPanel>
+        </Grid>
+
+        <!-- 步骤 1：拖入源与目标客户防串名 -->
+        <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,0,0,12">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Grid Grid.Row="0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border x:Name="DropCard" Style="{StaticResource DropZone}" Margin="0,0,12,0"
+                            AllowDrop="True" DragOver="Window_DragOver" Drop="Window_Drop">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock x:Name="SourceTitleText"
+                                           Text="① 将 Markdown 文件或整个交付目录拖放到此处"
+                                           FontSize="14" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource ThemeTextPrimary}" />
+                                <TextBlock x:Name="SourcePathText"
+                                           Text="支持 .md / .txt / .json / .xml / .csv / .ps1 / .cs / .config；不会修改任何源文件"
+                                           Style="{StaticResource MutedText}" Margin="0,2,0,0" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Content="选择文件" Style="{StaticResource GhostButton}"
+                                        Click="BrowseFileBtn_Click" Margin="0,0,8,0" />
+                                <Button Content="选择目录" Style="{StaticResource GhostButton}"
+                                        Click="BrowseFolderBtn_Click" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <StackPanel Grid.Column="1" Width="280" VerticalAlignment="Center">
+                        <TextBlock Text="目标交付客户（启用 S-05 防串名阻断）" FontSize="12"
+                                   Foreground="{DynamicResource ThemeTextSecondary}" Margin="0,0,0,4" />
+                        <ComboBox x:Name="CustomerCombo" SelectionChanged="CustomerCombo_SelectionChanged" />
+                        <CheckBox x:Name="EscalatePiiCheck" Content="将个人标识（邮箱/手机/身份证）升为阻断"
+                                  Margin="0,7,0,0" Checked="ScanOption_Changed" Unchecked="ScanOption_Changed" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- 图片人工核对强提醒横幅 -->
+                <Border x:Name="ImageBanner" Grid.Row="1" Style="{StaticResource WarningBanner}"
+                        Margin="0,10,0,0" Visibility="Collapsed">
+                    <TextBlock x:Name="ImageBannerText" Foreground="{DynamicResource ThemeWarning}"
+                               FontWeight="SemiBold" TextWrapping="Wrap" />
+                </Border>
+            </Grid>
+        </Border>
+
+        <!-- 步骤 2：扫敏结果与脱敏 Diff 预览 -->
+        <Border Grid.Row="2" Style="{StaticResource Card}" Margin="0,0,0,12">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Grid Grid.Row="0" Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="② 扫敏与一致性脱敏预览" Style="{StaticResource SectionText}" Margin="0,0,14,0" />
+                        <Border Background="{DynamicResource ThemeDangerBg}" BorderBrush="{DynamicResource ThemeDangerBorder}"
+                                BorderThickness="1" CornerRadius="5" Padding="8,2" Margin="0,0,6,0">
+                            <TextBlock x:Name="BlockCountText" Text="阻断 0" FontSize="12"
+                                       Foreground="{DynamicResource ThemeDanger}" FontWeight="SemiBold" />
+                        </Border>
+                        <Border Background="{DynamicResource ThemeWarningBg}" BorderBrush="{DynamicResource ThemeWarningBorder}"
+                                BorderThickness="1" CornerRadius="5" Padding="8,2" Margin="0,0,6,0">
+                            <TextBlock x:Name="WarnCountText" Text="警告 0" FontSize="12"
+                                       Foreground="{DynamicResource ThemeWarning}" FontWeight="SemiBold" />
+                        </Border>
+                        <Border Background="{DynamicResource ThemeHoverBg}" BorderBrush="{DynamicResource ThemeCardBorder}"
+                                BorderThickness="1" CornerRadius="5" Padding="8,2" Margin="0,0,6,0">
+                            <TextBlock x:Name="IgnoredCountText" Text="忽略 0" FontSize="12"
+                                       Foreground="{DynamicResource ThemeTextSecondary}" />
+                        </Border>
+                        <Border Background="{DynamicResource ThemeHoverBg}" BorderBrush="{DynamicResource ThemeCardBorder}"
+                                BorderThickness="1" CornerRadius="5" Padding="8,2">
+                            <TextBlock x:Name="FileCountText" Text="文件 0" FontSize="12"
+                                       Foreground="{DynamicResource ThemeTextSecondary}" />
+                        </Border>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                        <Button x:Name="RescanBtn" Content="重新扫描" Style="{StaticResource GhostButton}"
+                                Click="RescanBtn_Click" Margin="0,0,8,0" IsEnabled="False" />
+                        <Button x:Name="SanitizeCopyBtn" Content="一键生成脱敏副本" Style="{StaticResource GhostButton}"
+                                Click="SanitizeCopyBtn_Click" IsEnabled="False" />
+                    </StackPanel>
+                </Grid>
+
+                <TabControl Grid.Row="1">
+                    <TabItem Header="敏感命中明细">
+                        <DataGrid x:Name="FindingsGrid" Style="{StaticResource DataGridStyle}" Margin="0,8,0,0">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="级别" Binding="{Binding SeverityLabel}" Width="60" />
+                                <DataGridTextColumn Header="规则组" Binding="{Binding RuleGroup}" Width="64" />
+                                <DataGridTextColumn Header="规则" Binding="{Binding RuleName}" Width="165" />
+                                <DataGridTextColumn Header="文件" Binding="{Binding RelativePath}" Width="150" />
+                                <DataGridTextColumn Header="行:列" Binding="{Binding Location}" Width="66" />
+                                <DataGridTextColumn Header="脱敏片段（不暴露原文）" Binding="{Binding ContextSnippet}" Width="*" />
+                                <DataGridTextColumn Header="建议处理" Binding="{Binding SuggestedAction}" Width="210" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </TabItem>
+
+                    <TabItem Header="脱敏 Diff 预览">
+                        <DataGrid x:Name="DiffGrid" Style="{StaticResource DataGridStyle}" Margin="0,8,0,0">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="文件" Binding="{Binding RelativePath}" Width="150" />
+                                <DataGridTextColumn Header="行" Binding="{Binding LineNumber}" Width="50" />
+                                <DataGridTextColumn Header="规则" Binding="{Binding RuleSummary}" Width="90" />
+                                <DataGridTextColumn Header="脱敏前（已掩码）" Binding="{Binding OriginalPreview}" Width="*" />
+                                <DataGridTextColumn Header="脱敏后（一致假名）" Binding="{Binding SanitizedLine}" Width="*" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </TabItem>
+                </TabControl>
+            </Grid>
+        </Border>
+
+        <!-- 步骤 3：模板选择、独立输出目录与导出 -->
+        <Border Grid.Row="3" Style="{StaticResource Card}">
+            <StackPanel>
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="260" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Margin="0,0,12,0">
+                        <TextBlock Text="③ 品牌模板（内置通用 + %APPDATA% 本地）" FontSize="12"
+                                   Foreground="{DynamicResource ThemeTextSecondary}" Margin="0,0,0,4" />
+                        <ComboBox x:Name="TemplateCombo" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Margin="0,0,12,0">
+                        <TextBlock Text="独立输出目录（脱敏副本、.docx 与 HTML 落点；映射表绝不写入此处）" FontSize="12"
+                                   Foreground="{DynamicResource ThemeTextSecondary}" Margin="0,0,0,4" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="OutputDirBox" Margin="0,0,8,0" />
+                            <Button Grid.Column="1" Content="浏览" Style="{StaticResource GhostButton}"
+                                    Click="BrowseOutputBtn_Click" />
+                        </Grid>
+                    </StackPanel>
+
+                    <Button x:Name="ExportBtn" Grid.Column="2" Content="导出成品交付文档 (.docx)"
+                            Style="{StaticResource PrimaryButton}" VerticalAlignment="Bottom"
+                            Height="34" Click="ExportBtn_Click" IsEnabled="False" />
+                </Grid>
+
+                <!-- 目录模式下选择待导出的主 Markdown -->
+                <Grid x:Name="TargetMdRow" Visibility="Collapsed" Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="待导出为 Word 的主 Markdown 文件：" VerticalAlignment="Center"
+                               FontSize="12.5" Foreground="{DynamicResource ThemeTextSecondary}" Margin="0,0,8,0" />
+                    <ComboBox x:Name="TargetMdCombo" Grid.Column="1" />
+                </Grid>
+
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <CheckBox x:Name="HtmlCheck" Content="同步导出无脚本离线 HTML" IsChecked="True" Margin="0,0,16,0" />
+                        <CheckBox x:Name="MermaidCheck" Content="离线渲染 Mermaid 图（WebView2）" IsChecked="True" Margin="0,0,16,0" />
+                        <CheckBox x:Name="CoverCheck" Content="自动封面" IsChecked="True" Margin="0,0,16,0" />
+                        <CheckBox x:Name="TocCheck" Content="生成目录" IsChecked="True" Margin="0,0,16,0" />
+                        <CheckBox x:Name="PdfCheck" Content="同步导出 PDF（Word COM / Edge）" />
+                    </StackPanel>
+
+                    <StackPanel x:Name="ResultActionsPanel" Grid.Column="1" Orientation="Horizontal" Visibility="Collapsed">
+                        <Button Content="打开输出目录" Style="{StaticResource GhostButton}"
+                                Click="OpenOutputBtn_Click" Margin="0,0,6,0" />
+                        <Button x:Name="OpenDocxBtn" Content="打开 .docx" Style="{StaticResource GhostButton}"
+                                Click="OpenDocxBtn_Click" Margin="0,0,6,0" Visibility="Collapsed" />
+                        <Button x:Name="OpenHtmlBtn" Content="打开 HTML" Style="{StaticResource GhostButton}"
+                                Click="OpenHtmlBtn_Click" Visibility="Collapsed" />
+                    </StackPanel>
+                </Grid>
+
+                <Border x:Name="StatusBanner" Style="{StaticResource SuccessBanner}" Margin="0,10,0,0" Visibility="Collapsed">
+                    <TextBlock x:Name="StatusText" TextWrapping="Wrap" FontSize="12.5" />
+                </Border>
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+
+    <AssemblyName>DuckLens</AssemblyName>
+    <RootNamespace>DuckLens</RootNamespace>
+    <Product>本地大数据表 SQL 快查器</Product>
+    <AssemblyTitle>本地大数据表 SQL 快查器</AssemblyTitle>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+
+    <Version>0.1.0</Version>
+    <Company>zhend</Company>
+    <DebugType>none</DebugType>
+    <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="AvalonEdit" Version="6.3.1.120" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\SqlLight.xshd" LogicalName="DuckLens.Assets.SqlLight.xshd" />
+    <EmbeddedResource Include="Assets\SqlDark.xshd" LogicalName="DuckLens.Assets.SqlDark.xshd" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="DuckLens.Core\DuckLens.Core.csproj" />
+  </ItemGroup>
+
+  <!-- 主项目只编译根目录及 Views 源码，排除子项目（Core / Tests）里的文件 -->
+  <ItemGroup>
+    <Compile Remove="DuckLens.Core\**\*.cs" />
+    <Compile Remove="DuckLens.Tests\**\*.cs" />
+    <Page Remove="DuckLens.Core\**" />
+    <Page Remove="DuckLens.Tests\**" />
+    <None Remove="DuckLens.Core\**" />
+    <None Remove="DuckLens.Tests\**" />
+    <EmbeddedResource Remove="DuckLens.Core\**" />
+    <EmbeddedResource Remove="DuckLens.Tests\**" />
+  </ItemGroup>
+
+</Project>

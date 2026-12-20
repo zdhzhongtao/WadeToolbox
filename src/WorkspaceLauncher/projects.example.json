@@ -1,0 +1,169 @@
+{
+  "schemaVersion": 1,
+  "projects": [
+    {
+      "id": "ccp",
+      "name": "CCP（示例）",
+      "group": "Carlsberg",
+      "aliases": [
+        "carlsberg",
+        "ccp-demo"
+      ],
+      "pinned": true,
+      "disabled": false,
+      "browser": {
+        "profileDirectory": ""
+      },
+      "testUrls": [
+        {
+          "id": "ccp-test-crm",
+          "label": "Dynamics 测试环境（占位）",
+          "url": "https://ccp-test.example.invalid/main.aspx?appid=00000000-0000-0000-0000-000000000001"
+        },
+        {
+          "id": "ccp-test-portal",
+          "label": "测试门户（占位）",
+          "url": "https://ccp-portal-test.example.invalid/home"
+        }
+      ],
+      "prodUrls": [
+        {
+          "id": "ccp-prod-crm",
+          "label": "Dynamics 生产环境（占位）",
+          "url": "https://ccp-prod.example.invalid/main.aspx?appid=00000000-0000-0000-0000-000000000002"
+        }
+      ],
+      "folders": [
+        {
+          "id": "ccp-code",
+          "label": "代码目录（占位）",
+          "path": "C:\\Projects\\CCP\\Code"
+        },
+        {
+          "id": "ccp-release",
+          "label": "发布目录（占位）",
+          "path": "C:\\Projects\\CCP\\Release"
+        }
+      ],
+      "tools": [
+        {
+          "id": "ccp-tool-1",
+          "label": "示例排查工具（占位）",
+          "exe": "C:\\Projects\\CCP\\Tools\\SampleTool.exe",
+          "args": [
+            "--env",
+            "test"
+          ]
+        }
+      ],
+      "note": {
+        "id": "ccp-note",
+        "label": "项目排查笔记（Obsidian 示例）",
+        "type": "obsidian",
+        "vault": "ExampleVault",
+        "path": "Projects/CCP/README.md"
+      },
+      "vpnHint": "示例提醒：请先确认已连接客户测试网络 VPN",
+      "crScaffold": {
+        "workRoot": "C:\\Projects\\CCP\\CR",
+        "prefix": "CR",
+        "subDirs": [
+          "Code",
+          "Document",
+          "Evidence"
+        ]
+      },
+      "workIndexProject": "ccp",
+      "scenes": [
+        {
+          "id": "daily-dev",
+          "name": "日常开发（P1 预留）",
+          "actionIds": [
+            "ccp-test-crm",
+            "ccp-code",
+            "ccp-note"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "fcp",
+      "name": "FCP（示例）",
+      "group": "Carlsberg",
+      "aliases": [
+        "carlsberg",
+        "fcp-demo"
+      ],
+      "pinned": false,
+      "disabled": false,
+      "browser": {
+        "profileDirectory": ""
+      },
+      "testUrls": [
+        {
+          "id": "fcp-test-crm",
+          "label": "Dynamics UAT 环境（占位）",
+          "url": "https://fcp-uat.example.invalid/main.aspx"
+        }
+      ],
+      "prodUrls": [
+        {
+          "id": "fcp-prod-crm",
+          "label": "Dynamics 生产环境（占位）",
+          "url": "https://fcp-prod.example.invalid/main.aspx"
+        }
+      ],
+      "folders": [
+        {
+          "id": "fcp-docs",
+          "label": "文档目录（占位）",
+          "path": "C:\\Projects\\FCP\\Docs"
+        }
+      ],
+      "tools": [],
+      "note": {
+        "id": "fcp-note",
+        "label": "本地说明文档（占位）",
+        "type": "file",
+        "path": "C:\\Projects\\FCP\\Notes.md"
+      },
+      "vpnHint": "示例提醒：UAT 环境访问前请检查 VPN 状态"
+    },
+    {
+      "id": "bcm",
+      "name": "BCM（示例）",
+      "group": "其他客户",
+      "aliases": [
+        "bcm-demo",
+        "sample"
+      ],
+      "pinned": false,
+      "disabled": false,
+      "browser": {
+        "profileDirectory": ""
+      },
+      "testUrls": [
+        {
+          "id": "bcm-test-web",
+          "label": "测试站点（占位）",
+          "url": "https://bcm-test.example.invalid/app/"
+        }
+      ],
+      "prodUrls": [
+        {
+          "id": "bcm-prod-web",
+          "label": "生产站点（占位）",
+          "url": "https://bcm-prod.example.invalid/app/"
+        }
+      ],
+      "folders": [
+        {
+          "id": "bcm-root",
+          "label": "项目目录（占位）",
+          "path": "C:\\Projects\\BCM"
+        }
+      ],
+      "tools": []
+    }
+  ]
+}

@@ -25,6 +25,27 @@
     <Project Path="src/WorkEnc/WorkEnc.Core/WorkEnc.Core.csproj" />
     <Project Path="src/WorkEnc/WorkEnc.Tests/WorkEnc.Tests.csproj" />
   </Folder>
+  <Folder Name="/06.WorkspaceLauncher/">
+    <Project Path="src/WorkspaceLauncher/WorkspaceLauncher.csproj" />
+    <Project Path="src/WorkspaceLauncher/WorkspaceLauncher.Core/WorkspaceLauncher.Core.csproj" />
+    <Project Path="src/WorkspaceLauncher/WorkspaceLauncher.Tests/WorkspaceLauncher.Tests.csproj" />
+  </Folder>
+  <Folder Name="/07.DocForge/">
+    <Project Path="src/DocForge/DocForge.csproj" />
+    <Project Path="src/DocForge/DocForge.Cli/DocForge.Cli.csproj" />
+    <Project Path="src/DocForge/DocForge.Core/DocForge.Core.csproj" />
+    <Project Path="src/DocForge/DocForge.Tests/DocForge.Tests.csproj" />
+  </Folder>
+  <Folder Name="/08.DuckLens/">
+    <Project Path="src/DuckLens/DuckLens.csproj" />
+    <Project Path="src/DuckLens/DuckLens.Core/DuckLens.Core.csproj" />
+    <Project Path="src/DuckLens/DuckLens.Tests/DuckLens.Tests.csproj" />
+  </Folder>
+  <Folder Name="/09.AiCliConsoleTray/">
+    <Project Path="src/AiCliConsoleTray/AiCliConsoleTray.csproj" />
+    <Project Path="src/AiCliConsoleTray/AiCliConsoleTray.Core/AiCliConsoleTray.Core.csproj" />
+    <Project Path="src/AiCliConsoleTray/AiCliConsoleTray.Tests/AiCliConsoleTray.Tests.csproj" />
+  </Folder>
   <Folder Name="/SolutionItems/">
     <File Path=".gitignore" />
     <File Path="AGENTS.md" />
@@ -33,6 +54,11 @@
   <Folder Name="/SolutionItems/Web/">
     <File Path="web/package.json" />
     <File Path="web/README.md" />
+  </Folder>
+  <Folder Name="/SolutionItems/Cli/">
+    <File Path="cli/AiCliConsole/README.md" />
+    <File Path="cli/VaultJanitor/README.md" />
+    <File Path="cli/WorkIndex/README.md" />
   </Folder>
   <Folder Name="/SolutionItems/Workflows/">
     <File Path=".github/workflows/ci-mdviewer.yml" />

@@ -1,0 +1,7 @@
+{"type":"metadata","protocol_version":"1.5","created_at":1790150561543}
+{"type":"turn.prompt","time":1790150561600}
+{"type":"usage.record","agentId":"main","model":"mimo-v2.6-flash","usage":{"inputOther":9046,"output":47,"inputCacheRead":12288,"inputCacheCreation":0},"usageScope":"turn","time":1790150562000}
+{"type":"usage.record","agentId":"main","model":"deepseek-v4-flash-official","usage":{"inputOther":313,"output":216,"inputCacheRead":22784,"inputCacheCreation":16},"usageScope":"turn","time":1790150563000}
+{"type":"usage.record","model":"deepseek-v4-pro","usage":{"inputOther":1257,"output":2199,"inputCacheRead":206208,"inputCacheCreation":0},"usageScope":"session","time":1790150564000}
+{"type":"context.append_loop_event","event":{"type":"step.end"},"time":1790150564100}
+{"type":"usage.record","agentId":"main","model":"mimo-v2.6-flash","usage":"invalid","usageScope":"turn","time":1790150565000}

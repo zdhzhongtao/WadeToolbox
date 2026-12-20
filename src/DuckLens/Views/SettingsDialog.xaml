@@ -1,0 +1,82 @@
+<Window x:Class="DuckLens.Views.SettingsDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="设置"
+        Width="520" Height="390"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource ThemeWindowBg}"
+        ResizeMode="NoResize">
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" Style="{StaticResource SectionText}" Text="DuckLens 偏好设置" Margin="0,0,0,14" />
+
+        <Border Grid.Row="1" Style="{StaticResource Card}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="130" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="界面主题" VerticalAlignment="Center" Margin="0,0,0,12" />
+                <ComboBox x:Name="ThemeCombo" Grid.Row="0" Grid.Column="1" Margin="0,0,0,12">
+                    <ComboBoxItem Tag="light" Content="浅色模式（Light）" />
+                    <ComboBoxItem Tag="dark" Content="深色模式（Dark）" />
+                </ComboBox>
+
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="默认 CSV 编码" VerticalAlignment="Center" Margin="0,0,0,12" />
+                <ComboBox x:Name="EncodingCombo" Grid.Row="1" Grid.Column="1" Margin="0,0,0,12">
+                    <ComboBoxItem Tag="auto" Content="自动探测（推荐：UTF-8 / GB18030）" />
+                    <ComboBoxItem Tag="utf-8" Content="UTF-8" />
+                    <ComboBoxItem Tag="utf-8-bom" Content="UTF-8 BOM" />
+                    <ComboBoxItem Tag="gb18030" Content="GB18030 / GBK" />
+                    <ComboBoxItem Tag="utf-16le" Content="UTF-16 LE" />
+                    <ComboBoxItem Tag="utf-16be" Content="UTF-16 BE" />
+                </ComboBox>
+
+                <TextBlock Grid.Row="2" Grid.Column="0" Text="默认每页行数" VerticalAlignment="Center" Margin="0,0,0,12" />
+                <ComboBox x:Name="PageSizeCombo" Grid.Row="2" Grid.Column="1" Margin="0,0,0,12">
+                    <ComboBoxItem Tag="500" Content="500 行 / 页" />
+                    <ComboBoxItem Tag="1000" Content="1,000 行 / 页" />
+                    <ComboBoxItem Tag="2000" Content="2,000 行 / 页（默认）" />
+                    <ComboBoxItem Tag="5000" Content="5,000 行 / 页" />
+                    <ComboBoxItem Tag="10000" Content="10,000 行 / 页" />
+                </ComboBox>
+
+                <TextBlock Grid.Row="3" Grid.Column="0" Text="类型保真" VerticalAlignment="Center" Margin="0,0,0,12" />
+                <CheckBox x:Name="AllTextCheck" Grid.Row="3" Grid.Column="1" Margin="0,0,0,12"
+                          Content="新挂接文件默认启用「全文本读」" />
+
+                <TextBlock Grid.Row="4" Grid.Column="0" Text="TableDiff 路径" VerticalAlignment="Center" Margin="0,0,0,4" />
+                <Grid Grid.Row="4" Grid.Column="1" Margin="0,0,0,4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="TableDiffPathBox" Grid.Column="0" Margin="0,0,6,0" />
+                    <Button Grid.Column="1" Style="{StaticResource GhostButton}" Content="浏览…" Click="BrowseTableDiff_Click" />
+                </Grid>
+
+                <TextBlock Grid.Row="5" Grid.Column="1" Style="{StaticResource MutedText}" TextWrapping="Wrap"
+                           Text="留空时自动尝试在同目录或桌面查找 TableDiff*.exe；接力通过临时 UTF-8 BOM CSV 文件传递，无工程耦合。" />
+            </Grid>
+        </Border>
+
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+            <Button Style="{StaticResource GhostButton}" Content="取消" IsCancel="True" Width="80" Margin="0,0,8,0" />
+            <Button Style="{StaticResource PrimaryButton}" Content="保存" IsDefault="True" Click="Save_Click" Width="88" />
+        </StackPanel>
+    </Grid>
+</Window>

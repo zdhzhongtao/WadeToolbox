@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+
+    <AssemblyName>WorkspaceLauncher</AssemblyName>
+    <RootNamespace>WorkspaceLauncher</RootNamespace>
+    <Product>项目工作区启动台</Product>
+    <AssemblyTitle>项目工作区启动台</AssemblyTitle>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+
+    <Version>0.1.0</Version>
+    <Company>zhend</Company>
+    <DebugType>none</DebugType>
+    <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="WorkspaceLauncher.Core\WorkspaceLauncher.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="projects.example.json" />
+  </ItemGroup>
+
+  <!-- 主项目只编译根目录源码，排除子项目（Core / Tests）里的文件 -->
+  <ItemGroup>
+    <Compile Remove="WorkspaceLauncher.Core\**\*.cs" />
+    <Compile Remove="WorkspaceLauncher.Tests\**\*.cs" />
+    <None Remove="WorkspaceLauncher.Core\**" />
+    <None Remove="WorkspaceLauncher.Tests\**" />
+    <EmbeddedResource Remove="WorkspaceLauncher.Core\**" />
+    <EmbeddedResource Remove="WorkspaceLauncher.Tests\**" />
+  </ItemGroup>
+
+</Project>

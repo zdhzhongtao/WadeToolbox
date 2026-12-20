@@ -1,0 +1,82 @@
+<Window x:Class="DuckLens.Views.TemplateDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="对账 SQL 模板生成器"
+        Width="720" Height="560"
+        MinWidth="580" MinHeight="440"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource ThemeWindowBg}">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Margin="0,0,0,10">
+            <TextBlock Style="{StaticResource SectionText}" Text="选择对账 / 排障 SQL 模板" />
+            <TextBlock Style="{StaticResource MutedText}" Text="根据已挂接的表与字段自动生成可运行的 DuckDB SQL，支持预览后插入或直接执行。" Margin="0,2,0,0" />
+        </StackPanel>
+
+        <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,0,0,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="90" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="16" />
+                    <ColumnDefinition Width="90" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="模板类型" VerticalAlignment="Center" Margin="0,0,0,8" />
+                <ComboBox x:Name="TemplateCombo" Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="4" Margin="0,0,0,8"
+                          SelectionChanged="Parameter_Changed">
+                    <ComboBoxItem Tag="dup" Content="主键重复检测（查重）" />
+                    <ComboBoxItem Tag="diff_both" Content="双表主键差集（双向：仅 A / 仅 B）" />
+                    <ComboBoxItem Tag="diff_onlyA" Content="双表主键差集（仅 A 有 B 无）" />
+                    <ComboBoxItem Tag="diff_onlyB" Content="双表主键差集（仅 B 有 A 无）" />
+                    <ComboBoxItem Tag="groupsum" Content="分组汇总差异（按维度 SUM 核对）" />
+                    <ComboBoxItem Tag="d365meta" Content="D365 Metadata 跨字段模糊查" />
+                    <ComboBoxItem Tag="leftjoin" Content="双表 LEFT JOIN 对账骨架" />
+                    <ComboBoxItem Tag="nullaudit" Content="全表空值率检查" />
+                </ComboBox>
+
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="主表 (A)" VerticalAlignment="Center" Margin="0,0,0,8" />
+                <ComboBox x:Name="TableACombo" Grid.Row="1" Grid.Column="1" Margin="0,0,0,8" SelectionChanged="TableA_Changed" />
+
+                <TextBlock x:Name="TableBLabel" Grid.Row="1" Grid.Column="3" Text="对照表 (B)" VerticalAlignment="Center" Margin="0,0,0,8" />
+                <ComboBox x:Name="TableBCombo" Grid.Row="1" Grid.Column="4" Margin="0,0,0,8" SelectionChanged="TableB_Changed" />
+
+                <TextBlock x:Name="KeyLabel" Grid.Row="2" Grid.Column="0" Text="主键/维度列" VerticalAlignment="Center" Margin="0,0,0,8" />
+                <ComboBox x:Name="KeyColCombo" Grid.Row="2" Grid.Column="1" Margin="0,0,0,8" SelectionChanged="Parameter_Changed" />
+
+                <TextBlock x:Name="MeasureLabel" Grid.Row="2" Grid.Column="3" Text="汇总数值列" VerticalAlignment="Center" Margin="0,0,0,8" />
+                <ComboBox x:Name="MeasureColCombo" Grid.Row="2" Grid.Column="4" Margin="0,0,0,8" SelectionChanged="Parameter_Changed" />
+
+                <TextBlock x:Name="KeywordLabel" Grid.Row="3" Grid.Column="0" Text="模糊关键字" VerticalAlignment="Center" />
+                <TextBox x:Name="KeywordBox" Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="4" Text="SalesOrder"
+                         TextChanged="KeywordBox_TextChanged" />
+            </Grid>
+        </Border>
+
+        <DockPanel Grid.Row="2">
+            <TextBlock DockPanel.Dock="Top" Style="{StaticResource MutedText}" Text="SQL 预览（可继续手动微调）" Margin="0,0,0,4" />
+            <TextBox x:Name="PreviewSqlBox" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
+                     HorizontalScrollBarVisibility="Auto" VerticalContentAlignment="Top"
+                     FontFamily="Consolas, Microsoft YaHei UI" FontSize="12.5" TextWrapping="NoWrap" />
+        </DockPanel>
+
+        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button Style="{StaticResource GhostButton}" Content="取消" IsCancel="True" Width="78" Margin="0,0,8,0" />
+            <Button x:Name="InsertButton" Style="{StaticResource GhostButton}" Content="插入新标签" Click="Insert_Click" Margin="0,0,8,0" />
+            <Button x:Name="RunButton" Style="{StaticResource PrimaryButton}" Content="插入并立即执行" IsDefault="True" Click="RunNow_Click" />
+        </StackPanel>
+    </Grid>
+</Window>

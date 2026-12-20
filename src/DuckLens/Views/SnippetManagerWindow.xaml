@@ -1,0 +1,121 @@
+<Window x:Class="DuckLens.Views.SnippetManagerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SQL 历史与收藏片段"
+        Width="860" Height="560"
+        MinWidth="680" MinHeight="420"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource ThemeWindowBg}">
+    <Grid Margin="14">
+        <TabControl x:Name="MainTabs" Background="Transparent" BorderThickness="0">
+            <!-- 收藏片段 -->
+            <TabItem Header="  收藏片段  ">
+                <Grid Margin="0,10,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="300" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <DockPanel Grid.Column="0">
+                        <TextBox x:Name="SnippetSearchBox" DockPanel.Dock="Top" Margin="0,0,0,8"
+                                 TextChanged="SnippetSearchBox_TextChanged"
+                                 ToolTip="按名称、分类或 SQL 内容搜索" />
+                        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,8,0,0">
+                            <Button Style="{StaticResource MiniButton}" Content="新建" Click="NewSnippet_Click" Margin="0,0,6,0" />
+                            <Button Style="{StaticResource MiniButton}" Content="删除" Click="DeleteSnippet_Click" />
+                        </StackPanel>
+                        <ListBox x:Name="SnippetListBox" SelectionChanged="SnippetListBox_SelectionChanged"
+                                 MouseDoubleClick="SnippetListBox_MouseDoubleClick">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Margin="4,3">
+                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding Category}" Style="{StaticResource MutedText}" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </DockPanel>
+
+                    <Grid Grid.Column="2">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Grid Grid.Row="0" Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="10" />
+                                <ColumnDefinition Width="140" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Style="{StaticResource MutedText}" Text="片段名称" Margin="0,0,0,3" />
+                                <TextBox x:Name="SnippetNameBox" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Style="{StaticResource MutedText}" Text="分类" Margin="0,0,0,3" />
+                                <TextBox x:Name="SnippetCategoryBox" Text="常用" />
+                            </StackPanel>
+                        </Grid>
+
+                        <DockPanel Grid.Row="1">
+                            <TextBlock DockPanel.Dock="Top" Style="{StaticResource MutedText}" Text="SQL 内容" Margin="0,0,0,3" />
+                            <TextBox x:Name="SnippetSqlBox" AcceptsReturn="True" AcceptsTab="True"
+                                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                                     VerticalContentAlignment="Top" FontFamily="Consolas, Microsoft YaHei UI"
+                                     FontSize="12.5" TextWrapping="NoWrap" />
+                        </DockPanel>
+
+                        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+                            <Button Style="{StaticResource GhostButton}" Content="保存修改" Click="SaveSnippet_Click" Margin="0,0,8,0" />
+                            <Button Style="{StaticResource PrimaryButton}" Content="插入到编辑器" Click="UseSnippet_Click" />
+                        </StackPanel>
+                    </Grid>
+                </Grid>
+            </TabItem>
+
+            <!-- 最近 100 条历史 -->
+            <TabItem Header="  执行历史（最近 100 条）  ">
+                <Grid Margin="0,10,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="120" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                        <Button DockPanel.Dock="Right" Style="{StaticResource MiniButton}" Content="清空历史" Click="ClearHistory_Click" Margin="8,0,0,0" />
+                        <TextBox x:Name="HistorySearchBox" TextChanged="HistorySearchBox_TextChanged"
+                                 ToolTip="按 SQL 关键字筛选历史" />
+                    </DockPanel>
+
+                    <DataGrid x:Name="HistoryGrid" Grid.Row="1" Style="{StaticResource ResultGridStyle}"
+                              SelectionUnit="FullRow" SelectionChanged="HistoryGrid_SelectionChanged"
+                              MouseDoubleClick="HistoryGrid_MouseDoubleClick"
+                              BorderThickness="1">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="时间" Binding="{Binding TimeText}" Width="140" />
+                            <DataGridTextColumn Header="状态" Binding="{Binding StatusText}" Width="64" />
+                            <DataGridTextColumn Header="行数" Binding="{Binding RowsText}" Width="80" />
+                            <DataGridTextColumn Header="耗时" Binding="{Binding DurationText}" Width="80" />
+                            <DataGridTextColumn Header="SQL 预览" Binding="{Binding PreviewSql}" Width="*" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+
+                    <TextBox x:Name="HistoryPreviewBox" Grid.Row="2" Margin="0,8,0,0"
+                             IsReadOnly="True" AcceptsReturn="True" VerticalScrollBarVisibility="Auto"
+                             VerticalContentAlignment="Top" FontFamily="Consolas, Microsoft YaHei UI"
+                             TextWrapping="Wrap" />
+
+                    <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+                        <Button Style="{StaticResource GhostButton}" Content="收藏选中 SQL" Click="BookmarkHistory_Click" Margin="0,0,8,0" />
+                        <Button Style="{StaticResource PrimaryButton}" Content="插入到编辑器" Click="UseHistory_Click" />
+                    </StackPanel>
+                </Grid>
+            </TabItem>
+        </TabControl>
+    </Grid>
+</Window>

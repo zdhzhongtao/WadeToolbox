@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+﻿#Requires -Version 7.0
 <#
 .SYNOPSIS
     选择要编译的桌面软件，一键编译并复制到桌面。
@@ -9,13 +9,13 @@
 
       MdViewer      走官方安装包流程（先跑单测 + UI 测试，再用 Inno Setup 打包），
                     桌面得到 MdViewer-Setup-<版本>.exe。
-      其余四个工具  发布自带 .NET 运行时的单文件 exe，
+      其余工具      发布自带 .NET 运行时的单文件 exe，
                     桌面得到 <程序名>-<版本>.exe，可直接双击运行。
 
 .PARAMETER Tool
     直接指定要编译的工具，跳过选择窗口。可逗号分隔多个：
     -Tool MdViewer,TableDiff 或 -Tool all。
-    可选值：MdViewer、MoneyCalc、SheetSplitter、TableDiff、WorkEnc、all。
+    可选值：MdViewer、MoneyCalc、SheetSplitter、TableDiff、WorkEnc、WorkspaceLauncher、DocForge、DuckLens、AiCliConsoleTray、all。
 
 .PARAMETER SkipTests
     跳过编译前的单元测试（默认会先跑所选工具的全部测试）。
@@ -86,6 +86,52 @@ $toolDefs = @(
         Tests   = @(
             (Join-Path $script:root 'src\WorkEnc\WorkEnc.Tests\WorkEnc.Tests.csproj')
         )
+    },
+    [pscustomobject]@{
+        Key     = 'WorkspaceLauncher'
+        Title   = '项目工作区启动台'
+        Kind    = 'single'
+        Project = Join-Path $script:root 'src\WorkspaceLauncher\WorkspaceLauncher.csproj'
+        ExeName = 'WorkspaceLauncher.exe'
+        Tests   = @(
+            (Join-Path $script:root 'src\WorkspaceLauncher\WorkspaceLauncher.Tests\WorkspaceLauncher.Tests.csproj')
+        )
+    },
+    [pscustomobject]@{
+        Key     = 'DocForge'
+        Title   = '技术交付文档工厂'
+        Kind    = 'single'
+        Project = Join-Path $script:root 'src\DocForge\DocForge.csproj'
+        ExeName = 'DocForge.exe'
+        ExtraExes = @(
+            [pscustomobject]@{
+                Project = Join-Path $script:root 'src\DocForge\DocForge.Cli\DocForge.Cli.csproj'
+                ExeName = 'DocForge.Cli.exe'
+            }
+        )
+        Tests   = @(
+            (Join-Path $script:root 'src\DocForge\DocForge.Tests\DocForge.Tests.csproj')
+        )
+    },
+    [pscustomobject]@{
+        Key     = 'DuckLens'
+        Title   = '本地大数据表 SQL 快查器'
+        Kind    = 'single'
+        Project = Join-Path $script:root 'src\DuckLens\DuckLens.csproj'
+        ExeName = 'DuckLens.exe'
+        Tests   = @(
+            (Join-Path $script:root 'src\DuckLens\DuckLens.Tests\DuckLens.Tests.csproj')
+        )
+    },
+    [pscustomobject]@{
+        Key     = 'AiCliConsoleTray'
+        Title   = 'AI CLI 快切面板'
+        Kind    = 'single'
+        Project = Join-Path $script:root 'src\AiCliConsoleTray\AiCliConsoleTray.csproj'
+        ExeName = 'AiCliConsoleTray.exe'
+        Tests   = @(
+            (Join-Path $script:root 'src\AiCliConsoleTray\AiCliConsoleTray.Tests\AiCliConsoleTray.Tests.csproj')
+        )
     }
 )
 
@@ -129,7 +175,7 @@ function New-ToolPickerForm {
     $form.TopMost = $true
     $form.ShowInTaskbar = $true
     $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-    $form.ClientSize = New-Object System.Drawing.Size(440, 400)
+    $form.ClientSize = New-Object System.Drawing.Size(440, 540)
     $form.BackColor = [System.Drawing.Color]::FromArgb(248, 250, 252)
     $form.Font = $fontUi
 
@@ -143,7 +189,7 @@ function New-ToolPickerForm {
 
     $panel = New-Object System.Windows.Forms.Panel
     $panel.Location = New-Object System.Drawing.Point(20, 56)
-    $panel.Size = New-Object System.Drawing.Size(400, 198)
+    $panel.Size = New-Object System.Drawing.Size(400, 336)
     $panel.BackColor = [System.Drawing.Color]::White
     $panel.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $form.Controls.Add($panel)
@@ -168,7 +214,7 @@ function New-ToolPickerForm {
     $runTestsBox = New-Object System.Windows.Forms.CheckBox
     $runTestsBox.Text = '编译前先跑单元测试'
     $runTestsBox.AutoSize = $true
-    $runTestsBox.Location = New-Object System.Drawing.Point(22, 268)
+    $runTestsBox.Location = New-Object System.Drawing.Point(22, 408)
     $runTestsBox.ForeColor = [System.Drawing.Color]::FromArgb(30, 41, 59)
     $runTestsBox.Checked = $DefaultRunTests
     $form.Controls.Add($runTestsBox)
@@ -177,7 +223,7 @@ function New-ToolPickerForm {
     $hint.Text = 'MdViewer 产出安装包；其余产出单文件 exe，编译完成后都会复制到桌面。'
     $hint.Font = $fontSmall
     $hint.ForeColor = [System.Drawing.Color]::FromArgb(100, 116, 139)
-    $hint.Location = New-Object System.Drawing.Point(22, 302)
+    $hint.Location = New-Object System.Drawing.Point(22, 442)
     $hint.AutoSize = $true
     $form.Controls.Add($hint)
 
@@ -190,7 +236,7 @@ function New-ToolPickerForm {
     $okBtn.BackColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
     $okBtn.ForeColor = [System.Drawing.Color]::White
     $okBtn.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $okBtn.Location = New-Object System.Drawing.Point(192, 344)
+    $okBtn.Location = New-Object System.Drawing.Point(192, 484)
     $okBtn.Size = New-Object System.Drawing.Size(128, 38)
     $okBtn.Add_Click({
         $f = $this.FindForm()
@@ -214,7 +260,7 @@ function New-ToolPickerForm {
     $cancelBtn.BackColor = [System.Drawing.Color]::FromArgb(226, 232, 240)
     $cancelBtn.ForeColor = [System.Drawing.Color]::FromArgb(30, 41, 59)
     $cancelBtn.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $cancelBtn.Location = New-Object System.Drawing.Point(328, 344)
+    $cancelBtn.Location = New-Object System.Drawing.Point(328, 484)
     $cancelBtn.Size = New-Object System.Drawing.Size(92, 38)
     $cancelBtn.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
     $form.Controls.Add($cancelBtn)
@@ -329,18 +375,18 @@ function Invoke-InstallerBuild {
     & $setupScript
 }
 
-function Invoke-SingleBuild {
-    param($Def)
+function Publish-SingleFile {
+    param([string]$Project, [string]$ExeName)
 
-    $version = Get-ToolVersion $Def
+    $version = (Select-String -Path $Project -Pattern '<Version>([^<]+)</Version>').Matches[0].Groups[1].Value
     $desktopDir = Get-DesktopPath
-    $stage = Join-Path $env:TEMP ('wadetoolbox-pub-{0}-{1}' -f $Def.Key, (Get-Date -Format 'HHmmssfff'))
+    $stage = Join-Path $env:TEMP ('wadetoolbox-pub-{0}-{1}' -f ([System.IO.Path]::GetFileNameWithoutExtension($ExeName)), (Get-Date -Format 'HHmmssfff'))
     if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 
     try {
-        Write-Host '  · dotnet publish（单文件、自带运行时，第一次会慢一些）…' -ForegroundColor Gray
+        Write-Host "  · dotnet publish $ExeName（单文件、自带运行时，第一次会慢一些）…" -ForegroundColor Gray
         $pubArgs = @(
-            'publish', $Def.Project, '-c', 'Release', '-r', 'win-x64',
+            'publish', $Project, '-c', 'Release', '-r', 'win-x64',
             '--self-contained', 'true',
             '-p:PublishSingleFile=true',
             '-p:IncludeNativeLibrariesForSelfExtract=true',
@@ -356,10 +402,10 @@ function Invoke-SingleBuild {
             throw "dotnet publish 失败（退出码 $LASTEXITCODE）"
         }
 
-        $exe = Join-Path $stage $Def.ExeName
+        $exe = Join-Path $stage $ExeName
         if (-not (Test-Path $exe)) { throw "编译完成但没找到 $exe" }
 
-        $baseName = [System.IO.Path]::GetFileNameWithoutExtension($Def.ExeName)
+        $baseName = [System.IO.Path]::GetFileNameWithoutExtension($ExeName)
         $target = Join-Path $desktopDir "$baseName-$version.exe"
         try {
             Copy-Item $exe $target -Force
@@ -372,6 +418,17 @@ function Invoke-SingleBuild {
     }
     finally {
         if (Test-Path $stage) { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Invoke-SingleBuild {
+    param($Def)
+
+    Publish-SingleFile -Project $Def.Project -ExeName $Def.ExeName
+    if ($Def.PSObject.Properties.Name -contains 'ExtraExes' -and $Def.ExtraExes) {
+        foreach ($extra in $Def.ExtraExes) {
+            Publish-SingleFile -Project $extra.Project -ExeName $extra.ExeName
+        }
     }
 }
 
@@ -445,6 +502,12 @@ function Invoke-Main {
             else {
                 $baseName = [System.IO.Path]::GetFileNameWithoutExtension($def.ExeName)
                 Write-Host "  · $baseName-$ver.exe" -ForegroundColor Green
+                if ($def.PSObject.Properties.Name -contains 'ExtraExes' -and $def.ExtraExes) {
+                    foreach ($extra in $def.ExtraExes) {
+                        $extraBase = [System.IO.Path]::GetFileNameWithoutExtension($extra.ExeName)
+                        Write-Host "  · $extraBase-$ver.exe" -ForegroundColor Green
+                    }
+                }
             }
         }
     }

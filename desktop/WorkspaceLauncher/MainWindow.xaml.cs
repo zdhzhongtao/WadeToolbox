@@ -1039,14 +1039,38 @@ namespace WorkspaceLauncher
         private void EdgeIconFusionBtn_Click(object sender, RoutedEventArgs e)
         {
             if (_selectedProject == null) return;
+
             string exe = App.Settings.EdgeIconFusionPath?.Trim() ?? string.Empty;
-            if (exe.Length == 0)
+            if (exe.Length == 0 || !File.Exists(exe))
             {
-                MessageBox.Show(this,
-                    "EdgeIconFusion 图标生成入口已预留：\n当前尚未在「设置 → 外部程序」中配置 EdgeIconFusion.exe 路径。",
-                    "EdgeIconFusion（预留入口）", MessageBoxButton.OK, MessageBoxImage.Information);
-                SetStatus("EdgeIconFusion 入口已预留（未配置程序路径）。");
-                return;
+                string located = ToolboxIntegration.ResolveEdgeIconFusionExecutable(
+                    App.Settings.EdgeIconFusionPath,
+                    App.DataDir);
+                if (located == null)
+                {
+                    MessageBox.Show(this,
+                        "未找到 Edge 图标融合程序（EdgeIconFusion.exe）：\n"
+                        + "- 请在「设置 → 工具箱联动」中配置 EdgeIconFusion.exe 路径；\n"
+                        + "- 或先用 build-to-desktop.ps1 -Tool EdgeIconFusion 编译到桌面；\n"
+                        + "- 也可把 EdgeIconFusion.exe 放到桌面或本工具数据目录。",
+                        "Edge 图标融合", MessageBoxButton.OK, MessageBoxImage.Information);
+                    SetStatus("Edge 图标融合不可用（未找到 EdgeIconFusion.exe）。");
+                    return;
+                }
+                exe = located;
+            }
+
+            string profile = _selectedProject.Browser?.ProfileDirectory?.Trim() ?? string.Empty;
+            var args = new List<string>();
+            if (profile.Length > 0 && ConfigValidator.IsSafeProfileDirectoryName(profile))
+            {
+                args.Add("--profile");
+                args.Add(profile);
+            }
+            if (!string.IsNullOrWhiteSpace(_selectedProject.Name))
+            {
+                args.Add("--project-name");
+                args.Add(_selectedProject.Name.Trim());
             }
 
             var action = new LauncherAction
@@ -1055,14 +1079,17 @@ namespace WorkspaceLauncher
                 ProjectId = _selectedProject.Id,
                 ProjectName = _selectedProject.Name,
                 Type = ActionType.Tool,
-                Label = "EdgeIconFusion",
+                Label = "Edge 图标融合",
                 Target = exe,
-                Arguments = new[] { "--project", _selectedProject.Id }
+                Arguments = args.ToArray()
             };
             ActionExecutionResult result = CreateLauncher().Launch(action);
-            SetStatus(result.Success ? "已启动 EdgeIconFusion。" : "EdgeIconFusion 启动失败：" + result.Message);
+            if (string.IsNullOrWhiteSpace(profile))
+                SetStatus(result.Success ? "已启动 Edge 图标融合（该项目未配置 Edge Profile，请在程序内选择）。" : "Edge 图标融合启动失败：" + result.Message);
+            else
+                SetStatus(result.Success ? $"已启动 Edge 图标融合（预选 Profile：{profile}）。" : "Edge 图标融合启动失败：" + result.Message);
             if (!result.Success)
-                MessageBox.Show(this, result.Message, "EdgeIconFusion 启动失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(this, result.Message, "Edge 图标融合启动失败", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
 
         // ───────────────────────── 托盘常驻与全局热键 ─────────────────────────

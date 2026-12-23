@@ -93,7 +93,7 @@ def read_status(config_path: Path, providers: dict[str, ProviderSpec]) -> ToolSt
         config_path=str(config_path),
         exists=True,
         parseable=True,
-        provider=provider_id or (ps.display_name if ps else "未设置"),
+        provider="官方默认（登录账号）" if not default_alias else (provider_id or (ps.display_name if ps else "未设置")),
         base_url=base_url,
         primary_model=primary_display,
         secondary_model=secondary_display,
@@ -156,34 +156,86 @@ def build_write_plan(
     provider: ProviderSpec | None,
     providers: dict[str, ProviderSpec],
     secret_store: SecretStore,
+    *,
+    secret_override: str | None = None,
 ) -> WritePlan:
     guard_errors = validate_preset(preset, provider)
     if guard_errors:
         raise ValueError("；".join(guard_errors))
-    assert provider is not None
-    assert provider.kimi_base_url is not None
 
     original_bytes: bytes | None = None
+    has_bom = False
     if config_path.exists():
         original_bytes = config_path.read_bytes()
-        original_text = original_bytes.decode("utf-8")
+        has_bom = original_bytes.startswith(b"\xef\xbb\xbf")
+        original_text = original_bytes.decode("utf-8-sig")
         current_data = parse_config(original_bytes)
     else:
         original_text = ""
         current_data = {}
 
-    alias = preset.alias or preset.model
-    kimi_pid = provider.kimi_provider_id or provider.id
     providers_tbl = current_data.get("providers") if isinstance(current_data.get("providers"), dict) else {}
     models_tbl = current_data.get("models") if isinstance(current_data.get("models"), dict) else {}
-
-    existing_provider = providers_tbl.get(kimi_pid) if isinstance(providers_tbl.get(kimi_pid), dict) else {}
-    old_api_key = str(existing_provider.get("api_key") or "")
 
     extra_secrets: list[str] = []
     for pentry in providers_tbl.values():
         if isinstance(pentry, dict) and isinstance(pentry.get("api_key"), str) and pentry["api_key"]:
             extra_secrets.append(pentry["api_key"])
+
+    if preset.clear_env:
+        old_default = str(current_data.get("default_model") or "")
+        updated_text = (
+            set_toml_keys(original_text, (), {}, remove_keys=["default_model"])
+            if "default_model" in current_data
+            else original_text
+        )
+        new_bytes = (b"\xef\xbb\xbf" if has_bom else b"") + updated_text.encode("utf-8")
+        preserved_all = {k: v for k, v in current_data.items() if k != "default_model"}
+        secret_status = "cleared" if old_default else "unchanged"
+
+        def verify_reset(readback_bytes: bytes) -> list[str]:
+            errs: list[str] = []
+            try:
+                parsed = parse_config(readback_bytes)
+            except Exception as exc:
+                return [f"回读 TOML 解析失败: {exc}"]
+            if "default_model" in parsed:
+                errs.append("回读校验失败: default_model 应已移除")
+            for k, v in preserved_all.items():
+                if parsed.get(k) != v:
+                    errs.append(f"回读校验失败: 无关表/键 {k} 被意外修改")
+            return errs
+
+        return WritePlan(
+            tool=TOOL_NAME,
+            preset_name=preset.name,
+            config_path=config_path,
+            original_bytes=original_bytes,
+            new_bytes=new_bytes,
+            old_summary={
+                "default_model": old_default,
+                "provider": str((models_tbl.get(old_default) or {}).get("provider") or ""),
+                "secret": secret_status,
+            },
+            new_summary={
+                "default_model": "",
+                "provider": "official",
+                "model": "",
+                "secret": secret_status,
+            },
+            secret_status=secret_status,
+            extra_secrets=extra_secrets,
+            verify_fn=verify_reset,
+        )
+
+    assert provider is not None
+    assert provider.kimi_base_url is not None
+
+    alias = preset.alias or preset.model
+    kimi_pid = provider.kimi_provider_id or provider.id
+
+    existing_provider = providers_tbl.get(kimi_pid) if isinstance(providers_tbl.get(kimi_pid), dict) else {}
+    old_api_key = str(existing_provider.get("api_key") or "")
 
     if existing_provider:
         ex_url = str(existing_provider.get("base_url") or "")
@@ -191,7 +243,10 @@ def build_write_plan(
         if url_errs:
             raise ValueError("；".join(url_errs))
 
-    resolved_key, _src = resolve_secret(secret_store, provider.secret_name, provider.env_key)
+    if secret_override:
+        resolved_key = secret_override
+    else:
+        resolved_key, _src = resolve_secret(secret_store, provider.secret_name, provider.env_key)
     if resolved_key:
         extra_secrets.append(resolved_key)
 
@@ -246,7 +301,7 @@ def build_write_plan(
     if thinking_updates:
         updated_text = set_toml_keys(updated_text, ("thinking",), thinking_updates)
 
-    new_bytes = updated_text.encode("utf-8")
+    new_bytes = (b"\xef\xbb\xbf" if has_bom else b"") + updated_text.encode("utf-8")
 
     # Expected post-write values for precise read-back verification
     if not existing_provider:

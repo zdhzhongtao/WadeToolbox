@@ -26,9 +26,13 @@ class ProviderSpec:
     kimi_base_url: str | None = None
     kimi_provider_id: str | None = None
     kimi_type: str = "openai"
+    gemini_base_url: str | None = None
+    opencode_base_url: str | None = None
+    opencode_provider_id: str | None = None
     models_url: str | None = None
     compact_window_1m: str | None = None
     coding_plan_guard: bool = False
+    native_1m: bool = False  # 提供方使用原生 1M 模型 ID（不带 [1m] 后缀）
     official: bool = False
 
 
@@ -73,6 +77,8 @@ BUILTIN_PROVIDERS: dict[str, ProviderSpec] = {
         kimi_base_url="https://ark.cn-beijing.volces.com/api/coding/v3",
         kimi_provider_id="volc",
         kimi_type="openai",
+        opencode_base_url="https://ark.cn-beijing.volces.com/api/coding/v3",
+        opencode_provider_id="volc",
         models_url="https://ark.cn-beijing.volces.com/api/coding/v3/models",
         compact_window_1m="1000000",
         coding_plan_guard=True,
@@ -89,8 +95,20 @@ BUILTIN_PROVIDERS: dict[str, ProviderSpec] = {
         kimi_base_url="https://api.deepseek.com/v1",
         kimi_provider_id="deepseek",
         kimi_type="openai",
+        opencode_base_url="https://api.deepseek.com/v1",
+        opencode_provider_id="deepseek",
         models_url="https://api.deepseek.com/models",
         compact_window_1m="786432",
+    ),
+    "antdigital": ProviderSpec(
+        id="antdigital",
+        display_name="蚂蚁数科 DTMaaS",
+        secret_name="antdigital",
+        env_key="ANTDIGITAL_API_KEY",
+        claude_base_url="https://maas-api.antdigital.com",
+        models_url="https://maas-api.antdigital.com/v1/models",
+        compact_window_1m="1000000",
+        native_1m=True,
     ),
     "zhipu": ProviderSpec(
         id="zhipu",
@@ -100,6 +118,8 @@ BUILTIN_PROVIDERS: dict[str, ProviderSpec] = {
         kimi_base_url="https://open.bigmodel.cn/api/paas/v4",
         kimi_provider_id="zhipu",
         kimi_type="openai",
+        opencode_base_url="https://open.bigmodel.cn/api/paas/v4",
+        opencode_provider_id="zhipu",
         models_url="https://open.bigmodel.cn/api/paas/v4/models",
     ),
     "mimo": ProviderSpec(
@@ -110,7 +130,31 @@ BUILTIN_PROVIDERS: dict[str, ProviderSpec] = {
         kimi_base_url="https://api.xiaomimimo.com/v1",
         kimi_provider_id="mimo",
         kimi_type="openai",
+        opencode_base_url="https://api.xiaomimimo.com/v1",
+        opencode_provider_id="mimo",
         models_url="https://api.xiaomimimo.com/v1/models",
+    ),
+    "google_gemini": ProviderSpec(
+        id="google_gemini",
+        display_name="Google Gemini 官方",
+        secret_name="gemini_api_key",
+        env_key="GEMINI_API_KEY",
+        gemini_base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+        opencode_base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+        opencode_provider_id="google_gemini",
+        models_url="https://generativelanguage.googleapis.com/v1beta/openai/models",
+    ),
+    "openai": ProviderSpec(
+        id="openai",
+        display_name="OpenAI 官方",
+        secret_name="openai_api_key",
+        env_key="OPENAI_API_KEY",
+        codex_base_url="https://api.openai.com/v1",
+        codex_provider_id="openai",
+        codex_wire_api="responses",
+        opencode_base_url="https://api.openai.com/v1",
+        opencode_provider_id="openai",
+        models_url="https://api.openai.com/v1/models",
     ),
     "anthropic": ProviderSpec(
         id="anthropic",
@@ -190,6 +234,18 @@ BUILTIN_PRESETS: dict[str, dict[str, PresetSpec]] = {
         "volc-doubao-2.1-pro": _claude_preset(
             "volc-doubao-2.1-pro", "volc", "doubao-seed-2.1-pro", "doubao-seed-2.1-lite",
             "火山 Coding Plan Doubao Seed 2.1 Pro / Lite 子", is_1m=False, compact_window=None,
+        ),
+        "ant-ds41f-1214": _claude_preset(
+            "ant-ds41f-1214", "antdigital", "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-1214",
+            "蚂蚁数科 DTMaaS DeepSeek V4.1 Flash 1214（原生 1M）", is_1m=True, compact_window="1000000",
+        ),
+        "ant-ds41f-1017": _claude_preset(
+            "ant-ds41f-1017", "antdigital", "deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1017",
+            "蚂蚁数科 DTMaaS DeepSeek V4.1 Flash 1017（原生 1M）", is_1m=True, compact_window="1000000",
+        ),
+        "ant-ds-pro-0813": _claude_preset(
+            "ant-ds-pro-0813", "antdigital", "deepseek-v4-pro-0813", "deepseek-v4-pro-0813",
+            "蚂蚁数科 DTMaaS DeepSeek V4 Pro 0813（原生 1M）", is_1m=True, compact_window="1000000",
         ),
         "official": PresetSpec(
             tool="claude",
@@ -304,6 +360,46 @@ BUILTIN_PRESETS: dict[str, dict[str, PresetSpec]] = {
             description="火山 Coding Plan Doubao Seed 2.1 Turbo",
         ),
     },
+    "gemini": {
+        "gemini-2.5-pro": PresetSpec(
+            tool="gemini", name="gemini-2.5-pro", provider="google_gemini", model="gemini-2.5-pro",
+            description="Google Gemini 2.5 Pro",
+        ),
+        "gemini-2.5-flash": PresetSpec(
+            tool="gemini", name="gemini-2.5-flash", provider="google_gemini", model="gemini-2.5-flash",
+            description="Google Gemini 2.5 Flash",
+        ),
+        "gemini-2.0-flash": PresetSpec(
+            tool="gemini", name="gemini-2.0-flash", provider="google_gemini", model="gemini-2.0-flash",
+            description="Google Gemini 2.0 Flash",
+        ),
+    },
+    "opencode": {
+        "volc-glm-5.3": PresetSpec(
+            tool="opencode", name="volc-glm-5.3", provider="volc", model="glm-5.3",
+            description="火山 Coding Plan GLM 5.3",
+        ),
+        "volc-ds-v4-flash": PresetSpec(
+            tool="opencode", name="volc-ds-v4-flash", provider="volc", model="deepseek-v4-flash",
+            description="火山 Coding Plan DeepSeek V4 Flash",
+        ),
+        "ds-v4-pro": PresetSpec(
+            tool="opencode", name="ds-v4-pro", provider="deepseek", model="deepseek-v4-pro",
+            description="DeepSeek 原生 V4 Pro",
+        ),
+        "ds-v4-flash": PresetSpec(
+            tool="opencode", name="ds-v4-flash", provider="deepseek", model="deepseek-v4-flash",
+            description="DeepSeek 原生 V4 Flash",
+        ),
+        "zhipu-glm-5.3": PresetSpec(
+            tool="opencode", name="zhipu-glm-5.3", provider="zhipu", model="glm-5.3",
+            description="智谱官网 GLM 5.3",
+        ),
+        "openai-gpt-5": PresetSpec(
+            tool="opencode", name="openai-gpt-5", provider="openai", model="gpt-5",
+            description="OpenAI 官方 GPT-5",
+        ),
+    },
 }
 
 
@@ -344,9 +440,13 @@ def load_catalog(config_path: Path | None = None) -> tuple[dict[str, ProviderSpe
                 kimi_base_url=raw.get("kimi_base_url", base.kimi_base_url if base else None),
                 kimi_provider_id=raw.get("kimi_provider_id", base.kimi_provider_id if base else pid),
                 kimi_type=str(raw.get("kimi_type", base.kimi_type if base else "openai")),
+                gemini_base_url=raw.get("gemini_base_url", base.gemini_base_url if base else None),
+                opencode_base_url=raw.get("opencode_base_url", base.opencode_base_url if base else None),
+                opencode_provider_id=raw.get("opencode_provider_id", base.opencode_provider_id if base else pid),
                 models_url=raw.get("models_url", base.models_url if base else None),
                 compact_window_1m=str(raw["compact_window_1m"]) if "compact_window_1m" in raw else (base.compact_window_1m if base else None),
                 coding_plan_guard=bool(raw.get("coding_plan_guard", base.coding_plan_guard if base else False)),
+                native_1m=bool(raw.get("native_1m", base.native_1m if base else False)),
                 official=bool(raw.get("official", base.official if base else False)),
             )
 
@@ -448,7 +548,7 @@ def validate_endpoint(
             errors.append(
                 f"协议护栏拦截：Claude Code（Anthropic 协议）的火山方舟 Coding Plan 端点应为 /api/coding，而非 {base_url}"
             )
-        elif check_protocol and tool in ("codex", "kimi") and not (
+        elif check_protocol and tool in ("codex", "kimi", "opencode") and not (
             path == "/api/coding/v3" or path.startswith("/api/coding/v3/")
         ):
             errors.append(
@@ -481,6 +581,28 @@ def validate_claude_1m_consistency(
     model_str = model or ""
     has_1m_suffix = model_str.endswith("[1m]")
     expect_1m = has_1m_suffix if is_1m is None else is_1m
+
+    if provider is not None and provider.native_1m:
+        # 原生 1M 网关（如蚂蚁数科）：模型 ID 直接写原生名，不带 [1m] 后缀，用压缩窗口启用 1M。
+        if has_1m_suffix:
+            errors.append(f"1M 上下文护栏：{provider.display_name} 使用原生 1M 模型 ID，不应添加 [1m] 后缀: {model_str}")
+        native_expect_1m = bool(compact_window) if is_1m is None else bool(is_1m)
+        if native_expect_1m:
+            if not compact_window:
+                errors.append("1M 上下文护栏：原生 1M 模型必须同步设置 CLAUDE_CODE_AUTO_COMPACT_WINDOW")
+            else:
+                try:
+                    win_int = int(str(compact_window))
+                except ValueError:
+                    errors.append(f"1M 上下文护栏：CLAUDE_CODE_AUTO_COMPACT_WINDOW 不是有效整数: {compact_window}")
+                else:
+                    if win_int <= 0:
+                        errors.append(f"1M 上下文护栏：CLAUDE_CODE_AUTO_COMPACT_WINDOW 必须为正整数，当前为: {compact_window}")
+                    elif provider.compact_window_1m and str(win_int) != provider.compact_window_1m:
+                        errors.append(
+                            f"1M 上下文护栏：{provider.display_name} 推荐 CLAUDE_CODE_AUTO_COMPACT_WINDOW={provider.compact_window_1m}，当前为 {compact_window}"
+                        )
+        return errors
 
     if expect_1m and not has_1m_suffix:
         errors.append(f"1M 上下文护栏：预设声明为 1M 上下文，但主模型缺少 [1m] 后缀: {model_str}")
@@ -522,12 +644,12 @@ def validate_claude_1m_consistency(
 
 
 def validate_preset(preset: PresetSpec, provider: ProviderSpec | None) -> list[str]:
+    if preset.clear_env:
+        return []
     errors: list[str] = []
     if provider is None:
         return [f"未知提供方: {preset.provider}"]
     if preset.tool == "claude":
-        if preset.clear_env:
-            return []
         if not provider.claude_base_url:
             errors.append(f"提供方 {provider.id} 未配置 claude_base_url")
         else:
@@ -556,7 +678,34 @@ def validate_preset(preset: PresetSpec, provider: ProviderSpec | None) -> list[s
             errors.append(f"max_context_size 必须为正整数: {preset.max_context_size}")
         if preset.max_output_size is not None and preset.max_output_size <= 0:
             errors.append(f"max_output_size 必须为正整数: {preset.max_output_size}")
+    elif preset.tool == "gemini":
+        if not provider.gemini_base_url:
+            errors.append(f"提供方 {provider.id} 未配置 gemini_base_url")
+        else:
+            errors.extend(validate_endpoint(provider.gemini_base_url, tool="gemini", provider=provider))
+    elif preset.tool == "opencode":
+        if not provider.opencode_base_url:
+            errors.append(f"提供方 {provider.id} 未配置 opencode_base_url")
+        else:
+            errors.extend(validate_endpoint(provider.opencode_base_url, tool="opencode", provider=provider))
     return errors
+
+
+def provider_base_url(provider: ProviderSpec | None, tool: str) -> str | None:
+    """Return the configured base URL for a given (provider, agent tool) pair."""
+    if provider is None:
+        return None
+    if tool == "claude":
+        return provider.claude_base_url
+    if tool == "codex":
+        return provider.codex_base_url
+    if tool == "kimi":
+        return provider.kimi_base_url
+    if tool == "gemini":
+        return provider.gemini_base_url
+    if tool == "opencode":
+        return provider.opencode_base_url
+    return None
 
 
 def detect_provider_by_url(base_url: str | None, providers: dict[str, ProviderSpec]) -> ProviderSpec | None:
@@ -564,7 +713,7 @@ def detect_provider_by_url(base_url: str | None, providers: dict[str, ProviderSp
         return None
     norm = base_url.strip().rstrip("/").lower()
     for p in providers.values():
-        for cand in (p.claude_base_url, p.codex_base_url, p.kimi_base_url):
+        for cand in (p.claude_base_url, p.codex_base_url, p.kimi_base_url, p.gemini_base_url, p.opencode_base_url):
             if cand and cand.strip().rstrip("/").lower() == norm:
                 return p
     parsed = urlparse(norm)
@@ -573,10 +722,16 @@ def detect_provider_by_url(base_url: str | None, providers: dict[str, ProviderSp
         return providers.get("volc")
     if host == "api.deepseek.com":
         return providers.get("deepseek")
+    if host == "maas-api.antdigital.com":
+        return providers.get("antdigital")
     if host == "open.bigmodel.cn":
         return providers.get("zhipu")
     if host == "api.xiaomimimo.com":
         return providers.get("mimo")
+    if host == "generativelanguage.googleapis.com":
+        return providers.get("google_gemini")
+    if host == "api.openai.com":
+        return providers.get("openai")
     return None
 
 

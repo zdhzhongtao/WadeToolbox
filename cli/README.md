@@ -46,6 +46,12 @@ cli\wadehub.cmd scaffold AiCliConsole --apply
 2. 人工标注 `mode`（`read` / `write` / `danger`）、`previewable` / `preview_args` / `commit_args` / `escalations`、`artifacts`、`options_from`、`workflows`、`log_files`、`watch_paths` 与 `config_view`。
 3. 刷新 WadeCliHub 即可自动发现并加载。
 
+清单还支持以下可选能力：
+
+- `auto_run: true`（仅限带 `view` 的 `read` 命令）：打开该命令页时自动执行一次并渲染自定义视图（如 `aicli` 的总览仪表盘）。
+- `view` + `view_path`（`webui/views/*.js`）：沙箱 iframe 自定义视图；宿主通过 `postMessage` 发送 `{type:"render", theme, data, result}` / `{type:"theme", theme}`，视图可回发 `{type:"run", command, params}` 触发命令、`{type:"resize", height}` 自适应高度。
+- 每次执行结果都带 `argv` 与脱敏后的 `command_line`（实际执行的完整命令行），同步/异步任务、审计记录（`operations.jsonl`）与页面结果面板、确认弹窗、顶栏「执行活动」面板均会展示；表单下方还提供随参数实时更新的「实际命令行预览」。
+
 ## 开发与测试
 
 ```powershell

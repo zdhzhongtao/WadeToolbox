@@ -177,6 +177,16 @@ def validate_manifest(data: dict[str, Any], *, tool_dir: Path | None = None) -> 
             if not isinstance(expose, bool):
                 errors.append(f"{prefix}.expose 必须为布尔值")
 
+            menu = cmd.get("menu", True)
+            if not isinstance(menu, bool):
+                errors.append(f"{prefix}.menu 必须为布尔值")
+
+            hide_form = cmd.get("hide_form", False)
+            if not isinstance(hide_form, bool):
+                errors.append(f"{prefix}.hide_form 必须为布尔值")
+            elif hide_form and (mode != "read" or not isinstance(cmd.get("view"), str)):
+                errors.append(f"{prefix}: hide_form 仅适用于带 view 的只读命令")
+
             confirm = cmd.get("confirm", mode != "read")
             if not isinstance(confirm, bool):
                 errors.append(f"{prefix}.confirm 必须为布尔值")
@@ -214,6 +224,12 @@ def validate_manifest(data: dict[str, Any], *, tool_dir: Path | None = None) -> 
             is_async = cmd.get("async", False)
             if not isinstance(is_async, bool):
                 errors.append(f"{prefix}.async 必须为布尔值")
+
+            auto_run = cmd.get("auto_run", False)
+            if not isinstance(auto_run, bool):
+                errors.append(f"{prefix}.auto_run 必须为布尔值")
+            if auto_run and (mode != "read" or not isinstance(cmd.get("view"), str)):
+                errors.append(f"{prefix}: auto_run 仅适用于带 view 的只读命令")
 
             timeout = cmd.get("timeout", 120)
             if not isinstance(timeout, int) or isinstance(timeout, bool) or timeout < 1 or timeout > 3600:
@@ -393,6 +409,8 @@ def validate_manifest(data: dict[str, Any], *, tool_dir: Path | None = None) -> 
                 "description": cmd_desc,
                 "mode": mode,
                 "expose": expose,
+                "menu": menu,
+                "hide_form": hide_form,
                 "confirm": confirm,
                 "cancelable": cancelable,
                 "output": output,
@@ -402,6 +420,7 @@ def validate_manifest(data: dict[str, Any], *, tool_dir: Path | None = None) -> 
                 "inject_args": list(inject_args) if isinstance(inject_args, list) else [],
                 "escalations": escalations,
                 "async": is_async,
+                "auto_run": auto_run,
                 "timeout": timeout,
                 "progress_regex": progress_regex,
                 "params": params,
@@ -622,6 +641,8 @@ def public_command_dict(cmd: dict[str, Any]) -> dict[str, Any]:
         "description": cmd["description"],
         "mode": cmd["mode"],
         "expose": cmd["expose"],
+        "menu": cmd.get("menu", True),
+        "hide_form": cmd.get("hide_form", False),
         "confirm": cmd["confirm"],
         "cancelable": cmd["cancelable"],
         "output": cmd["output"],
@@ -631,6 +652,7 @@ def public_command_dict(cmd: dict[str, Any]) -> dict[str, Any]:
         "inject_args": cmd["inject_args"],
         "escalations": cmd["escalations"],
         "async": cmd["async"],
+        "auto_run": cmd.get("auto_run", False),
         "timeout": cmd["timeout"],
         "params": public_params,
         "result": cmd["result"],
@@ -641,16 +663,20 @@ def public_command_dict(cmd: dict[str, Any]) -> dict[str, Any]:
 
 
 def compute_groups_with_fallback(manifest: dict[str, Any]) -> list[dict[str, Any]]:
-    """Build display groups containing only exposed commands, placing ungrouped ones in '其他'."""
-    exposed_ids = {c["id"] for c in manifest["commands"] if c.get("expose", True)}
+    """Build display groups containing only exposed, menu-visible commands, placing ungrouped ones in '其他'."""
+    visible_ids = {
+        c["id"]
+        for c in manifest["commands"]
+        if c.get("expose", True) and c.get("menu", True)
+    }
     placed: set[str] = set()
     groups: list[dict[str, Any]] = []
     for grp in manifest.get("groups", []):
-        cmds = [cid for cid in grp["commands"] if cid in exposed_ids]
+        cmds = [cid for cid in grp["commands"] if cid in visible_ids]
         if cmds:
             groups.append({**grp, "commands": cmds})
             placed.update(cmds)
-    leftover = [c["id"] for c in manifest["commands"] if c["id"] in exposed_ids and c["id"] not in placed]
+    leftover = [c["id"] for c in manifest["commands"] if c["id"] in visible_ids and c["id"] not in placed]
     if leftover:
         groups.append({"id": "other", "label": "其他", "icon": "dots", "commands": leftover})
     return groups

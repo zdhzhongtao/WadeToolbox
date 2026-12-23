@@ -13,7 +13,7 @@ HUB_SRC = Path(__file__).resolve().parents[1] / "src"
 if str(HUB_SRC) not in sys.path:
     sys.path.insert(0, str(HUB_SRC))
 
-from wadehub.manifest import load_manifest_file, validate_manifest
+from wadehub.manifest import compute_groups_with_fallback, load_manifest_file, validate_manifest
 from wadehub.scaffold import generate_or_merge_manifest
 
 
@@ -55,6 +55,55 @@ class TestRealManifests(unittest.TestCase):
         wf_ids = {w["id"] for w in vj["workflows"]}
         self.assertIn("vault-fix", wf_ids)
         self.assertIn("vault-intake", wf_ids)
+
+    def test_menu_false_and_hide_form_rules(self) -> None:
+        doc = {
+            "schema_version": 1,
+            "id": "demo",
+            "name": "Demo",
+            "package": "demo",
+            "description": "demo",
+            "groups": [{"id": "g", "label": "G", "commands": ["list", "add"]}],
+            "commands": [
+                {
+                    "id": "list",
+                    "argv": ["list"],
+                    "label": "List",
+                    "mode": "read",
+                    "hide_form": True,
+                    "view": "main",
+                    "view_path": "webui/views/main.js",
+                },
+                {
+                    "id": "add",
+                    "argv": ["add"],
+                    "label": "Add",
+                    "mode": "write",
+                    "menu": False,
+                    "confirm": False,
+                    "previewable": False,
+                },
+            ],
+        }
+        norm, errs = validate_manifest(doc)
+        self.assertEqual(errs, [])
+        assert norm is not None
+        groups = compute_groups_with_fallback(norm)
+        self.assertEqual(groups, [{"id": "g", "label": "G", "icon": None, "commands": ["list"]}])
+
+        bad_hide = {
+            "schema_version": 1,
+            "id": "demo",
+            "name": "Demo",
+            "package": "demo",
+            "description": "demo",
+            "commands": [
+                {"id": "w", "argv": ["w"], "label": "W", "mode": "write", "hide_form": True, "confirm": False, "previewable": False},
+            ],
+        }
+        res_bad, errs_bad = validate_manifest(bad_hide)
+        self.assertIsNone(res_bad)
+        self.assertTrue(any("hide_form" in e for e in errs_bad))
 
     def test_manifest_validation_rejections(self) -> None:
         # Ambiguous confirm + previewable with both preview_args and commit_args empty
@@ -158,6 +207,21 @@ class TestRealManifests(unittest.TestCase):
             res4, errs4 = validate_manifest(bad_view, tool_dir=td)
             self.assertIsNone(res4)
             self.assertTrue(any("webui/views/" in e for e in errs4))
+
+        # auto_run only allowed on read commands that declare a view
+        bad_auto = {
+            "schema_version": 1,
+            "id": "demo",
+            "name": "Demo",
+            "package": "demo",
+            "description": "demo",
+            "commands": [
+                {"id": "w", "argv": ["w"], "label": "W", "mode": "write", "auto_run": True},
+            ],
+        }
+        res5, errs5 = validate_manifest(bad_auto)
+        self.assertIsNone(res5)
+        self.assertTrue(any("auto_run" in e for e in errs5))
 
 
     def test_manifest_malformed_params_report_errors_without_crashing(self) -> None:

@@ -46,7 +46,7 @@
 
 - 设置页「托盘、全局热键与工具箱联动」可配置 `EnableTrayHotkey`（默认开启）、`WorkIndexCommandPath`、`EdgeIconFusionPath`、`PersonalNoteVaultPath`，并可一键读取 Edge `Local State` 的 Profile 候选。
 - 主窗口常驻托盘：右键「显示主窗口 / 退出」，`Alt+Space` 全局热键呼出；关窗默认隐藏到托盘（关闭该设置后关窗即退出）。
-- 项目编辑对话框「从 Edge 读取…」读取 `%LOCALAPPDATA%\Microsoft\Edge\User Data\Local State` 的 `profile.info_cache`，过滤非法目录名并排序；「EdgeIconFusion」入口为预留跳转按钮。
+- 项目编辑对话框「从 Edge 读取…」读取 `%LOCALAPPDATA%\Microsoft\Edge\User Data\Local State` 的 `profile.info_cache`，过滤非法目录名并排序；主窗口「项目图标（Edge 图标融合）」会启动 `EdgeIconFusion.exe` 并带上项目的 `--profile <目录名>` 预选 Edge Profile（未配置路径时自动在数据目录、桌面 `EdgeIconFusion-*.exe`、PATH 中查找）。
 - 场景模板与 CR 脚手架均在工作区目录内完成，不写业务目录。
 
 ## 快捷键
@@ -65,4 +65,4 @@ dotnet build WadeToolbox.slnx -c Release
 pwsh -File build-to-desktop.ps1 -Tool WorkspaceLauncher
 ```
 
-当前 81 项单元测试通过。
+当前 82 项单元测试通过。

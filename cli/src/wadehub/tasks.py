@@ -9,7 +9,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from .adapter import adapt_result
+from .adapter import adapt_result, format_command_line
 from .artifacts import ArtifactRegistry
 from .audit import AuditLogger, now_iso
 from .config import MAX_QUEUE_SIZE
@@ -247,6 +247,8 @@ class TaskScheduler:
                     "duration_ms": 0,
                     "kind": "text",
                     "data": "任务已在排队阶段取消",
+                    "argv": [],
+                    "command_line": "",
                     "artifacts": [],
                     "available_escalations": [],
                     "stdout_excerpt": "任务已取消",
@@ -326,6 +328,7 @@ class TaskScheduler:
         manifest = record._tool_record["manifest"]
         cmd_def = record._command_def
         raw_artifact_id: str | None = None
+        built_argv: list[str] | None = None
 
         def _on_progress(done: int, total: int, message: str) -> None:
             pct = int(done * 100 / total) if total > 0 else None
@@ -346,6 +349,7 @@ class TaskScheduler:
                 phase=record.phase,
                 escalate=record._escalate,
             )
+            built_argv = argv
             env = build_child_env(record._tool_record["tool_dir"], manifest["src_dir"])
             outcome = run_subprocess(
                 argv=argv,
@@ -388,6 +392,8 @@ class TaskScheduler:
                 "duration_ms": int((time.monotonic() - (record.started_mono or record.created_mono)) * 1000),
                 "kind": "text",
                 "data": str(exc),
+                "argv": [],
+                "command_line": "",
                 "artifacts": [],
                 "available_escalations": [],
                 "stdout_excerpt": str(exc)[:500],
@@ -414,6 +420,7 @@ class TaskScheduler:
             stdout_excerpt=result.get("stdout_excerpt") or "",
             retention_days=int(record._settings.get("audit_retention_days", 90)),
             max_entries=int(record._settings.get("audit_max_entries", 10000)),
+            argv=built_argv,
         )
         self._audit.log_task_event(
             event="finished",

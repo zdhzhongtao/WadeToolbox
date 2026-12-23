@@ -170,6 +170,8 @@ def build_write_plan(
     provider: ProviderSpec | None,
     providers: dict[str, ProviderSpec],
     secret_store: SecretStore,
+    *,
+    secret_override: str | None = None,
 ) -> WritePlan:
     guard_errors = validate_preset(preset, provider)
     if guard_errors:
@@ -208,7 +210,10 @@ def build_write_plan(
         expected_env: dict[str, str | None] = {k: None for k in MANAGED_ENV_KEYS}
     else:
         assert provider.claude_base_url is not None
-        resolved_key, _src = resolve_secret(secret_store, provider.secret_name, provider.env_key)
+        if secret_override:
+            resolved_key = secret_override
+        else:
+            resolved_key, _src = resolve_secret(secret_store, provider.secret_name, provider.env_key)
         if resolved_key:
             token_to_use = resolved_key
             extra_secrets.append(resolved_key)

@@ -1,0 +1,9 @@
+{"type":"mode","mode":"default","sessionId":"cc-sess-0001"}
+{"type":"user","sessionId":"cc-sess-0001","cwd":"C:\\1A.Work\\Carlsberg\\Code\\demo","gitBranch":"main","timestamp":"2026-12-20T01:00:00.000Z","message":{"role":"user","content":"Dataverse 提交失败，报错 Access Denied，CorrelationId 是 12345678-1234-1234-1234-123456789abc"}}
+{"type":"assistant","sessionId":"cc-sess-0001","timestamp":"2026-12-20T01:00:05.000Z","message":{"role":"assistant","model":"deepseek-flash","content":[{"type":"thinking","thinking":"SECRET_THINKING_MARKER_CLAUDE"},{"type":"tool_use","id":"call_1","name":"Bash","input":{"command":"ls"}}]}}
+{"type":"user","sessionId":"cc-sess-0001","timestamp":"2026-12-20T01:00:06.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_1","content":"TOOL_RESULT_MARKER_CLAUDE"}]}}
+{"type":"assistant","sessionId":"cc-sess-0001","timestamp":"2026-12-20T01:00:10.000Z","message":{"role":"assistant","model":"deepseek-flash","content":[{"type":"text","text":"请检查 getUserProfile 权限配置，当前密钥 sk-abcdef1234567890abcdef 需要更换。"}]}}
+{"type":"assistant","isSidechain":true,"sessionId":"cc-sess-0001","timestamp":"2026-12-20T01:00:12.000Z","message":{"role":"assistant","model":"deepseek-flash","content":[{"type":"text","text":"SIDECHAIN_MARKER_CLAUDE"}]}}
+{"type":"user","sessionId":"cc-sess-0001","timestamp":"2026-12-20T01:01:00.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_2","content":"ANOTHER_TOOL_RESULT_ONLY"},{"type":"text","text":"已经加上了 user_role_id，帮我确认一下 Bearer mysecrettoken12345678。"}]}}
+{malformed json line
+{"type":"assistant","sessionId":"cc-sess-0001","timestamp":"2026-12-20T01:01:10.000Z","message":{"role":"assistant","model":"deepseek-flash","content":[{"type":"text","text":"确认完成，GUID 12345678-1234-1234-1234-123456789abc 可以正常提交，password=SuperSecret99 请勿外泄。"}]}}

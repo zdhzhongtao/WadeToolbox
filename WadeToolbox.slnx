@@ -46,14 +46,20 @@
     <Project Path="desktop/AiCliConsoleTray/AiCliConsoleTray.Core/AiCliConsoleTray.Core.csproj" />
     <Project Path="desktop/AiCliConsoleTray/AiCliConsoleTray.Tests/AiCliConsoleTray.Tests.csproj" />
   </Folder>
+  <Folder Name="/10.EdgeIconFusion/">
+    <Project Path="desktop/EdgeIconFusion/EdgeIconFusion.csproj" />
+    <Project Path="desktop/EdgeIconFusion/EdgeIconFusion.Core/EdgeIconFusion.Core.csproj" />
+    <Project Path="desktop/EdgeIconFusion/EdgeIconFusion.Tests/EdgeIconFusion.Tests.csproj" />
+  </Folder>
   <Folder Name="/SolutionItems/">
     <File Path=".gitignore" />
     <File Path="AGENTS.md" />
     <File Path="README.md" />
   </Folder>
   <Folder Name="/SolutionItems/Web/">
-    <File Path="web/package.json" />
     <File Path="web/README.md" />
+    <File Path="web/toolbox/package.json" />
+    <File Path="web/toolbox/README.md" />
   </Folder>
   <Folder Name="/SolutionItems/Cli/">
     <File Path="cli/README.md" />

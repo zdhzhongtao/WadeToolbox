@@ -274,6 +274,47 @@ class SecretStore:
         return vals
 
 
+_TRANSPORT_PREFIX_RE = ("secret=", "api_key=", "api-key=")
+
+
+def strip_secret_transport_prefix(raw: str | None) -> str:
+    """Strip surrounding whitespace and an optional `secret=`/`api_key=` transport prefix."""
+    cleaned = (raw or "").strip()
+    lower = cleaned.lower()
+    for prefix in _TRANSPORT_PREFIX_RE:
+        if lower.startswith(prefix):
+            return cleaned[len(prefix) :].strip()
+    return cleaned
+
+
+def read_user_env_vars() -> dict[str, str]:
+    """Return process env merged with HKCU\\Environment on Windows.
+
+    WadeCliHub strips non-allowlisted env vars when spawning CLI subprocesses, so
+    reading HKCU\\Environment lets `keys discover` still find user-defined API keys.
+    Skipped when `AICLI_HOME` is set so unit tests remain isolated from host registry.
+    """
+    merged = {k: v for k, v in os.environ.items() if v}
+    if sys.platform != "win32" or os.environ.get("AICLI_HOME"):
+        return merged
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Environment") as key:
+            index = 0
+            while True:
+                try:
+                    name, val, _kind = winreg.EnumValue(key, index)
+                except OSError:
+                    break
+                index += 1
+                if isinstance(name, str) and isinstance(val, str) and val.strip():
+                    merged.setdefault(name, val.strip())
+    except Exception:
+        pass
+    return merged
+
+
 def resolve_secret(
     store: SecretStore,
     secret_name: str | None,

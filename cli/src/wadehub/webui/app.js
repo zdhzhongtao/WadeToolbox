@@ -1,6 +1,7 @@
 // Main SPA controller for WadeCliHub (hash routing, search, favorites, tasks, watch banners).
 
 import { apiGet, apiPost, apiPut, bootstrapSession, startPresence } from "./api.js";
+import { buildCommandPreview } from "./command_preview.js";
 import { renderAuditView } from "./components/audit.js";
 import { renderDevShowcase } from "./components/dev_showcase.js";
 import { buildCommandForm } from "./components/form.js";
@@ -8,7 +9,7 @@ import { closeModal, commandConfirmModal, openModal, previewHtmlArtifactModal } 
 import { renderConfigView, renderSettingsView, renderToolsAdminView } from "./components/tools_admin.js";
 import { renderWorkflowWizard } from "./components/workflow.js";
 import { icon } from "./icons.js";
-import { clear, el, modeBadgeMeta, renderExecutionResult, statusBadgeMeta } from "./render.js";
+import { clear, el, modeBadgeMeta, renderArtifacts, renderExecutionResult, renderPendingExecution, statusBadgeMeta } from "./render.js";
 
 const state = {
   tools: [],
@@ -17,11 +18,34 @@ const state = {
   activeTasks: new Map(),
   lastResults: new Map(), // `${tool}:${cmd}` -> ExecutionResult
   pendingPrefill: null,   // { tool, command, params }
+  returnHash: null,       // return target for menu:false sub-page forms
+  activity: [],           // 最近执行活动（实时可视化：点了什么、跑了什么、结果如何）
   sseStatus: "connecting",
   changedTools: new Set(),
   theme: localStorage.getItem("wadehub_theme") || "system",
   serverStopped: false,
 };
+
+function pushActivity(entry) {
+  const rec = {
+    id: `a_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`,
+    ts: new Date().toLocaleTimeString("zh-CN", { hour12: false }),
+    ...entry,
+  };
+  state.activity.unshift(rec);
+  if (state.activity.length > 60) state.activity.length = 60;
+  window.dispatchEvent(new CustomEvent("wadehub:activity"));
+  return rec.id;
+}
+
+function updateActivity(id, patch) {
+  const rec = state.activity.find((x) => x.id === id);
+  if (!rec) return;
+  for (const [k, v] of Object.entries(patch || {})) {
+    if (v !== undefined) rec[k] = v;
+  }
+  window.dispatchEvent(new CustomEvent("wadehub:activity"));
+}
 
 const sidebarEl = () => document.getElementById("sidebar");
 const topbarEl = () => document.getElementById("topbar");
@@ -39,6 +63,12 @@ function applyTheme(theme) {
   } else {
     document.documentElement.setAttribute("data-theme", state.theme);
   }
+  // Keep sandboxed custom views (dashboard etc.) in sync with the active theme
+  document.querySelectorAll("iframe.sandbox-frame").forEach((frame) => {
+    try {
+      frame.contentWindow?.postMessage({ type: "theme", theme: effectiveTheme() }, "*");
+    } catch { /* ignore */ }
+  });
 }
 
 function effectiveTheme() {
@@ -126,13 +156,14 @@ function renderTaskTray() {
             : el("span", { class: "badge badge-neutral", text: "不可取消" }),
         ]),
         el("div", { class: "small muted", text: label }),
+        task.command_line ? el("div", { class: "small muted mono task-cmd", title: task.command_line, text: task.command_line }) : null,
         el("div", { class: "progress-track" }, fill),
       ])
     );
   }
 }
 
-async function pollTaskUntilDone(taskId, tool, cmdDef) {
+async function pollTaskUntilDone(taskId, tool, cmdDef, actId = null) {
   while (true) {
     await new Promise((r) => setTimeout(r, document.hidden ? 2500 : 1000));
     if (state.serverStopped) return null;
@@ -143,25 +174,53 @@ async function pollTaskUntilDone(taskId, tool, cmdDef) {
       if (!["queued", "running"].includes(snap.status)) {
         state.activeTasks.delete(taskId);
         renderTaskTray();
-        if (snap.result) return snap.result;
+        if (snap.result) {
+          if (actId) {
+            updateActivity(actId, {
+              status: snap.result.status,
+              commandLine: snap.result.command_line || snap.command_line,
+              exitCode: snap.result.exit_code,
+              durationMs: snap.result.duration_ms,
+            });
+          }
+          return snap.result;
+        }
+        if (actId) updateActivity(actId, { status: snap.status === "done" ? "ok" : "failed", message: snap.status });
         return null;
       }
     } catch {
+      if (actId) updateActivity(actId, { status: "failed", message: "任务轮询失败" });
       return null;
     }
   }
 }
 
 async function runRequest(tool, cmdDef, { params, phase, confirm = false, escalate = [] }) {
-  const res = await apiPost("/api/run", {
+  const previewLine = buildCommandPreview({ tool, commandDef: cmdDef, params, phase, escalate });
+  const actId = pushActivity({
     tool: tool.id,
     command: cmdDef.id,
-    params,
+    label: cmdDef.label,
     phase,
-    confirm,
-    escalate,
+    status: "running",
+    commandLine: previewLine,
   });
+  let res;
+  try {
+    res = await apiPost("/api/run", {
+      tool: tool.id,
+      command: cmdDef.id,
+      params,
+      phase,
+      confirm,
+      escalate,
+    });
+  } catch (err) {
+    updateActivity(actId, { status: "failed", message: err.message });
+    throw err;
+  }
   if (res.task_id && !res.finished_at) {
+    updateActivity(actId, { status: "running", taskId: res.task_id, commandLine: res.command_line || previewLine });
     state.activeTasks.set(res.task_id, {
       ...res,
       tool: tool.id,
@@ -171,8 +230,15 @@ async function runRequest(tool, cmdDef, { params, phase, confirm = false, escala
     });
     renderTaskTray();
     toast(`后台任务已启动：${tool.name} / ${cmdDef.label}`, "ok");
-    return await pollTaskUntilDone(res.task_id, tool, cmdDef);
+    return await pollTaskUntilDone(res.task_id, tool, cmdDef, actId);
   }
+  updateActivity(actId, {
+    status: res.status,
+    commandLine: res.command_line || previewLine,
+    exitCode: res.exit_code,
+    durationMs: res.duration_ms,
+    taskId: res.task_id,
+  });
   return res;
 }
 
@@ -193,6 +259,7 @@ async function executeCommand(tool, cmdDef, params) {
       }
       const decision = await commandConfirmModal({
         toolName: tool.name,
+        tool,
         commandDef: cmdDef,
         params,
         previewResult: previewRes,
@@ -212,6 +279,7 @@ async function executeCommand(tool, cmdDef, params) {
       if (result && result.status === "failed" && (result.available_escalations || []).length > 0) {
         const retryDecision = await commandConfirmModal({
           toolName: tool.name,
+          tool,
           commandDef: cmdDef,
           params,
           previewResult: result,
@@ -427,8 +495,18 @@ function renderChrome() {
 
   const sseLabel = state.sseStatus === "connected" ? "实时已连接" : (state.sseStatus === "disconnected" ? "连接已断开" : "连接中…");
   const nextTheme = effectiveTheme() === "dark" ? "light" : "dark";
+  const runningCount = state.activity.filter((a) => a.status === "running").length;
   tb.appendChild(
     el("div", { class: "row", style: "margin-left:auto" }, [
+      el("button", {
+        class: "btn btn-sm btn-ghost",
+        title: "查看最近执行活动（点了什么、跑了什么命令、结果如何）",
+        onclick: openActivityModal,
+      }, [
+        icon("play", 14),
+        runningCount > 0 ? `执行活动 · ${runningCount} 运行中` : "执行活动",
+        state.activity.length > 0 ? el("span", { class: "badge badge-neutral", text: String(state.activity.length) }) : null,
+      ]),
       el("button", {
         class: "btn btn-sm btn-ghost",
         title: "刷新工具与审计摘要",
@@ -445,6 +523,55 @@ function renderChrome() {
       ]),
     ])
   );
+}
+
+function openActivityModal() {
+  const list = el("div", { class: "activity-list" });
+  function draw() {
+    clear(list);
+    if (state.activity.length === 0) {
+      list.appendChild(el("div", { class: "callout", text: "本次会话尚未执行任何命令。点击任意命令的“执行/预演并确认”后会在这里实时出现。" }));
+      return;
+    }
+    for (const rec of state.activity) {
+      const sm = rec.status === "running"
+        ? { cls: "badge-info", label: "执行中…" }
+        : statusBadgeMeta(rec.status, null);
+      const meta = [];
+      if (rec.phase === "preview") meta.push("预演");
+      if (rec.exitCode !== undefined && rec.exitCode !== null) meta.push(`退出码 ${rec.exitCode}`);
+      if (rec.durationMs !== undefined && rec.durationMs !== null) meta.push(`${rec.durationMs} ms`);
+      if (rec.message) meta.push(rec.message);
+      list.appendChild(
+        el("div", { class: `activity-item activity-${rec.status || "running"}` }, [
+          el("div", { class: "row-between" }, [
+            el("div", { class: "row" }, [
+              el("span", { class: "badge " + sm.cls, text: sm.label }),
+              el("strong", { text: `${rec.tool} / ${rec.label || rec.command}` }),
+              rec.status === "running" ? el("span", { class: "spinner", "aria-hidden": "true" }) : null,
+            ]),
+            el("span", { class: "small muted mono", text: rec.ts || "" }),
+          ]),
+          el("pre", { class: "pre-box cmd-line", text: rec.commandLine || "(无命令信息)" }),
+          meta.length > 0 ? el("div", { class: "small muted", text: meta.join(" · ") }) : null,
+        ])
+      );
+    }
+  }
+  draw();
+  const onActivity = () => draw();
+  window.addEventListener("wadehub:activity", onActivity);
+  closeModal();
+  const root = document.getElementById("modal-root");
+  const card = el("div", { class: "modal-card modal-wide stack-sm" }, [
+    el("div", { class: "row-between" }, [
+      el("strong", { text: "执行活动（实时）" }),
+      el("button", { class: "btn btn-sm", text: "关闭", onclick: () => { window.removeEventListener("wadehub:activity", onActivity); closeModal(); } }),
+    ]),
+    el("div", { class: "small muted", text: "每条记录显示实际执行的命令行（含参数与 --json 等）、运行状态、退出码与耗时。" }),
+    list,
+  ]);
+  openModal(card, { onClose: () => window.removeEventListener("wadehub:activity", onActivity) });
 }
 
 function renderHomeView() {
@@ -558,7 +685,10 @@ function renderHomeView() {
   return root;
 }
 
+let workspaceRenderSeq = 0;
+
 async function renderToolWorkspace(toolId, commandId) {
+  workspaceRenderSeq += 1;
   const ws = workspaceEl();
   clear(ws);
   let tool;
@@ -623,43 +753,181 @@ async function renderToolWorkspace(toolId, commandId) {
     initialValues = state.pendingPrefill.params || {};
     state.pendingPrefill = null;
   }
+  let lastParams = { ...initialValues };
+  const mySeq = ++workspaceRenderSeq;
+  const alive = () => mySeq === workspaceRenderSeq;
+
+  const isPageView = Boolean(selectedCmd.hide_form && selectedCmd.view && selectedCmd.mode === "read");
+  const isSubPage = selectedCmd.menu === false;
+  const backTarget = state.returnHash || `#/${tool.id}`;
+
+  const clearToolResults = () => {
+    for (const key of Array.from(state.lastResults.keys())) {
+      if (key.startsWith(`${tool.id}:`)) state.lastResults.delete(key);
+    }
+  };
+
+  const handleViewNavigate = (subCmdId, subParams) => {
+    if (!cmdMap.has(subCmdId)) {
+      toast(`未找到目标操作：${subCmdId}`, "danger");
+      return;
+    }
+    state.returnHash = window.location.hash || `#/${tool.id}/${selectedCmd.id}`;
+    state.pendingPrefill = { tool: tool.id, command: subCmdId, params: subParams || {} };
+    navigate(`#/${tool.id}/${subCmdId}`);
+  };
+
+  const showGeneratedArtifactsModal = (title, artifacts) => {
+    const grid = renderArtifacts(artifacts, { onPreviewHtml: previewHtmlArtifactModal });
+    if (!grid) return;
+    openModal(
+      el("div", { class: "modal-card modal-wide stack-sm" }, [
+        el("div", { class: "row-between" }, [
+          el("strong", { text: title || "已生成文件" }),
+          el("button", { class: "btn btn-sm", text: "关闭", onclick: closeModal }),
+        ]),
+        grid,
+      ])
+    );
+  };
+
+  let iframeEl = null;
+  function drawResult(res, cmdDef) {
+    if (!alive()) return;
+    clear(resultHost);
+    iframeEl = null;
+    resultHost.appendChild(
+      renderExecutionResult(res, {
+        commandDef: cmdDef,
+        toolId: tool.id,
+        onPreviewHtml: previewHtmlArtifactModal,
+        onRunViewCommand: handleViewRun,
+        onNavigateViewCommand: handleViewNavigate,
+        theme: effectiveTheme(),
+      })
+    );
+    iframeEl = resultHost.querySelector("iframe.sandbox-frame");
+  }
+
+  async function handleViewRun(subCmdId, subParams) {
+    const subCmd = cmdMap.get(subCmdId);
+    if (!subCmd) return null;
+    const safeParams = subParams || {};
+    if (subCmdId === selectedCmd.id) {
+      lastParams = safeParams;
+      clear(resultHost);
+      resultHost.appendChild(renderPendingExecution({ tool, commandDef: selectedCmd, params: safeParams }));
+      try {
+        const fresh = await runRequest(tool, selectedCmd, { params: safeParams, phase: "commit" });
+        if (fresh && fresh.status && alive()) {
+          state.lastResults.set(`${tool.id}:${selectedCmd.id}`, fresh);
+          drawResult(fresh, selectedCmd);
+          return fresh;
+        }
+      } catch (err) {
+        toast(`执行失败：${err.message}`, "danger");
+      }
+      if (alive()) clear(resultHost);
+      return null;
+    }
+    clear(resultHost);
+    resultHost.appendChild(renderPendingExecution({ tool, commandDef: subCmd, params: safeParams }));
+    const subRes = await executeCommand(tool, subCmd, safeParams);
+    if (!alive()) return subRes;
+    if (!subRes) {
+      clear(resultHost);
+      return null;
+    }
+    // 取消确认（仅返回预演结果）时恢复视图数据，不打断当前面板
+    if (subRes.status_badge === "preview") {
+      const prevView = state.lastResults.get(`${tool.id}:${selectedCmd.id}`);
+      if (prevView) drawResult(prevView, selectedCmd);
+      else clear(resultHost);
+      return subRes;
+    }
+    const okLike = subRes.status === "ok" || subRes.status === "warning";
+    if (okLike && (subCmd.mode === "write" || subCmd.mode === "danger")) {
+      clearToolResults();
+    }
+    if (okLike && selectedCmd.mode === "read" && selectedCmd.view) {
+      if (Array.isArray(subRes.artifacts) && subRes.artifacts.length > 0) {
+        const prevView = state.lastResults.get(`${tool.id}:${selectedCmd.id}`);
+        if (prevView) drawResult(prevView, selectedCmd);
+        else clear(resultHost);
+        showGeneratedArtifactsModal(`${subCmd.label} — 已生成文件`, subRes.artifacts);
+        return subRes;
+      }
+      // 视图内触发动作成功后，重新执行当前只读视图命令以刷新数据（保留仪表盘/面板视图）；
+      // 刷新期间保留原视图（略降不透明度）而不是替换成子命令的 JSON 结果，避免界面闪跳。
+      try {
+        iframeEl?.classList.add("is-refreshing");
+        const fresh = await runRequest(tool, selectedCmd, { params: lastParams, phase: "commit" });
+        if (fresh && fresh.status && alive()) {
+          state.lastResults.set(`${tool.id}:${selectedCmd.id}`, fresh);
+          const msg = subRes?.data?.message || fresh?.data?.message || "";
+          if (msg) toast(msg, okLike ? "ok" : "warn");
+          drawResult(fresh, selectedCmd);
+          return subRes;
+        }
+      } catch { /* 回退为展示子命令结果 */ }
+      if (alive()) iframeEl?.classList.remove("is-refreshing");
+    }
+    drawResult(subRes, subCmd);
+    return subRes;
+  }
+
+  const livePreviewEl = el("div", { class: "live-cmd-preview" });
 
   const drawFormCard = () => {
-    const { form } = buildCommandForm({
+    const { form, collectParams } = buildCommandForm({
       tool,
       commandDef: selectedCmd,
       initialValues,
       onSubmit: async (params) => {
+        lastParams = params;
+        clear(resultHost);
+        resultHost.appendChild(renderPendingExecution({ tool, commandDef: selectedCmd, params }));
         const res = await executeCommand(tool, selectedCmd, params);
+        if (!alive()) return;
         if (res) {
-          clear(resultHost);
-          resultHost.appendChild(
-            renderExecutionResult(res, {
-              commandDef: selectedCmd,
-              toolId: tool.id,
-              onPreviewHtml: previewHtmlArtifactModal,
-              onRunViewCommand: async (subCmdId, subParams) => {
-                const subCmd = cmdMap.get(subCmdId);
-                if (!subCmd) return;
-                const subRes = await executeCommand(tool, subCmd, subParams);
-                if (subRes) {
-                  clear(resultHost);
-                  resultHost.appendChild(
-                    renderExecutionResult(subRes, {
-                      commandDef: subCmd,
-                      toolId: tool.id,
-                      onPreviewHtml: previewHtmlArtifactModal,
-                      theme: effectiveTheme(),
-                    })
-                  );
-                }
-              },
-              theme: effectiveTheme(),
-            })
-          );
+          const okLike = res.status === "ok" || res.status === "warning";
+          if (okLike && isSubPage && (selectedCmd.mode === "write" || selectedCmd.mode === "danger")) {
+            clearToolResults();
+          }
+          drawResult(res, selectedCmd);
+          if (okLike && isSubPage) {
+            resultHost.insertBefore(
+              el("div", { class: "row-between callout", style: "margin-bottom:8px" }, [
+                el("span", { text: res?.data?.message || `${selectedCmd.label} 已完成，列表数据将在返回后自动刷新。` }),
+                el("button", { class: "btn btn-sm btn-primary", text: "← 返回列表", onclick: () => navigate(backTarget) }),
+              ]),
+              resultHost.firstChild
+            );
+          }
         }
       },
     });
+    const refreshPreview = () => {
+      const params = collectParams();
+      const parts = [];
+      if (selectedCmd.confirm && selectedCmd.previewable) {
+        parts.push(el("div", { class: "small muted", text: "将先执行预演命令：" }));
+        parts.push(el("pre", { class: "pre-box cmd-line", text: buildCommandPreview({ tool, commandDef: selectedCmd, params, phase: "preview" }) }));
+        parts.push(el("div", { class: "small muted", text: "确认后将执行提交命令：" }));
+        parts.push(el("pre", { class: "pre-box cmd-line", text: buildCommandPreview({ tool, commandDef: selectedCmd, params, phase: "commit" }) }));
+      } else {
+        parts.push(el("div", { class: "small muted", text: "点击后将执行命令：" }));
+        parts.push(el("pre", { class: "pre-box cmd-line", text: buildCommandPreview({ tool, commandDef: selectedCmd, params, phase: "commit" }) }));
+      }
+      clear(livePreviewEl);
+      livePreviewEl.appendChild(el("details", { class: "collapsible cmd-preview-details" }, [
+        el("summary", { text: "实际命令行预览（随参数实时更新）" }),
+        el("div", { class: "collapsible-body stack-sm" }, parts),
+      ]));
+    };
+    form.addEventListener("input", refreshPreview);
+    form.addEventListener("change", refreshPreview);
+    refreshPreview();
     form.addEventListener("wadehub:reset-form", () => {
       initialValues = {};
       renderToolWorkspace(tool.id, selectedCmd.id);
@@ -671,6 +939,9 @@ async function renderToolWorkspace(toolId, commandId) {
     el("div", { class: "row-between" }, [
       el("div", {}, [
         el("div", { class: "row" }, [
+          isSubPage
+            ? el("button", { class: "btn btn-sm", text: "← 返回", onclick: () => navigate(backTarget) })
+            : null,
           el("h2", { class: "card-title", text: selectedCmd.label }),
           el("span", { class: `badge ${mm.cls}`, text: mm.label }),
           selectedCmd.output === "text" ? el("span", { class: "badge badge-neutral", text: "纯文本" }) : null,
@@ -678,36 +949,56 @@ async function renderToolWorkspace(toolId, commandId) {
         ]),
         el("div", { class: "small muted mono", style: "margin-top:4px", text: `${tool.package} ${selectedCmd.argv.join(" ")}${selectedCmd.description ? " — " + selectedCmd.description : ""}` }),
       ]),
-      el("button", {
-        class: `btn btn-sm btn-star${favStarred ? " starred" : ""}`,
-        title: favStarred ? "取消置顶" : "加入常用置顶",
-        onclick: async () => {
-          await toggleFavorite(tool.id, selectedCmd.id);
-          renderToolWorkspace(tool.id, selectedCmd.id);
-        },
-      }, [icon("star", 14), favStarred ? "已置顶" : "置顶"]),
+      !isSubPage
+        ? el("button", {
+            class: `btn btn-sm btn-star${favStarred ? " starred" : ""}`,
+            title: favStarred ? "取消置顶" : "加入常用置顶",
+            onclick: async () => {
+              await toggleFavorite(tool.id, selectedCmd.id);
+              renderToolWorkspace(tool.id, selectedCmd.id);
+            },
+          }, [icon("star", 14), favStarred ? "已置顶" : "置顶"])
+        : null,
     ]),
     tool.disabled ? el("div", { class: "callout callout-warn", text: "当前工具已被禁用，无法执行命令。" }) : null,
     selectedCmd.mode === "unverified" ? el("div", { class: "callout callout-warn", text: "此命令为 scaffold 生成的待标注 (unverified) 草稿，需人工审查 manifest 后才可执行。" }) : null,
     drawFormCard(),
+    livePreviewEl,
   ]);
 
-  rightCol.appendChild(formCard);
+  if (!isPageView) {
+    rightCol.appendChild(formCard);
+  }
   const lastRes = state.lastResults.get(`${tool.id}:${selectedCmd.id}`);
   if (lastRes) {
-    resultHost.appendChild(
-      renderExecutionResult(lastRes, {
-        commandDef: selectedCmd,
-        toolId: tool.id,
-        onPreviewHtml: previewHtmlArtifactModal,
-        theme: effectiveTheme(),
-      })
-    );
+    drawResult(lastRes, selectedCmd);
   }
   rightCol.appendChild(resultHost);
 
   ws.appendChild(header);
   ws.appendChild(el("div", { class: "tool-layout" }, [cmdListCard, rightCol]));
+
+  // auto_run view commands (e.g. dashboard) load their data automatically on first open
+  if (selectedCmd.auto_run && selectedCmd.view && selectedCmd.mode === "read" && !lastRes) {
+    if (tool.disabled || selectedCmd.mode === "unverified") return;
+    clear(resultHost);
+    resultHost.appendChild(renderPendingExecution({ tool, commandDef: selectedCmd, params: lastParams }));
+    try {
+      const res = await runRequest(tool, selectedCmd, { params: lastParams, phase: "commit" });
+      if (res && res.status && alive()) {
+        state.lastResults.set(`${tool.id}:${selectedCmd.id}`, res);
+        drawResult(res, selectedCmd);
+        renderChrome();
+      } else if (alive()) {
+        clear(resultHost);
+      }
+    } catch (err) {
+      if (alive()) {
+        clear(resultHost);
+        resultHost.appendChild(el("div", { class: "callout callout-danger", text: `加载视图失败：${err.message}` }));
+      }
+    }
+  }
 }
 
 async function renderRoute() {
@@ -835,6 +1126,9 @@ async function init() {
   });
 
   window.addEventListener("hashchange", renderRoute);
+  window.addEventListener("wadehub:activity", () => {
+    if (!state.serverStopped) renderChrome();
+  });
   window.addEventListener("keydown", (evt) => {
     if ((evt.ctrlKey || evt.metaKey) && evt.key.toLowerCase() === "k") {
       evt.preventDefault();

@@ -113,7 +113,7 @@ namespace WorkspaceLauncher.Views
         {
             var dlg = new OpenFileDialog
             {
-                Title = "选择 EdgeIconFusion 可执行文件（预留）",
+                Title = "选择 EdgeIconFusion.exe（Edge 图标融合）",
                 Filter = "可执行程序 (*.exe)|*.exe|所有文件 (*.*)|*.*"
             };
             if (dlg.ShowDialog(this) == true) EdgeIconFusionPathBox.Text = dlg.FileName;

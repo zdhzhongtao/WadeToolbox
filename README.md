@@ -4,9 +4,9 @@ Wade 个人本地效率工具箱（统一单 Git 仓库管理，按技术栈分�
 
 ## 目录架构
 
-- `desktop/<Tool>/`：.NET 10 + WPF 本地桌面工具（9 个），统一挂入 `WadeToolbox.slnx` 与 `build-to-desktop.ps1`
+- `desktop/<Tool>/`：.NET 10 + WPF 本地桌面工具（10 个），统一挂入 `WadeToolbox.slnx` 与 `build-to-desktop.ps1`
 - `cli/`：Python 3.13 零第三方依赖 CLI 统一框架（本地回环 Web 控制台）；其 `tools/<Tool>/` 为各独立命令行工具（3 个，后续新 CLI 工具均落此处，每个工具目录自带 `web_manifest.json`）
-- `web/`：Vite + 原生 TypeScript 纯前端工具箱（34 工具）
+- `web/`：Vite + TypeScript 纯前端站点集合（每个站点一个独立目录，自带 `package.json` / 构建脚本 / `README.md`；当前 2 个：`web/toolbox/`、`web/knowviz/`）
 
 > **独立维护原则**：每个工具目录完全自包含（自带源码、单测、`README.md` 与运行入口）。后续优化单个工具时，**直接进入对应工具子目录即可独立开发、运行与测试**，无需操作整个仓库。
 
@@ -25,6 +25,7 @@ Wade 个人本地效率工具箱（统一单 Git 仓库管理，按技术栈分�
 | 技术交付文档工厂 | [desktop/DocForge](desktop/DocForge/README.md) | WPF + CLI + WebView2 |
 | 本地大数据表 SQL 快查器 | [desktop/DuckLens](desktop/DuckLens/README.md) | WPF + DuckDB |
 | AI CLI 快切面板 | [desktop/AiCliConsoleTray](desktop/AiCliConsoleTray/README.md) | WPF + 托盘（调用 `cli/tools/AiCliConsole`） |
+| Edge 图标融合 | [desktop/EdgeIconFusion](desktop/EdgeIconFusion/README.md) | WPF + SkiaSharp/Svg.Skia（任意图标 → Edge Profile.ico） |
 
 ### 2. 本地 CLI 框架与工具（`cli/` · Python 3.13 零依赖）
 
@@ -35,11 +36,14 @@ Wade 个人本地效率工具箱（统一单 Git 仓库管理，按技术栈分�
 | Obsidian 笔记库管家 | [cli/tools/VaultJanitor](cli/tools/VaultJanitor/README.md) | `vault-janitor.cmd` | PersonalNote 只读体检、离线报告、可回滚修复与收件箱归档入库 |
 | 工作目录全局检索 | [cli/tools/WorkIndex](cli/tools/WorkIndex/README.md) | `wi.cmd` | C:\1A.Work 与 PersonalNote SQLite FTS5 全文秒搜，直达 MdViewer / Obsidian |
 
-### 3. 纯前端离线工具箱（`web/` · Vite + TS）
+### 3. 纯前端站点（`web/<site>/` · Vite + TS）
 
-| 工具 | 目录 | 形态 |
+| 站点 | 目录 | 形态 |
 | --- | --- | --- |
-| WadeToolbox Web | [web](web/README.md) | Vite + TS（34 工具） |
+| WadeToolbox Web（开发者工具箱） | [web/toolbox](web/toolbox/README.md) | Vite + TS（34 工具） |
+| KnowViz 知识可视化（交互式知识点） | [web/knowviz](web/knowviz/README.md) | Vite + React + TS SPA + PWA（HashRouter） |
+
+> 新增站点：在 `web/` 下新建 `<Site>/` 独立目录（自带 `package.json`、`src/`、`README.md`），互不依赖。
 
 ## 约束
 
@@ -58,6 +62,7 @@ pwsh -File build-to-desktop.ps1
 # 单独维护某一个 WPF 工具（直接进入其目录即可）
 dotnet test desktop/WorkspaceLauncher/WorkspaceLauncher.Tests/WorkspaceLauncher.Tests.csproj -c Release
 dotnet test desktop/AiCliConsoleTray/AiCliConsoleTray.Tests/AiCliConsoleTray.Tests.csproj -c Release
+dotnet test desktop/EdgeIconFusion/EdgeIconFusion.Tests/EdgeIconFusion.Tests.csproj -c Release
 
 # 单独维护某一个 Python CLI 框架/工具（直接进入对应 WadeCliHub 子目录即可）
 python -m unittest discover -s cli/tests -v
@@ -67,6 +72,12 @@ python -m unittest discover -s cli/tools/WorkIndex/tests -v
 
 # MdViewer 前端页测 & Web 工具箱校验
 npm test --prefix desktop/MdViewer/PageTests
-npm run typecheck --prefix web
-npm run check --prefix web
+npm run typecheck --prefix web/toolbox
+npm run check --prefix web/toolbox
+
+# KnowViz 知识可视化（web/knowviz）
+npm run fetch:embeds --prefix web/knowviz   # 按需拉取 PhET 单文件并校验 SHA256（不入库）
+npm run check --prefix web/knowviz          # tsc --noEmit + 内容/许可/隔离检查
+npm test --prefix web/knowviz               # Vitest 模型单测
+npm run build --prefix web/knowviz          # 生成搜索索引并打包
 ```

@@ -1,44 +1,74 @@
 # AI CLI 控制台（`aicli`）
 
-纯 Python 3.13 标准库实现的统一命令行控制台，用于管理 **Claude Code**、**Codex** 与 **Kimi Code** 的模型预设、DPAPI 加密密钥、防误扣费护栏、端点探活、本地 token 用量账本与离线 HTML 报告。
+纯 Python 3.13 标准库实现的 Agent 控制台，按 **Agent 工具**（**Claude Code**、**Codex CLI**、**Kimi Code**、**Gemini CLI**、**OpenCode**）集中管理 API Key 自动发现与切换、模型自动同步/添加与快切、本地 Token 用量统计与离线报表。
 
 - **零第三方 pip 依赖**（仅用 `tomllib`、`sqlite3`、`ctypes`、`urllib.request`、`difflib` 等标准库）。
+- **可扩展 Agent 注册表**：所有工具在 `src/aicli/specs/__init__.py` 中通过 `AGENT_SPECS` + `_ADAPTERS` 注册，后续新增 Agent 只需添加一个适配器与元数据定义。
 - **与旧切换脚本双轨并存**：不修改、不删除 `switch_cc_model.ps1` / `switch_codex_model.ps1` / `switch_kimi_model.bat`。
-- **密钥与隐私边界**：终端、diff 预览、日志、报告与测试夹具中永不输出明文 API Key（统一掩码仅保留末 4 位）；用量解析只提取时间、会话、项目 cwd、模型与 token 计数，绝不读取/存储提示词或回复正文。
+- **密钥与隐私边界**：API Key 统一以 Windows DPAPI 加密存储在 `%APPDATA%\AiCliConsole\secrets.dat`；终端、diff 预览、日志、报告与审计中永不输出明文 API Key（统一掩码仅保留末 4 位）；WebUI 密码框提交以 `secret=` 前缀传输，自动触发脱敏。用量解析只提取时间、会话、项目 cwd、模型与 token 计数，绝不读取/存储提示词或回复正文。
 
-## 快速开始
+## WebUI 主工作台（6 项精简侧栏 + 标准列表 → 表单跳转）
 
-在 `C:\1A.Work\Tool.Code\WadeToolbox\cli\tools\AiCliConsole` 下直接运行 `.\aicli.cmd`（也可将该目录加入用户 `PATH`）：
+打开 WadeCliHub 的「AI CLI 控制台」后，左侧菜单保留 **2 组 6 项**：
+
+1. **Agent 工作台**（默认首页）：按 Agent 卡片快速切换模型/Key、顶栏「基准配置同步」以任意 Agent 为准覆盖其他支持工具、一键重置回官方默认登录账号；未配置 Agent 折叠收纳。
+2. **Key 档案**（列表页）：筛选/搜索全部 Key 档案，行内切换/启停/删除，点击「+ 新增 Key」或「编辑」跳转到表单页（密码框录入，提交后自动脱敏并 DPAPI 加密，可一键「← 返回」）。
+3. **模型管理**（列表页）：按 Agent 浏览全部模型预设，行内一键切换或移除自定义模型，顶部支持「+ 添加模型」跳转表单及「自动同步模型」。
+4. **用量与报表**：近 7/14/30/90 天 KPI、每日 Token 柱状图与构成分析，支持弹窗预览/下载生成的 **HTML 报表** / **CSV 报表**，并可跳转「配置单价」。
+5. **会话检索**（独立 `chat.db`）：按需建立 Claude Code / Codex / Kimi Code 本地会话全文索引（FTS5），支持中英文检索、筛选、展开轮次完整问答、导出 Markdown 及终端恢复会话。
+6. **环境体检**（维护组）：配置可解析性、护栏、备份、凭据到期与日志健康检查。
+
+## 快速开始（CLI）
+
+在 `C:\1A.Work\Tool.Code\WadeToolbox\cli\tools\AiCliConsole` 下直接运行 `.\aicli.cmd`：
 
 ```powershell
-# 查看三个 CLI 当前状态（密钥仅显示末 4 位）
+# 自动扫描各 Agent 配置、环境变量与旧脚本，发现并导入 Key 档案
+.\aicli.cmd keys discover --dry-run
+.\aicli.cmd keys discover --yes
+
+# 自动拉取各提供方 /models 列表，为新发现的对话模型生成预设写入 config.toml
+.\aicli.cmd models-sync --apply --dry-run
+.\aicli.cmd models-sync --apply --yes
+.\aicli.cmd models-sync --tool claude --apply --yes
+
+# 手动添加 / 移除自定义模型预设
+.\aicli.cmd models add --tool claude --provider deepseek --model deepseek-chat
+.\aicli.cmd models remove --tool claude --name deepseek-deepseek-chat --yes
+
+# 新增 Key 档案（--id / --preset 可留空自动生成；也支持 --from-env / --stdin / --api-key）
+.\aicli.cmd keys add --tool claude --provider deepseek --alias "DeepSeek 主号" --from-env DEEPSEEK_API_KEY
+
+# 以某个 Agent 当前配置为准，同步覆盖其他支持的 Agent（默认 claude）
+.\aicli.cmd sync-from claude --dry-run
+.\aicli.cmd sync-from claude --yes
+.\aicli.cmd sync-from kimi --yes
+.\aicli.cmd sync-from claude --include-unconfigured --yes
+
+# 一键重置单个或全部已配置 Agent 回官方默认登录账号（自动备份，保留无关设置）
+.\aicli.cmd reset codex --dry-run
+.\aicli.cmd reset codex --yes
+.\aicli.cmd reset --all --dry-run
+.\aicli.cmd reset --all --yes
+
+# 查看全部 Agent 状态（密钥仅显示末 4 位）
 .\aicli.cmd status
 
 # 列出并校验所有提供方与预设（含防误扣费与 1M 上下文护栏）
 .\aicli.cmd providers --check
 
-# 健康体检（配置可解析性、护栏、与旧脚本模型清单差异、备份与日志目录）
+# 健康体检（配置可解析性、护栏、备份与日志目录）
 .\aicli.cmd doctor
 
-# 增量解析本地日志并汇总 token 用量
+# 增量解析本地日志并汇总 token 用量（Claude / Codex / Kimi）
 .\aicli.cmd usage --by tool
 .\aicli.cmd usage --by model --from 2026-12-01 --to 2026-12-31
 .\aicli.cmd usage --by project
 .\aicli.cmd usage --by day
 
-# 生成自包含离线 HTML 报告（不联网、不含密钥与对话内容）
+# 生成自包含离线 HTML 报告 / 导出 CSV 报表
 .\aicli.cmd report --no-open
-
-# 导出用量明细 / 汇总 CSV（UTF-8 BOM，写入 reports 目录）
-.\aicli.cmd export usage --json
-.\aicli.cmd export usage --by model --from 2026-12-01 --to 2026-12-31
-
-# 拉取各提供方 /models 与本地预设目录比对（下线/改名/新增）
-.\aicli.cmd models-sync --json
-
-# 凭据到期登记（仅元数据）与提醒
-.\aicli.cmd creds-health list
-.\aicli.cmd creds-health add --id carlsberg-ado --kind ado_pat --expires 2027-01-15 --label "嘉士伯 ADO PAT"
+.\aicli.cmd export usage --by detail --json
 ```
 
 ## 安全切换与回滚
@@ -129,6 +159,46 @@
 - 修改 `[projects]` 前缀映射后，下次 `sync` 会重算缓存事件的 `project` 列（无需重建库）。
 - 成本为本地估算值，不代表服务商真实账单（Coding Plan 包月额度、阶梯折扣或调价请以官方账单为准）。
 
+## 多 Key 档案（别名 / 一键切换 / 健康自动切换）
+
+多个 API Key 可登记为带**别名**的 Key 档案（`%APPDATA%\AiCliConsole\keys.json`），每个档案的密钥值单独加密存放在 DPAPI 密钥库的 `key:<id>` 项中；终端、JSON 输出与审计日志只显示末 4 位掩码。
+
+```powershell
+# 从旧切换脚本（switch_cc_model.ps1 / switch_codex_model.ps1 / switch_kimi_model.bat）与当前 CLI 配置导入 Key 档案
+.\aicli.cmd keys import-legacy --dry-run
+.\aicli.cmd keys import-legacy --yes
+
+# 列出档案（别名、提供方、预设、密钥末4位、当前使用状态）
+.\aicli.cmd keys list
+.\aicli.cmd keys list --json
+
+# 新增档案并安全录入密钥（明文不接受命令行参数，可交互 getpass / --from-env / --stdin）
+.\aicli.cmd keys add --id ant-tp --alias "蚂蚁预付" --tool claude --provider antdigital --preset ant-ds41f-1214
+.\aicli.cmd keys set-secret ant-tp
+.\aicli.cmd keys set-secret ant-tp --from-env MY_ANT_KEY
+
+# 修改别名 / 优先级 / 启停；删除档案（同时删除 DPAPI 密钥，不改 CLI 配置）
+.\aicli.cmd keys update ant-tp --alias "蚂蚁 Token Plan" --priority 10
+.\aicli.cmd keys update ant-tp --disable
+.\aicli.cmd keys delete ant-tp --yes
+
+# 一键切换（先预演脱敏 diff，--yes 落盘；自动备份、回读校验、失败回滚）
+.\aicli.cmd keys use ant-tp --dry-run
+.\aicli.cmd keys use ant-tp --yes
+# 目标 Key 探测不健康时自动回退到同工具下一个健康档案
+.\aicli.cmd keys use ant-tp --auto-fallback --yes
+
+# 健康探测并自动切换：探测已启用档案，当前 Key 不健康时切到优先级最高的健康档案
+.\aicli.cmd keys auto-switch --dry-run
+.\aicli.cmd keys auto-switch --yes
+.\aicli.cmd keys auto-switch --tool claude --yes --json
+```
+
+- 健康探测复用 `GET /models`（只探活，不发对话）：鉴权通过即视为健康（402/429/401/403/连接失败视为不健康）；模型名未出现在 `/models` 列表仅作 `model_not_listed` 提示（各网关常用带日期/别名的模型 ID，命名漂移交给 `models-sync` 处理）。探测结果写入 `keys.json` 的候选列表。
+- 在 WadeCliHub 的「AI CLI 控制台 → 总览仪表盘」视图中，每个 Key 档案卡片支持**一键切换**（先弹预演 diff 再确认）、**改别名**、**启用/停用**，顶部提供「健康探测并自动切换」按钮与近 7/14/30/90 天每日 Token 柱状图。
+- `aicli overview [--days N] [--no-sync] [--json]` 汇总三工具状态、Key 档案与按日 Token 用量，供仪表盘视图使用。
+- 内置提供方新增 `antdigital`（蚂蚁数科 DTMaaS，`https://maas-api.antdigital.com`，原生 1M 模型 ID 不带 `[1m]` 后缀，使用 `CLAUDE_CODE_AUTO_COMPACT_WINDOW=1000000`），并新增预设 `ant-ds41f-1214` / `ant-ds41f-1017` / `ant-ds-pro-0813`。
+
 ## 用量 CSV 导出（F-11）
 
 `aicli export usage` 把 SQLite 缓存导出为带 UTF-8 BOM 的 CSV，默认写入 `reports\usage-detail-<时间戳>.csv`（`--out` 可指定其它路径），写临时文件后原子替换。
@@ -171,15 +241,53 @@
 - `run` 先执行登记的续期命令，再以 `GIT_TERMINAL_PROMPT=0` 运行 `git ls-remote --exit-code ... HEAD` 校验访问；命令输出会脱敏并截断，不回显密钥。
 - **WPF 托盘提醒**：[desktop/AiCliConsoleTray](../../../desktop/AiCliConsoleTray/README.md) 会读取本命令的到期项，在托盘气泡与面板顶部提醒，并支持一键切模型。
 
+## AI 会话历史检索（`aicli chat` / 短入口 `cs.cmd`）
+
+同级提供薄包装短入口 `cs.cmd`，直接透传 `aicli chat %*`：
+
+```powershell
+# 增量索引 / 全量重建（仅主动执行时才读取对话正文建库）
+.\aicli.cmd chat index
+.\cs.cmd index --full
+
+# 全文检索（支持多词 AND、引号短语、-排除词）
+.\cs.cmd search 报错 "Access Denied" -测试 --tool claude --project Carlsberg
+
+# 查看会话概要或指定轮次完整问答（--full 不截断）
+.\cs.cmd show <session-id>:2 --full
+
+# 从最近一次搜索结果序号恢复原会话（优先切入 sessions.cwd；不可用时回退打开源文件/目录）
+.\cs.cmd open 1
+
+# 导出单会话为脱敏 Markdown（默认写入 reports\chat-*.md）
+.\cs.cmd export <session-id>
+
+# 列出会话 / 查看索引统计 / 查看失败跳过记录
+.\cs.cmd sessions --limit 20
+.\cs.cmd stats
+.\cs.cmd failures
+```
+
+**分库与隐私红线**：
+- `usage.db` 保持 100% 纯 token 元数据，**绝不写入任何对话正文**；
+- 会话全文索引独立存储在 `%LOCALAPPDATA%\AiCliConsole\chat.db`（WAL + FTS5），仅本机保存，切勿复制到网盘、邮件或共享目录，删除后可随时重建；
+- `aicli.chat` 不导入、不读取 `secrets.py` / `secrets.dat` / `keys.json` / `creds.json` / `usage.store`；
+- 对话正文使用独立脱敏器 `src\aicli\chat\redact.py`：掩码 `sk-...`、`Bearer ...`、`password=`、`api_key=`、`client_secret=`、`ANTHROPIC_AUTH_TOKEN=` 等常见敏感值，**保留普通 UUID/GUID**（不调用 `format.redact_text`）；
+- 可在 `%APPDATA%\AiCliConsole\config.toml` 的可选 `[chat]` 段配置 `mask_sensitive`、`max_message_chars`、`max_file_mb`、`exclude_projects`、`exclude_dirs`、`exclude_keywords` 及 `[chat.open_commands]`。
+
 ## 运行时数据落点
 
 | 路径 | 用途 |
 | --- | --- |
-| `%APPDATA%\AiCliConsole\config.toml` | 用户自定义提供方/预设覆盖、项目前缀映射、价格表 |
-| `%APPDATA%\AiCliConsole\secrets.dat` | DPAPI 加密的密钥库（当前用户范围） |
+| `%APPDATA%\AiCliConsole\config.toml` | 用户自定义提供方/预设覆盖、项目前缀映射、价格表、可选 `[chat]` 配置 |
+| `%APPDATA%\AiCliConsole\secrets.dat` | DPAPI 加密的密钥库（当前用户范围；Key 档案密钥为 `key:<id>` 项） |
+| `%APPDATA%\AiCliConsole\keys.json` | Key 档案元数据（别名、工具、提供方、预设、优先级、最近探测结果；不含明文密钥） |
 | `%APPDATA%\AiCliConsole\creds.json` | 凭据到期登记元数据（不含密钥、到期前提醒） |
-| `%LOCALAPPDATA%\AiCliConsole\usage.db` | SQLite 用量缓存与增量读取偏移状态 |
-| `%LOCALAPPDATA%\AiCliConsole\reports\` | 自包含离线 HTML 报告 |
+| `%LOCALAPPDATA%\AiCliConsole\usage.db` | SQLite 用量缓存与增量读取偏移状态（纯元数据，无正文） |
+| `%LOCALAPPDATA%\AiCliConsole\chat.db` | 独立会话全文索引库（SQLite WAL + FTS5，按需建库，可删重建） |
+| `%LOCALAPPDATA%\AiCliConsole\chat_last.json` | 最近一次会话检索结果映射（供 `open <序号>` 使用） |
+| `%LOCALAPPDATA%\AiCliConsole\logs\chat_index.log` | 会话索引日志（仅计数、耗时与失败原因，不含正文） |
+| `%LOCALAPPDATA%\AiCliConsole\reports\` | 自包含离线 HTML 报告 / CSV 报表 / 会话 Markdown 导出 |
 | `%LOCALAPPDATA%\AiCliConsole\backups\<tool>\` | 改前/回滚前备份（每工具保留最近 20 份） |
 | `%LOCALAPPDATA%\AiCliConsole\state.json` | 上次写入的 mtime/size/SHA256 记录（用于外部修改检测） |
 | `%LOCALAPPDATA%\AiCliConsole\history.jsonl` | 脱敏变更审计日志 |
@@ -187,7 +295,7 @@
 ## 防误扣费与上下文护栏
 
 1. 火山方舟 Coding Plan 严格拦截 `/api/v3`（会绕过包月额度按量计费）；Claude Code 要求 `/api/coding`，Codex 与 Kimi Code 要求 `/api/coding/v3`。
-2. Claude Code 1M 上下文预设联动校验 `[1m]` 后缀（主模型、OPUS、SONNET）与 `CLAUDE_CODE_AUTO_COMPACT_WINDOW`（DeepSeek 原生 `786432`，火山 `1000000`）；非 1M 预设自动清理残留窗口变量。
+2. Claude Code 1M 上下文预设联动校验 `[1m]` 后缀（主模型、OPUS、SONNET）与 `CLAUDE_CODE_AUTO_COMPACT_WINDOW`（DeepSeek 原生 `786432`，火山 `1000000`）；非 1M 预设自动清理残留窗口变量。原生 1M 提供方（蚂蚁数科 DTMaaS，`native_1m`）模型 ID 不带 `[1m]` 后缀，但要求压缩窗口为 `1000000`。
 3. 非本地端点拒绝明文 `http://`。
 
 ## 已知边界
@@ -203,4 +311,4 @@
 python -X utf8 -W error::ResourceWarning -m unittest discover -s tests -v
 ```
 
-当前 93 项测试通过（含 CSV 导出、模型目录比对、凭据到期登记与续期校验、status --json 过期凭据契约与回归用例）。
+当前 109 项测试通过（含多 Key 档案/别名/自动切换/旧脚本导入、蚂蚁数科原生 1M 护栏、每日用量总览、CSV 导出、模型目录比对、凭据到期登记与续期校验、status --json 过期凭据契约与回归用例）。

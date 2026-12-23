@@ -20,6 +20,14 @@ from ..toml_edit import set_toml_keys
 from .base import ToolStatus, WritePlan
 
 TOOL_NAME = "codex"
+RESET_ROOT_KEYS = (
+    "model",
+    "model_provider",
+    "preferred_auth_method",
+    "forced_login_method",
+    "model_reasoning_effort",
+    "model_supports_reasoning_summaries",
+)
 
 
 def parse_config(data_bytes: bytes) -> dict[str, Any]:
@@ -106,12 +114,17 @@ def read_status(
 
     guard_errors = validate_endpoint(base_url, tool=TOOL_NAME, provider=ps) if base_url else []
 
+    if not provider_id and not model:
+        provider_display = "官方默认（登录账号）"
+    else:
+        provider_display = provider_id or (ps.display_name if ps else "默认")
+
     return ToolStatus(
         tool=TOOL_NAME,
         config_path=str(config_path),
         exists=True,
         parseable=True,
-        provider=provider_id or (ps.display_name if ps else "默认"),
+        provider=provider_display,
         base_url=base_url,
         primary_model=model or "-",
         secondary_model=wire_api or "-",
@@ -175,21 +188,77 @@ def build_write_plan(
     provider: ProviderSpec | None,
     providers: dict[str, ProviderSpec],
     secret_store: SecretStore,
+    *,
+    secret_override: str | None = None,
 ) -> WritePlan:
     guard_errors = validate_preset(preset, provider)
     if guard_errors:
         raise ValueError("；".join(guard_errors))
-    assert provider is not None
-    assert provider.codex_base_url is not None
 
     original_bytes: bytes | None = None
+    has_bom = False
     if config_path.exists():
         original_bytes = config_path.read_bytes()
-        original_text = original_bytes.decode("utf-8")
+        has_bom = original_bytes.startswith(b"\xef\xbb\xbf")
+        original_text = original_bytes.decode("utf-8-sig")
         current_data = parse_config(original_bytes)
     else:
         original_text = ""
         current_data = {}
+
+    # Collect existing bearer tokens for redaction defense-in-depth
+    extra_secrets: list[str] = []
+    mp = current_data.get("model_providers")
+    if isinstance(mp, dict):
+        for blk in mp.values():
+            if isinstance(blk, dict) and isinstance(blk.get("experimental_bearer_token"), str) and blk["experimental_bearer_token"]:
+                extra_secrets.append(blk["experimental_bearer_token"])
+
+    if preset.clear_env:
+        to_remove = [k for k in RESET_ROOT_KEYS if k in current_data]
+        had_override = bool(current_data.get("model_provider") or current_data.get("model") or to_remove)
+        updated_text = set_toml_keys(original_text, (), {}, remove_keys=to_remove) if to_remove else original_text
+        new_bytes = (b"\xef\xbb\xbf" if has_bom else b"") + updated_text.encode("utf-8")
+        preserved_tables = {k: v for k, v in current_data.items() if k not in RESET_ROOT_KEYS}
+        secret_status = "cleared" if current_data.get("model_provider") else ("unchanged" if not had_override else "cleared")
+
+        def verify_reset(readback_bytes: bytes) -> list[str]:
+            errs: list[str] = []
+            try:
+                parsed = parse_config(readback_bytes)
+            except Exception as exc:
+                return [f"回读 TOML 解析失败: {exc}"]
+            for rk in RESET_ROOT_KEYS:
+                if rk in parsed:
+                    errs.append(f"回读校验失败: {rk} 应已移除")
+            for k, v in preserved_tables.items():
+                if parsed.get(k) != v:
+                    errs.append(f"回读校验失败: 无关表/键 {k} 被意外修改")
+            return errs
+
+        return WritePlan(
+            tool=TOOL_NAME,
+            preset_name=preset.name,
+            config_path=config_path,
+            original_bytes=original_bytes,
+            new_bytes=new_bytes,
+            old_summary={
+                "provider": str(current_data.get("model_provider") or ""),
+                "model": str(current_data.get("model") or ""),
+                "secret": secret_status,
+            },
+            new_summary={
+                "provider": "official",
+                "model": "",
+                "secret": secret_status,
+            },
+            secret_status=secret_status,
+            extra_secrets=extra_secrets,
+            verify_fn=verify_reset,
+        )
+
+    assert provider is not None
+    assert provider.codex_base_url is not None
 
     target_provider_id = provider.codex_provider_id or provider.id
     # Reuse existing matching provider block if user already defines it (e.g. volcengine-coding-plan vs volcengine)
@@ -202,17 +271,13 @@ def build_write_plan(
         if url_errors:
             raise ValueError("；".join(url_errors))
 
-    resolved_key, _src = resolve_secret(secret_store, provider.secret_name, provider.env_key)
+    if secret_override:
+        resolved_key = secret_override
+    else:
+        resolved_key, _src = resolve_secret(secret_store, provider.secret_name, provider.env_key)
 
-    # Collect existing bearer tokens for redaction defense-in-depth
-    extra_secrets: list[str] = []
     if resolved_key:
         extra_secrets.append(resolved_key)
-    mp = current_data.get("model_providers")
-    if isinstance(mp, dict):
-        for blk in mp.values():
-            if isinstance(blk, dict) and isinstance(blk.get("experimental_bearer_token"), str) and blk["experimental_bearer_token"]:
-                extra_secrets.append(blk["experimental_bearer_token"])
 
     block_updates: dict[str, Any] = {}
     block_remove_keys: list[str] = []
@@ -235,8 +300,11 @@ def build_write_plan(
         if resolved_key and resolved_key != existing_bearer:
             block_updates["experimental_bearer_token"] = resolved_key
             secret_status = "changed"
-    elif existing_env_key and os.environ.get(existing_env_key):
-        # Existing env_key already resolves at runtime; keep the reference untouched.
+        if secret_override and existing_env_key:
+            block_remove_keys.append("env_key")
+    elif not secret_override and existing_env_key and os.environ.get(existing_env_key):
+        # Existing env_key already resolves at runtime; keep the reference untouched
+        # unless an explicit key profile override was requested (`keys use` / `auto-switch`).
         secret_status = "env_ref"
     elif resolved_key:
         # DPAPI key is only readable by this tool; write it where the Codex CLI can read it.
@@ -277,7 +345,7 @@ def build_write_plan(
             remove_keys=block_remove_keys,
         )
 
-    new_bytes = updated_text.encode("utf-8")
+    new_bytes = (b"\xef\xbb\xbf" if has_bom else b"") + updated_text.encode("utf-8")
 
     if not existing_block:
         expected_block = dict(block_updates)

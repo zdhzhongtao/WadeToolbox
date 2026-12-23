@@ -1,5 +1,6 @@
 // Pure DOM builder helpers (text nodes only) and universal ExecutionResult renderer.
 
+import { buildCommandPreview, formatArgv } from "./command_preview.js";
 import { icon } from "./icons.js";
 
 export function el(tag, attrs = {}, children = []) {
@@ -116,6 +117,10 @@ export function renderAnsiText(text) {
 function formatCellValue(v) {
   if (v === null || v === undefined) return "-";
   if (typeof v === "boolean") return v ? "是" : "否";
+  if (typeof v === "number") {
+    if (Number.isFinite(v) && Number.isInteger(v) && Math.abs(v) >= 10000) return v.toLocaleString("en-US");
+    return String(v);
+  }
   if (typeof v === "object") {
     try {
       const s = JSON.stringify(v);
@@ -301,7 +306,51 @@ export function renderArtifacts(artifacts, { onPreviewHtml }) {
   return grid;
 }
 
-export function renderExecutionResult(result, { commandDef = null, toolId = null, onPreviewHtml, onRunViewCommand, theme = "light" } = {}) {
+export function renderPendingExecution({ tool, commandDef, params }) {
+  const phase = commandDef.confirm && commandDef.previewable ? "preview" : "commit";
+  const preview = buildCommandPreview({ tool, commandDef, params, phase });
+  return el("div", { class: "card result-panel pending-panel" }, [
+    el("div", { class: "row" }, [
+      el("span", { class: "spinner", "aria-hidden": "true" }),
+      el("strong", { text: `正在执行：${commandDef.label}` }),
+      el("span", { class: "small muted", text: "命令已提交，等待结果…" }),
+    ]),
+    renderCommandLineBlock(preview, {
+      label: phase === "preview" ? "预计执行命令（预演）" : "预计执行命令",
+      note: "最终以结果中的实际执行命令为准",
+    }),
+  ]);
+}
+
+export function renderCommandLineBlock(cmdLine, { label = "实际执行命令", note = "" } = {}) {
+  if (!cmdLine) return null;
+  const copyBtn = el("button", {
+    class: "btn btn-sm",
+    text: "复制命令",
+    title: "复制实际执行的命令行",
+    onclick: async () => {
+      try {
+        await navigator.clipboard.writeText(cmdLine);
+        copyBtn.textContent = "已复制";
+        setTimeout(() => { copyBtn.textContent = "复制命令"; }, 1500);
+      } catch {
+        copyBtn.textContent = "复制失败";
+      }
+    },
+  });
+  return el("div", { class: "cmd-preview stack-sm" }, [
+    el("div", { class: "row-between" }, [
+      el("div", { class: "row" }, [
+        el("strong", { class: "small", text: label }),
+        note ? el("span", { class: "small muted", text: note }) : null,
+      ]),
+      copyBtn,
+    ]),
+    el("pre", { class: "pre-box cmd-line", text: cmdLine }),
+  ]);
+}
+
+export function renderExecutionResult(result, { commandDef = null, toolId = null, onPreviewHtml, onRunViewCommand, onNavigateViewCommand, theme = "light" } = {}) {
   const card = el("div", { class: "card result-panel" });
   const sm = statusBadgeMeta(result.status, result.status_badge);
 
@@ -315,6 +364,16 @@ export function renderExecutionResult(result, { commandDef = null, toolId = null
   ]);
   const tabs = el("div", { class: "tabs" });
   const content = el("div", { class: "stack-sm" });
+
+  const cmdLine = result.command_line || formatArgv(result.argv || []);
+  const hideCmdLine = Boolean(commandDef?.hide_form && activeTab === "view");
+  const cmdBlock = hideCmdLine ? null : renderCommandLineBlock(cmdLine, {
+    label: result.phase === "preview" ? "实际执行命令（预演）" : "实际执行命令",
+    note: result.task_id ? `任务 ${result.task_id}` : "",
+  });
+  card.appendChild(header);
+  if (cmdBlock) card.appendChild(cmdBlock);
+  card.appendChild(content);
 
   function drawContent() {
     clear(tabs);
@@ -367,7 +426,7 @@ export function renderExecutionResult(result, { commandDef = null, toolId = null
       });
       iframe.addEventListener("load", () => {
         iframe.contentWindow?.postMessage(
-          { type: "render", theme, data: result.data, result },
+          { type: "render", theme, data: result.data, result, command: commandDef.id, view: commandDef.view },
           "*"
         );
       });
@@ -378,8 +437,16 @@ export function renderExecutionResult(result, { commandDef = null, toolId = null
         }
         if (evt.source !== iframe.contentWindow) return;
         const msg = evt.data;
+        if (msg && msg.type === "resize" && Number.isFinite(msg.height)) {
+          iframe.style.height = `${Math.max(320, Math.min(8000, msg.height))}px`;
+          return;
+        }
         if (msg && msg.type === "run" && typeof msg.command === "string") {
           onRunViewCommand?.(msg.command, msg.params || {});
+          return;
+        }
+        if (msg && msg.type === "navigate" && typeof msg.command === "string") {
+          onNavigateViewCommand?.(msg.command, msg.params || {});
         }
       };
       window.addEventListener("message", msgHandler);
@@ -434,8 +501,6 @@ export function renderExecutionResult(result, { commandDef = null, toolId = null
 
   header.appendChild(left);
   header.appendChild(tabs);
-  card.appendChild(header);
-  card.appendChild(content);
   drawContent();
   return card;
 }

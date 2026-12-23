@@ -145,12 +145,12 @@ def run_doctor(paths: AppPaths, *, legacy_scripts: dict[str, Path] | None = None
 
         # Recent backups
         backups = list_backups(paths, tool)
-        # Session log dir readability
+        # Session log dir readability (only for agents with local usage parsers)
         sess_dir = paths.sessions_for(tool)
-        sess_exists = sess_dir.exists()
+        sess_exists = bool(sess_dir and sess_dir.exists())
         sess_files = 0
         sess_readable = False
-        if sess_exists:
+        if sess_dir is not None and sess_exists:
             try:
                 sess_files = sum(1 for _t, _p in discover_log_files(paths, tools=(tool,)))
                 sess_readable = True
@@ -162,7 +162,8 @@ def run_doctor(paths: AppPaths, *, legacy_scripts: dict[str, Path] | None = None
             "legacy_drift": drift,
             "backup_count": len(backups),
             "latest_backup": backups[0].backup_id if backups else None,
-            "sessions_dir": str(sess_dir),
+            "sessions_dir": str(sess_dir) if sess_dir is not None else "",
+            "sessions_supported": sess_dir is not None,
             "sessions_exists": sess_exists,
             "sessions_readable": sess_readable,
             "sessions_file_count": sess_files,
@@ -209,7 +210,9 @@ def run_doctor(paths: AppPaths, *, legacy_scripts: dict[str, Path] | None = None
         issues.append(f"凭据登记表读取失败: {exc}")
     for entry in creds_info["items"]:
         label = f"{entry['label']}（{entry['id']}，{entry['kind_label']}）"
-        if entry["status"] == "expired":
+        if entry["status"] == "invalid":
+            issues.append(f"[凭据登记异常] {label} {entry['message']}")
+        elif entry["status"] == "expired":
             issues.append(f"[凭据过期] {label} 到期于 {entry['expires_on']}，{entry['message']}")
         elif entry["status"] == "expiring":
             warnings.append(f"[凭据即将到期] {label} 到期于 {entry['expires_on']}，{entry['message']}")

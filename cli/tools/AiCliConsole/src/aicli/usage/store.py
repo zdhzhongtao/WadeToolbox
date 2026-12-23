@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from ..paths import AppPaths
+from ..specs import USAGE_TOOLS
 from . import UsageEvent, resolve_project
 from .claude_logs import parse_claude_file
 from .codex_logs import parse_codex_file
@@ -87,7 +88,7 @@ def _file_boundary_hash(path: Path, offset: int, window: int = 512) -> str:
         return hashlib.sha256(fh.read(offset - start)).hexdigest()
 
 
-def discover_log_files(paths: AppPaths, tools: tuple[str, ...] = ("claude", "codex", "kimi")) -> list[tuple[str, Path]]:
+def discover_log_files(paths: AppPaths, tools: tuple[str, ...] = USAGE_TOOLS) -> list[tuple[str, Path]]:
     discovered: list[tuple[str, Path]] = []
     if "claude" in tools and paths.claude_projects.exists():
         for p in sorted(paths.claude_projects.rglob("*.jsonl")):
@@ -150,7 +151,7 @@ class UsageStore:
         self,
         paths: AppPaths,
         *,
-        tools: tuple[str, ...] = ("claude", "codex", "kimi"),
+        tools: tuple[str, ...] = USAGE_TOOLS,
         rebuild: bool = False,
         project_prefixes: Mapping[str, str] | None = None,
     ) -> SyncStats:

@@ -1,0 +1,47 @@
+@import "tailwindcss" source(".");
+@source "../../shared";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg: #f6f8fb;
+  --surface: #ffffff;
+  --surface-2: #eef2f7;
+  --border: #d9e0ea;
+  --text: #14202e;
+  --muted: #52657a;
+  --accent: #0f766e;
+  --accent-soft: #dff3f0;
+}
+
+.dark {
+  --bg: #0b1220;
+  --surface: #111b2e;
+  --surface-2: #18243a;
+  --border: #26364f;
+  --text: #e8eef7;
+  --muted: #9fb0c7;
+  --accent: #2dd4bf;
+  --accent-soft: #12312f;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+}

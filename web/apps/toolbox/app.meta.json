@@ -1,0 +1,12 @@
+{
+  "id": "toolbox",
+  "name": "WadeToolbox · 开发者工具箱",
+  "shortName": "Toolbox",
+  "badge": "W",
+  "accent": "#2563eb",
+  "accentSoft": "#eff4ff",
+  "stack": "TypeScript · 零框架",
+  "order": 1,
+  "description": "34 个纯浏览器本地开发者工具：JSON、格式转换、SQL、JWT、加密、正则、图片、二维码等，支持接力与单文件离线版。",
+  "tags": ["开发者工具", "离线可用", "34 工具"]
+}

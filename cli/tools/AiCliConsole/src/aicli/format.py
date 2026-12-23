@@ -29,6 +29,10 @@ _TOML_ASSIGN_RE = re.compile(
     r'(?P<val>""".*?"""|\'\'\'.*?\'\'\'|"(?:[^"\\]|\\.)*"|\'[^\']*\')',
     re.IGNORECASE | re.DOTALL,
 )
+_ENV_ASSIGN_RE = re.compile(
+    rf'(?P<pre>(?:^|\r?\n|\s|[-+]\s*){_SENSITIVE_KEY_NAME}\s*=\s*)(?P<val>[^\s"\'#]+)',
+    re.IGNORECASE,
+)
 _BEARER_RE = re.compile(r"(Bearer\s+)([A-Za-z0-9_\-\.=+/]{8,})", re.IGNORECASE)
 _SK_LIKE_RE = re.compile(r"\b((?:sk|ark|key)-[A-Za-z0-9_\-]{12,})\b", re.IGNORECASE)
 # Volcengine Ark keys can be bare UUIDs; Zhipu keys look like "<id>.<secret>".
@@ -81,6 +85,10 @@ def redact_text(text: str, extra_secrets: Iterable[str] = ()) -> str:
     out = _BEARER_RE.sub(lambda m: m.group(1) + mask_secret(m.group(2)), out)
     out = _JSON_SECRET_RE.sub(lambda m: f"{m.group(1)}{_mask_token_match(m.group(2))}{m.group(3)}", out)
     out = _TOML_ASSIGN_RE.sub(_mask_toml_match, out)
+    out = _ENV_ASSIGN_RE.sub(
+        lambda m: m.group("pre") + _mask_token_match(m.group("val")),
+        out,
+    )
     out = _UUID_KEY_RE.sub(lambda m: mask_secret(m.group(0)), out)
     out = _ZHIPU_KEY_RE.sub(lambda m: mask_secret(m.group(0)), out)
     out = _SK_LIKE_RE.sub(lambda m: mask_secret(m.group(1)), out)

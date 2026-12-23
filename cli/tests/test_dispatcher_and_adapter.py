@@ -16,7 +16,7 @@ if str(HUB_SRC) not in sys.path:
 
 from wadehub.adapter import adapt_result
 from wadehub.artifacts import ArtifactRegistry
-from wadehub.audit import AuditLogger, mask_params, read_tool_log_tail, redact_text
+from wadehub.audit import AuditLogger, mask_argv, mask_params, read_tool_log_tail, redact_text
 from wadehub.dispatcher import (
     ParamValidationError,
     SubprocessOutcome,
@@ -237,6 +237,52 @@ class TestAdapterAndArtifacts(unittest.TestCase):
             )
             self.assertEqual(res_ch["status"], "warning")
 
+    def test_command_line_in_result_and_audit_is_redacted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            reg = ArtifactRegistry(Path(tmp) / "tmp")
+            outcome = SubprocessOutcome(
+                0,
+                b'{"ok": true}',
+                b"",
+                12,
+                argv=["python", "-m", "demo", "--token", "sk-secret-abcdefghijkl", "--json", "--", "arg with space"],
+            )
+            res = adapt_result(
+                task_id="t8",
+                tool_id="aicli",
+                command_def={"id": "x", "output": "json"},
+                phase="commit",
+                outcome=outcome,
+                artifact_registry=reg,
+                effective_artifact_dirs=[],
+            )
+            self.assertIn("--token", res["command_line"])
+            self.assertNotIn("sk-secret-abcdefghijkl", res["command_line"])
+            self.assertEqual(res["argv"][-1], "arg with space")
+            self.assertIn('"arg with space"', res["command_line"])
+
+            ops = Path(tmp) / "ops.jsonl"
+            logger = AuditLogger(ops, Path(tmp) / "tasks.jsonl")
+            logger.log_operation(
+                tool="aicli",
+                command="x",
+                phase="commit",
+                params={},
+                command_def={"params": []},
+                escalate=[],
+                mode="read",
+                exit_code=0,
+                status="ok",
+                duration_ms=12,
+                artifacts=[],
+                task_id="t8",
+                argv=["python", "-m", "demo", "--token", "sk-secret-abcdefghijkl", "--json"],
+            )
+            q = logger.query_operations(tool="aicli")
+            rec = q["items"][0]
+            self.assertIn("--json", rec["command_line"])
+            self.assertNotIn("sk-secret-abcdefghijkl", json.dumps(rec, ensure_ascii=False))
+
 
 class TestAuditAndRedaction(unittest.TestCase):
     def test_redaction_and_log_tail(self) -> None:
@@ -253,6 +299,12 @@ class TestAuditAndRedaction(unittest.TestCase):
         self.assertEqual(masked["name"], "claude")
         self.assertEqual(masked["api_key"], "<masked>")
         self.assertEqual(masked["custom"], "<masked>")
+
+        cmd_def = {"params": [{"name": "api_key", "flag": "--api-key", "sensitive": True}]}
+        m1 = mask_argv(["python", "-m", "aicli", "keys", "add", "--api-key", "11111111-2222-3333-4444-555555555555"], cmd_def)
+        self.assertEqual(m1[-2:], ["--api-key", "<masked>"])
+        m2 = mask_argv(["python", "-m", "aicli", "--api-key=raw-uuid-or-short"], cmd_def)
+        self.assertEqual(m2[-1], "--api-key=<masked>")
 
         with tempfile.TemporaryDirectory() as tmp:
             ops = Path(tmp) / "ops.jsonl"

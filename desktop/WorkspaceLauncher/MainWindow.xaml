@@ -310,9 +310,9 @@
                                         Style="{StaticResource SmallButton}" Margin="0,0,6,4"
                                         ToolTip="打开 Obsidian 库目录或包含 Note.*.txt 的项目目录"
                                         Click="OpenNoteDirBtn_Click" />
-                                <Button x:Name="EdgeIconFusionBtn" Content="项目图标（EdgeIconFusion · 预留）"
+                                <Button x:Name="EdgeIconFusionBtn" Content="项目图标（Edge 图标融合）"
                                         Style="{StaticResource SmallButton}" Margin="0,0,0,4"
-                                        ToolTip="预留的 EdgeIconFusion 图标生成入口"
+                                        ToolTip="为项目对应的 Edge Profile 生成并替换图标（自动带上项目 Edge Profile 目录名）"
                                         Click="EdgeIconFusionBtn_Click" />
                             </WrapPanel>
                         </StackPanel>

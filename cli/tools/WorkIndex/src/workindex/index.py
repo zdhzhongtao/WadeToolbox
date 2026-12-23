@@ -4,15 +4,25 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
 import sqlite3
+import threading
 import time
 
 from .config import Config, get_db_path, get_log_path
 from .extract import ExtractionError, extract_for_index
-from .scanner import scan_directory
+from .ocr import (
+    OCR_IMAGE_EXTS,
+    UPGRADE_GUIDE,
+    SnapViewError,
+    discover_snapview_exe,
+    ocr_batch,
+    probe_engine,
+)
+from .scanner import CandidateFile, scan_directory
 from .tokenizer import tokenize_to_text
 
 SCHEMA_VERSION = "1"
@@ -56,6 +66,34 @@ CREATE TABLE IF NOT EXISTS failures (
     size INTEGER NOT NULL,
     seen_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS ocr_cache (
+    path TEXT PRIMARY KEY,
+    size INTEGER NOT NULL,
+    mtime_ns INTEGER NOT NULL,
+    width INTEGER NOT NULL DEFAULT 0,
+    height INTEGER NOT NULL DEFAULT 0,
+    lang TEXT NOT NULL DEFAULT '',
+    req_lang TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL,
+    char_count INTEGER NOT NULL DEFAULT 0,
+    line_count INTEGER NOT NULL DEFAULT 0,
+    ocr_at TEXT NOT NULL,
+    engine_key TEXT NOT NULL,
+    error_code TEXT NOT NULL DEFAULT '',
+    error_message TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS ocr_lines (
+    path TEXT NOT NULL REFERENCES ocr_cache(path) ON DELETE CASCADE,
+    line_no INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    x INTEGER NOT NULL DEFAULT 0,
+    y INTEGER NOT NULL DEFAULT 0,
+    w INTEGER NOT NULL DEFAULT 0,
+    h INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (path, line_no)
+);
 """
 
 
@@ -79,6 +117,14 @@ class IndexSummary:
     duration_ms: float
     db_size_bytes: int
     finished_at: str
+    ocr_candidates: int = 0
+    ocr_cache_hits: int = 0
+    ocr_called: int = 0
+    ocr_ok: int = 0
+    ocr_no_text: int = 0
+    ocr_failed: int = 0
+    ocr_engine_version: str = ""
+    ocr_warning: str = ""
 
 
 @dataclass(slots=True)
@@ -165,6 +211,9 @@ def _append_run_log(summary: IndexSummary, log_path: Path) -> None:
             f"deleted={summary.deleted} unchanged={summary.unchanged} "
             f"meta_upd={summary.meta_updated} ignored={summary.skipped_ignored} "
             f"symlinks={summary.skipped_symlinks} "
+            f"ocr_cand={summary.ocr_candidates} ocr_hit={summary.ocr_cache_hits} "
+            f"ocr_called={summary.ocr_called} ocr_ok={summary.ocr_ok} "
+            f"ocr_no_text={summary.ocr_no_text} ocr_failed={summary.ocr_failed} "
             f"failures={summary.failures} duration_ms={summary.duration_ms:.1f} "
             f"db_bytes={summary.db_size_bytes}\n"
         )
@@ -304,14 +353,124 @@ def _under_any_prefix(rel_path: str, prefixes: list[str]) -> bool:
     return False
 
 
+def _preload_ocr_cache(db_path: Path) -> tuple[dict[str, dict[str, object]], dict[str, list[tuple[int, str, int, int, int, int]]]]:
+    """Preload existing ocr_cache + ocr_lines from target DB before a --full rebuild."""
+    cache_map: dict[str, dict[str, object]] = {}
+    lines_map: dict[str, list[tuple[int, str, int, int, int, int]]] = {}
+    if not db_path.is_file():
+        return cache_map, lines_map
+    try:
+        old = sqlite3.connect(str(db_path), timeout=10.0)
+        old.row_factory = sqlite3.Row
+        try:
+            has_cache = old.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ocr_cache'"
+            ).fetchone()
+            if not has_cache:
+                return cache_map, lines_map
+            for r in old.execute("SELECT * FROM ocr_cache").fetchall():
+                cache_map[str(r["path"])] = dict(r)
+            has_lines = old.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ocr_lines'"
+            ).fetchone()
+            if has_lines:
+                for lr in old.execute(
+                    "SELECT path, line_no, text, x, y, w, h FROM ocr_lines ORDER BY path ASC, line_no ASC"
+                ).fetchall():
+                    lines_map.setdefault(str(lr["path"]), []).append(
+                        (int(lr["line_no"]), str(lr["text"]), int(lr["x"]), int(lr["y"]), int(lr["w"]), int(lr["h"]))
+                    )
+        finally:
+            old.close()
+    except sqlite3.Error:
+        return {}, {}
+    return cache_map, lines_map
+
+
+def _upsert_ocr_doc(
+    conn: sqlite3.Connection,
+    cand: CandidateFile,
+    prev: tuple[int, int, int, str, str | None] | None,
+    *,
+    lines: list[tuple[int, str, int, int, int, int]],
+    now_iso: str,
+) -> tuple[bool, bool]:
+    """Insert or update an OCR-sourced image document in docs + docs_fts.
+    Returns (added_flag, updated_flag).
+    """
+    full_text = "\n".join(ln[1] for ln in lines)
+    content_hash = hashlib.sha256(full_text.encode("utf-8")).hexdigest()
+    first_non_empty = next((ln[1].strip() for ln in lines if ln[1].strip()), "")
+    title = first_non_empty[:80] if first_non_empty else None
+    tokens_str = tokenize_to_text(f"{cand.rel_path.rsplit('/', 1)[-1]}\n{full_text}")
+
+    if prev is None:
+        cur = conn.execute(
+            """
+            INSERT INTO docs(
+                path, project, source, ext, size, mtime_ns,
+                content_hash, indexed_at, line_count, title
+            ) VALUES (?, ?, 'ocr', ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                cand.rel_path,
+                cand.project,
+                cand.ext,
+                cand.size,
+                cand.mtime_ns,
+                content_hash,
+                now_iso,
+                len(lines),
+                title,
+            ),
+        )
+        doc_id = int(cur.lastrowid)
+        conn.execute(
+            "INSERT INTO docs_fts(rowid, doc_id, tokens) VALUES (?, ?, ?)",
+            (doc_id, doc_id, tokens_str),
+        )
+        return True, False
+
+    doc_id = prev[0]
+    conn.execute(
+        """
+        UPDATE docs SET
+            project = ?, source = 'ocr', ext = ?, size = ?, mtime_ns = ?,
+            content_hash = ?, indexed_at = ?, line_count = ?, title = ?
+        WHERE id = ?
+        """,
+        (
+            cand.project,
+            cand.ext,
+            cand.size,
+            cand.mtime_ns,
+            content_hash,
+            now_iso,
+            len(lines),
+            title,
+            doc_id,
+        ),
+    )
+    conn.execute("DELETE FROM docs_fts WHERE rowid = ?", (doc_id,))
+    conn.execute(
+        "INSERT INTO docs_fts(rowid, doc_id, tokens) VALUES (?, ?, ?)",
+        (doc_id, doc_id, tokens_str),
+    )
+    return False, True
+
+
 def run_index(
     cfg: Config,
     *,
     full: bool = False,
+    no_ocr: bool = False,
+    retry_no_text: bool = False,
+    ocr_strict: bool = False,
+    cancel_event: threading.Event | None = None,
     db_path: Path | None = None,
     log_path: Path | None = None,
 ) -> IndexSummary:
-    """Scan cfg.root read-only and build/update the SQLite FTS5 index.
+    """Scan cfg.root read-only and build/update the SQLite FTS5 index (including optional image OCR).
 
     --full 先在临时库完整重建，扫描与建库全部成功后再原子替换正式库；
     根目录失效、扫描中断或建库异常都不会破坏既有索引。
@@ -327,6 +486,10 @@ def run_index(
         return _run_index_locked(
             cfg,
             full=full,
+            no_ocr=no_ocr,
+            retry_no_text=retry_no_text,
+            ocr_strict=ocr_strict,
+            cancel_event=cancel_event,
             target_db=target_db,
             target_log=target_log,
             started=started,
@@ -339,12 +502,21 @@ def _run_index_locked(
     cfg: Config,
     *,
     full: bool,
+    no_ocr: bool,
+    retry_no_text: bool,
+    ocr_strict: bool,
+    cancel_event: threading.Event | None,
     target_db: Path,
     target_log: Path,
     started: float,
     now_iso: str,
     batch_size: int,
 ) -> IndexSummary:
+    preloaded_ocr_cache: dict[str, dict[str, object]] = {}
+    preloaded_ocr_lines: dict[str, list[tuple[int, str, int, int, int, int]]] = {}
+    if full and cfg.ocr_enabled and not no_ocr:
+        preloaded_ocr_cache, preloaded_ocr_lines = _preload_ocr_cache(target_db)
+
     temp_db: Path | None = None
     work_db = target_db
     if full:
@@ -357,11 +529,11 @@ def _run_index_locked(
     try:
         conn = open_db(work_db, ensure_schema=True)
         if full:
-            existing: dict[str, tuple[int, int, int, str]] = {}
+            existing: dict[str, tuple[int, int, int, str, str | None]] = {}
         else:
             existing = {
-                row["path"]: (row["id"], row["size"], row["mtime_ns"], row["content_hash"])
-                for row in conn.execute("SELECT id, path, size, mtime_ns, content_hash FROM docs")
+                row["path"]: (row["id"], row["size"], row["mtime_ns"], row["content_hash"], row["source"])
+                for row in conn.execute("SELECT id, path, size, mtime_ns, content_hash, source FROM docs")
             }
 
         # 先扫描（同时校验根目录可访问），扫描成功后才开始写索引数据
@@ -373,6 +545,16 @@ def _run_index_locked(
         unchanged = 0
         meta_updated = 0
         pending_ops = 0
+
+        ocr_candidates_count = len(scan_res.image_candidates) if (cfg.ocr_enabled and not no_ocr) else 0
+        ocr_cache_hits = 0
+        ocr_called = 0
+        ocr_ok = 0
+        ocr_no_text = 0
+        ocr_failed = 0
+        ocr_engine_version = ""
+        ocr_warning = ""
+        preserve_existing_ocr = no_ocr
 
         seen_paths: set[str] = set()
         current_failures: dict[str, tuple[str, int]] = {}
@@ -496,10 +678,272 @@ def _run_index_locked(
             pending_ops += 1
             maybe_commit()
 
+        # --- Image OCR phase (via SnapView.exe ocr >= 0.0.10) ---
+        if cfg.ocr_enabled and not no_ocr and scan_res.image_candidates:
+            exe_path, source_label = discover_snapview_exe(cfg.ocr_snapview_path)
+            engine = None
+            try:
+                if exe_path is None:
+                    raise SnapViewError(
+                        "not_found",
+                        f"未找到 SnapView.exe（已检查 SNAPVIEW_EXE、[ocr].snapview_path、安装目录、stage 与开发构建目录）。{UPGRADE_GUIDE}",
+                    )
+                if not exe_path.is_file():
+                    raise SnapViewError(
+                        "not_found",
+                        f"指定的 SnapView 可执行文件不存在（来源 {source_label}）：{exe_path}。{UPGRADE_GUIDE}",
+                    )
+                engine = probe_engine(
+                    exe_path,
+                    probe_timeout=cfg.ocr_probe_timeout,
+                    skip_version_check=cfg.ocr_skip_version_check,
+                )
+            except SnapViewError as exc:
+                if ocr_strict:
+                    raise
+                ocr_warning = exc.message
+                preserve_existing_ocr = True
+
+            if engine is not None and exe_path is not None:
+                ocr_engine_version = engine.version
+                req_lang = cfg.ocr_lang.strip()
+
+                # Record oversized image failures and drop any stale OCR records for them.
+                for img_fail in scan_res.image_failures:
+                    current_failures[img_fail.rel_path] = (img_fail.reason, img_fail.size)
+                    prev_ov = existing.get(img_fail.rel_path)
+                    if prev_ov is not None and prev_ov[4] == "ocr":
+                        conn.execute("DELETE FROM docs_fts WHERE rowid = ?", (prev_ov[0],))
+                        conn.execute("DELETE FROM docs WHERE id = ?", (prev_ov[0],))
+                        deleted += 1
+                    conn.execute("DELETE FROM ocr_cache WHERE path = ?", (img_fail.rel_path,))
+
+                # Load current OCR cache (from live DB or preloaded --full snapshot).
+                if full:
+                    cache_by_path = preloaded_ocr_cache
+                    lines_by_path = preloaded_ocr_lines
+                else:
+                    cache_by_path = {
+                        str(r["path"]): dict(r)
+                        for r in conn.execute("SELECT * FROM ocr_cache").fetchall()
+                    }
+                    lines_by_path = {}
+                    for lr in conn.execute(
+                        "SELECT path, line_no, text, x, y, w, h FROM ocr_lines ORDER BY path ASC, line_no ASC"
+                    ).fetchall():
+                        lines_by_path.setdefault(str(lr["path"]), []).append(
+                            (int(lr["line_no"]), str(lr["text"]), int(lr["x"]), int(lr["y"]), int(lr["w"]), int(lr["h"]))
+                        )
+
+                pending_ocr: list[CandidateFile] = []
+                pending_by_abs_key: dict[str, CandidateFile] = {}
+                for img_cand in scan_res.image_candidates:
+                    seen_paths.add(img_cand.rel_path)
+                    cached = cache_by_path.get(img_cand.rel_path)
+                    is_hit = (
+                        cached is not None
+                        and int(cached["size"]) == img_cand.size
+                        and int(cached["mtime_ns"]) == img_cand.mtime_ns
+                        and str(cached["req_lang"]) == req_lang
+                        and str(cached["engine_key"]) == engine.engine_key
+                        and (
+                            str(cached["status"]) == "ok"
+                            or (str(cached["status"]) == "no_text" and not retry_no_text)
+                        )
+                    )
+                    if is_hit:
+                        assert cached is not None
+                        ocr_cache_hits += 1
+                        cached_status = str(cached["status"])
+                        if cached_status == "ok":
+                            ocr_ok += 1
+                        else:
+                            ocr_no_text += 1
+
+                        prev_doc = existing.get(img_cand.rel_path)
+                        if full or (cached_status == "ok" and prev_doc is None):
+                            # Restore cache + docs/docs_fts on --full rebuild with zero OCR calls!
+                            conn.execute(
+                                "INSERT OR REPLACE INTO ocr_cache "
+                                "(path, size, mtime_ns, width, height, lang, req_lang, status, "
+                                "char_count, line_count, ocr_at, engine_key, error_code, error_message) "
+                                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                (
+                                    img_cand.rel_path,
+                                    img_cand.size,
+                                    img_cand.mtime_ns,
+                                    int(cached["width"]),
+                                    int(cached["height"]),
+                                    str(cached["lang"]),
+                                    req_lang,
+                                    cached_status,
+                                    int(cached["char_count"]),
+                                    int(cached["line_count"]),
+                                    str(cached["ocr_at"]),
+                                    engine.engine_key,
+                                    str(cached["error_code"]),
+                                    str(cached["error_message"]),
+                                ),
+                            )
+                            conn.execute("DELETE FROM ocr_lines WHERE path = ?", (img_cand.rel_path,))
+                            cached_lines = lines_by_path.get(img_cand.rel_path, [])
+                            if cached_status == "ok" and cached_lines:
+                                conn.executemany(
+                                    "INSERT INTO ocr_lines (path, line_no, text, x, y, w, h) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                                    [(img_cand.rel_path, *ln) for ln in cached_lines],
+                                )
+                                was_add, was_upd = _upsert_ocr_doc(
+                                    conn, img_cand, prev_doc, lines=cached_lines, now_iso=str(cached["ocr_at"])
+                                )
+                                if was_add:
+                                    added += 1
+                                elif was_upd:
+                                    updated += 1
+                            pending_ops += 1
+                            maybe_commit()
+                        else:
+                            unchanged += 1
+                        continue
+
+                    pending_ocr.append(img_cand)
+                    pending_by_abs_key[os.path.normcase(os.path.normpath(img_cand.abs_path))] = img_cand
+
+                # Execute pending OCR in serial batches (single SnapView process per batch).
+                ocr_bs = max(1, int(cfg.ocr_batch_size))
+                for start in range(0, len(pending_ocr), ocr_bs):
+                    if cancel_event is not None and cancel_event.is_set():
+                        break
+                    chunk = pending_ocr[start : start + ocr_bs]
+                    chunk_paths = [c.abs_path for c in chunk]
+                    ocr_called += len(chunk_paths)
+                    res = ocr_batch(
+                        exe_path,
+                        chunk_paths,
+                        lang=req_lang,
+                        max_edge=cfg.ocr_max_edge,
+                        per_image_timeout=cfg.ocr_per_image_timeout,
+                        cancel_event=cancel_event,
+                    )
+                    batch_iso = utc_now_iso()
+                    for succ in res.successes:
+                        c = pending_by_abs_key.get(os.path.normcase(os.path.normpath(succ.path)))
+                        if c is None:
+                            continue
+                        clean_lines = [
+                            (idx, ln.text, ln.x, ln.y, ln.w, ln.h)
+                            for idx, ln in enumerate((l for l in succ.lines if l.text.strip()), start=1)
+                        ]
+                        status = "ok" if clean_lines else "no_text"
+                        char_count = sum(len(ln[1]) for ln in clean_lines)
+                        conn.execute(
+                            "INSERT OR REPLACE INTO ocr_cache "
+                            "(path, size, mtime_ns, width, height, lang, req_lang, status, "
+                            "char_count, line_count, ocr_at, engine_key, error_code, error_message) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '')",
+                            (
+                                c.rel_path,
+                                c.size,
+                                c.mtime_ns,
+                                succ.width,
+                                succ.height,
+                                succ.lang,
+                                req_lang,
+                                status,
+                                char_count,
+                                len(clean_lines),
+                                batch_iso,
+                                engine.engine_key,
+                            ),
+                        )
+                        conn.execute("DELETE FROM ocr_lines WHERE path = ?", (c.rel_path,))
+                        prev_doc = existing.get(c.rel_path)
+                        if status == "ok":
+                            conn.executemany(
+                                "INSERT INTO ocr_lines (path, line_no, text, x, y, w, h) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                                [(c.rel_path, *ln) for ln in clean_lines],
+                            )
+                            was_add, was_upd = _upsert_ocr_doc(
+                                conn, c, prev_doc, lines=clean_lines, now_iso=batch_iso
+                            )
+                            if was_add:
+                                added += 1
+                            elif was_upd:
+                                updated += 1
+                            ocr_ok += 1
+                        else:
+                            if prev_doc is not None and prev_doc[4] == "ocr":
+                                conn.execute("DELETE FROM docs_fts WHERE rowid = ?", (prev_doc[0],))
+                                conn.execute("DELETE FROM docs WHERE id = ?", (prev_doc[0],))
+                                deleted += 1
+                            ocr_no_text += 1
+
+                    for fail in res.failures:
+                        c = pending_by_abs_key.get(os.path.normcase(os.path.normpath(fail.path)))
+                        if c is None:
+                            continue
+                        conn.execute(
+                            "INSERT OR REPLACE INTO ocr_cache "
+                            "(path, size, mtime_ns, width, height, lang, req_lang, status, "
+                            "char_count, line_count, ocr_at, engine_key, error_code, error_message) "
+                            "VALUES (?, ?, ?, 0, 0, '', ?, 'failed', 0, 0, ?, ?, ?, ?)",
+                            (
+                                c.rel_path,
+                                c.size,
+                                c.mtime_ns,
+                                req_lang,
+                                batch_iso,
+                                engine.engine_key,
+                                fail.error_code,
+                                fail.message,
+                            ),
+                        )
+                        conn.execute("DELETE FROM ocr_lines WHERE path = ?", (c.rel_path,))
+                        prev_doc = existing.get(c.rel_path)
+                        if prev_doc is not None and prev_doc[4] == "ocr":
+                            conn.execute("DELETE FROM docs_fts WHERE rowid = ?", (prev_doc[0],))
+                            conn.execute("DELETE FROM docs WHERE id = ?", (prev_doc[0],))
+                            deleted += 1
+                        current_failures[c.rel_path] = (f"ocr_{fail.error_code}: {fail.message}", c.size)
+                        ocr_failed += 1
+
+                    conn.commit()
+                    if res.cancelled:
+                        break
+
+                # Remove deleted images from ocr_cache (CASCADE cleans ocr_lines).
+                if not full:
+                    for cpath in list(cache_by_path.keys()):
+                        if cpath in seen_paths:
+                            continue
+                        if failed_dirs and _under_any_prefix(cpath, failed_dirs):
+                            continue
+                        conn.execute("DELETE FROM ocr_cache WHERE path = ?", (cpath,))
+
+                conn.executemany(
+                    "INSERT INTO meta(key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    [
+                        ("ocr_engine_version", engine.version),
+                        ("ocr_engine_key", engine.engine_key),
+                    ],
+                )
+        elif cfg.ocr_enabled and not no_ocr and not scan_res.image_candidates and not full:
+            # No image candidates left: clean up stale ocr_cache entries (respecting failed_dirs).
+            for img_fail in scan_res.image_failures:
+                current_failures[img_fail.rel_path] = (img_fail.reason, img_fail.size)
+            for row in conn.execute("SELECT path FROM ocr_cache").fetchall():
+                cpath = str(row["path"])
+                if failed_dirs and _under_any_prefix(cpath, failed_dirs):
+                    continue
+                conn.execute("DELETE FROM ocr_cache WHERE path = ?", (cpath,))
+
         # Delete orphan docs that vanished or became excluded/ignored.
         # 目录访问失败的子树保留原文档：临时权限/占用错误不能把整棵子树清出索引。
-        for rel_path, (doc_id, _, _, _) in existing.items():
+        # 当 --no-ocr 或 SnapView 探测失败（非 strict）时，保留已有 OCR 图片文档不被误删。
+        for rel_path, (doc_id, _, _, _, doc_source) in existing.items():
             if rel_path in seen_paths:
+                continue
+            if preserve_existing_ocr and doc_source == "ocr":
                 continue
             if failed_dirs and _under_any_prefix(rel_path, failed_dirs):
                 continue
@@ -553,6 +997,14 @@ def _run_index_locked(
             duration_ms=duration_ms,
             db_size_bytes=db_size,
             finished_at=finished_at,
+            ocr_candidates=ocr_candidates_count,
+            ocr_cache_hits=ocr_cache_hits,
+            ocr_called=ocr_called,
+            ocr_ok=ocr_ok,
+            ocr_no_text=ocr_no_text,
+            ocr_failed=ocr_failed,
+            ocr_engine_version=ocr_engine_version,
+            ocr_warning=ocr_warning,
         )
 
         meta_items = {
@@ -625,6 +1077,26 @@ def get_stats(db_path: Path | None = None, *, top_n: int = 20) -> dict[str, obje
             )
         ]
 
+        ocr_summary: dict[str, object] = {
+            "ok_count": 0,
+            "no_text_count": 0,
+            "failed_count": 0,
+            "line_count": 0,
+            "engine_version": meta.get("ocr_engine_version", ""),
+            "engine_key": meta.get("ocr_engine_key", ""),
+        }
+        has_ocr_table = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ocr_cache'"
+        ).fetchone()
+        if has_ocr_table:
+            s_rows = conn.execute("SELECT status, COUNT(*) AS cnt FROM ocr_cache GROUP BY status").fetchall()
+            s_map = {str(r["status"]): int(r["cnt"]) for r in s_rows}
+            line_sum = conn.execute("SELECT COALESCE(SUM(line_count), 0) FROM ocr_cache").fetchone()[0]
+            ocr_summary["ok_count"] = s_map.get("ok", 0)
+            ocr_summary["no_text_count"] = s_map.get("no_text", 0)
+            ocr_summary["failed_count"] = s_map.get("failed", 0)
+            ocr_summary["line_count"] = int(line_sum or 0)
+
         return {
             "db_path": str(target_db),
             "db_size_bytes": db_total_size_bytes(target_db),
@@ -640,6 +1112,7 @@ def get_stats(db_path: Path | None = None, *, top_n: int = 20) -> dict[str, obje
             "by_ext": by_ext,
             "by_project": by_project,
             "by_source": by_source,
+            "ocr": ocr_summary,
         }
     finally:
         conn.close()

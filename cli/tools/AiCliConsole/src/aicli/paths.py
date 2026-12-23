@@ -20,8 +20,13 @@ class AppPaths:
     localappdata_dir: Path
     config_path: Path
     secrets_path: Path
+    keys_path: Path
+    keys_state_path: Path
     creds_path: Path
     usage_db_path: Path
+    chat_db_path: Path
+    chat_last_path: Path
+    chat_log_path: Path
     reports_dir: Path
     backups_dir: Path
     state_path: Path
@@ -32,6 +37,9 @@ class AppPaths:
     codex_sessions: Path
     kimi_config: Path
     kimi_sessions: Path
+    gemini_env: Path
+    gemini_settings: Path
+    opencode_config: Path
 
     def config_for(self, tool: str) -> Path:
         if tool == "claude":
@@ -40,15 +48,21 @@ class AppPaths:
             return self.codex_config
         if tool == "kimi":
             return self.kimi_config
+        if tool == "gemini":
+            return self.gemini_env
+        if tool == "opencode":
+            return self.opencode_config
         raise ValueError(f"未知工具: {tool}")
 
-    def sessions_for(self, tool: str) -> Path:
+    def sessions_for(self, tool: str) -> Path | None:
         if tool == "claude":
             return self.claude_projects
         if tool == "codex":
             return self.codex_sessions
         if tool == "kimi":
             return self.kimi_sessions
+        if tool in ("gemini", "opencode"):
+            return None
         raise ValueError(f"未知工具: {tool}")
 
     def backup_dir_for(self, tool: str) -> Path:
@@ -79,8 +93,13 @@ def get_paths() -> AppPaths:
         localappdata_dir=localappdata_dir,
         config_path=appdata_dir / "config.toml",
         secrets_path=appdata_dir / "secrets.dat",
+        keys_path=appdata_dir / "keys.json",
+        keys_state_path=localappdata_dir / "keys_state.json",
         creds_path=appdata_dir / "creds.json",
         usage_db_path=localappdata_dir / "usage.db",
+        chat_db_path=localappdata_dir / "chat.db",
+        chat_last_path=localappdata_dir / "chat_last.json",
+        chat_log_path=localappdata_dir / "logs" / "chat_index.log",
         reports_dir=localappdata_dir / "reports",
         backups_dir=localappdata_dir / "backups",
         state_path=localappdata_dir / "state.json",
@@ -91,4 +110,7 @@ def get_paths() -> AppPaths:
         codex_sessions=home / ".codex" / "sessions",
         kimi_config=home / ".kimi-code" / "config.toml",
         kimi_sessions=home / ".kimi-code" / "sessions",
+        gemini_env=home / ".gemini" / ".env",
+        gemini_settings=home / ".gemini" / "settings.json",
+        opencode_config=home / ".config" / "opencode" / "opencode.json",
     )

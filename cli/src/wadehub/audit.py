@@ -36,6 +36,35 @@ def redact_text(text: str) -> str:
     return out
 
 
+def mask_argv(argv: list[str] | None, command_def: dict[str, Any] | None = None) -> list[str]:
+    """Return a copy of argv with values of `sensitive: true` flags and secret patterns masked."""
+    if not argv:
+        return []
+    sensitive_flags: set[str] = set()
+    if isinstance(command_def, dict):
+        for p in command_def.get("params", []) or []:
+            if isinstance(p, dict) and p.get("sensitive") and isinstance(p.get("flag"), str) and p["flag"]:
+                sensitive_flags.add(p["flag"])
+    out: list[str] = []
+    skip_next = False
+    for raw in argv:
+        s = str(raw)
+        if skip_next:
+            out.append("<masked>")
+            skip_next = False
+            continue
+        if s in sensitive_flags:
+            out.append(s)
+            skip_next = True
+            continue
+        matched_eq = next((f for f in sensitive_flags if s.startswith(f + "=")), None)
+        if matched_eq is not None:
+            out.append(f"{matched_eq}=<masked>")
+            continue
+        out.append(redact_text(s))
+    return out
+
+
 def mask_params(params: dict[str, Any], command_def: dict[str, Any]) -> dict[str, Any]:
     """Return a copy of params with sensitive fields masked."""
     sensitive_names = {p["name"] for p in command_def.get("params", []) if p.get("sensitive")}
@@ -99,6 +128,7 @@ class AuditLogger:
         source: str = "web",
         retention_days: int = 90,
         max_entries: int = 10000,
+        argv: list[str] | None = None,
     ) -> dict[str, Any]:
         record: dict[str, Any] = {
             "ts": now_iso(),
@@ -117,6 +147,10 @@ class AuditLogger:
             "source": source,
             "task_id": task_id,
         }
+        if argv is not None:
+            safe_argv = mask_argv(argv, command_def)
+            record["argv"] = safe_argv
+            record["command_line"] = " ".join(safe_argv)
         with self._lock:
             self._append_jsonl(self.operations_path, record)
             self._write_count += 1

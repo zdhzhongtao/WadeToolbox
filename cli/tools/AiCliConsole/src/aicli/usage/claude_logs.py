@@ -62,6 +62,12 @@ def parse_claude_file(
                 unrecognized += 1
                 continue
 
+            # Session cwd often appears on the initial `user` line before any assistant record;
+            # read only the non-content `cwd` field so assistant lines omitting it still map cleanly.
+            line_cwd = obj.get("cwd")
+            if isinstance(line_cwd, str) and line_cwd:
+                last_cwd = line_cwd
+
             if obj.get("type") != "assistant":
                 continue
             msg = obj.get("message")

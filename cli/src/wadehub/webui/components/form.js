@@ -233,6 +233,33 @@ export function buildCommandForm({ tool, commandDef, initialValues = {}, lockedP
         field.appendChild(chips);
       }
       field.appendChild(feedback);
+    } else if (p.sensitive) {
+      const inp = el("input", {
+        class: "input mono grow",
+        type: "password",
+        autocomplete: "off",
+        spellcheck: "false",
+        value: values[p.name] ?? "",
+        placeholder: p.placeholder || "敏感内容（提交后自动脱敏）",
+        disabled: isLocked,
+      });
+      const toggleBtn = el("button", {
+        type: "button",
+        class: "btn btn-sm",
+        text: "显示",
+        disabled: isLocked,
+        onclick: () => {
+          const showing = inp.type === "text";
+          inp.type = showing ? "password" : "text";
+          toggleBtn.textContent = showing ? "显示" : "隐藏";
+        },
+      });
+      inp.addEventListener("input", () => {
+        values[p.name] = inp.value;
+        syncVisibility();
+        refreshDependents(p.name);
+      });
+      field.appendChild(el("div", { class: "row" }, [inp, toggleBtn]));
     } else {
       const inpType = p.type === "date" ? "date" : (p.type === "int" || p.type === "number" ? "number" : "text");
       const inp = el("input", {
@@ -284,11 +311,6 @@ export function buildCommandForm({ tool, commandDef, initialValues = {}, lockedP
     return out;
   }
 
-  form.addEventListener("submit", (evt) => {
-    evt.preventDefault();
-    onSubmit?.(collectParams());
-  });
-
   const submitBtn = el("button", {
     type: "submit",
     class: `btn ${commandDef.mode === "danger" ? "btn-danger" : "btn-primary"}`,
@@ -310,7 +332,27 @@ export function buildCommandForm({ tool, commandDef, initialValues = {}, lockedP
       form.dispatchEvent(ev);
     },
   });
-  form.appendChild(el("div", { class: "row" }, [submitBtn, resetBtn]));
+  const busyHint = el("span", { class: "small muted", text: "" });
+
+  let submitting = false;
+  form.addEventListener("submit", async (evt) => {
+    evt.preventDefault();
+    if (submitting || commandDef.mode === "unverified") return;
+    submitting = true;
+    const origText = submitBtn.textContent;
+    submitBtn.disabled = true;
+    submitBtn.textContent = "执行中…";
+    busyHint.textContent = "已提交执行，请稍候…";
+    try {
+      await onSubmit?.(collectParams());
+    } finally {
+      submitting = false;
+      submitBtn.disabled = commandDef.mode === "unverified";
+      submitBtn.textContent = origText;
+      busyHint.textContent = "";
+    }
+  });
+  form.appendChild(el("div", { class: "row" }, [submitBtn, resetBtn, busyHint]));
 
   syncVisibility();
   for (const ctrl of dynControllers) ctrl.load(false);

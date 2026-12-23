@@ -1,6 +1,6 @@
 # WorkIndex（`wi`）
 
-零第三方依赖的本地全文检索命令行工具，基于 Python 3.13 标准库与 SQLite FTS5，将 `C:\1A.Work` 中的文本资产、脚本、`PersonalNote` 知识库（`_wiz` / `_youdao` / `_work`）收进本机索引，支持中英文秒搜并直达 `MdViewer` / `Obsidian`。
+零第三方依赖的本地全文检索命令行工具，基于 Python 3.13 标准库与 SQLite FTS5，将 `C:\1A.Work` 中的文本资产、脚本、Office 文档（`.docx/.xlsx/.pptx`）、`PersonalNote` 知识库（`_wiz` / `_youdao` / `_work`）以及**通过 SnapView CLI 离线识别的截图/图片文字**统一收进本机索引，支持中英文秒搜、按目录导出 OCR 汇总 Markdown，并直达 `MdViewer` / `Obsidian` / `SnapView`。
 
 ## 安全与目录红线
 
@@ -29,7 +29,8 @@ C:\1A.Work\Tool.Code\WadeToolbox\cli\tools\WorkIndex\
 │  ├─ ask.py                     `wi ask` 本地混合语义检索（关键词提取 + AND/OR 回退 + 覆盖率重排 + 可选插件）
 │  ├─ schedule.py                `wi schedule` Windows 每日计划任务注册/卸载/状态（schtasks）
 │  ├─ format.py                  终端高亮输出与 JSON 输出
-│  └─ opener.py                  MdViewer / Obsidian URI / 系统默认程序打开
+│  └─ opener.py                  MdViewer / SnapView / Obsidian URI / 系统默认程序打开
+│  └─ ocr.py                     SnapView CLI 离线 OCR（版本探测防弹窗、分批管道、缓存与 Markdown 汇总导出）
 ├─ tests\                        单元测试（分词、扫描/解码、索引/检索、打开/CLI、Office/ask/schedule 扩展）
 └─ README.md
 ```
@@ -87,9 +88,20 @@ wi search 超时 --vault --json
 wi search 超时 --no-color
 
 # 打开上次搜索结果中的第 N 条
-wi open 1               # 默认调用 MdViewer（未安装时回退系统默认程序）
+wi open 1               # 文档用 MdViewer，图片自动用 SnapView（缺失时回退系统默认）
+wi open 1 --reveal      # 在资源管理器中定位文件所在目录
 wi open 1 --obsidian    # PersonalNote 库内笔记直达 obsidian://open?vault=PersonalNote&file=...
 wi open 1 --default     # 使用系统默认程序打开
+
+# 图片 OCR（需安装 SnapView >= 0.0.10 及 Windows OCR 语言包）
+wi index --no-ocr                       # 本次跳过图片 OCR（保留已有 OCR 索引）
+wi index --retry-no-text                # 重试此前无文字（no_text）的图片
+wi index --ocr-all                      # 扫描根目录下全部位图（忽略 include_prefixes）
+wi search 报错 --source ocr             # 仅检索图片 OCR 文字
+wi ocr status                           # 查看 SnapView OCR 引擎版本、语言包与缓存统计
+wi ocr show 1                           # 查看第 1 条图片的完整识别文本与行框坐标
+wi ocr export --vault                   # 将已缓存 OCR 按目录汇总导出为 Markdown 文档（零重复 OCR）
+wi ocr cache --clear                    # 清空 OCR 缓存（不影响文本索引与源图片）
 
 # 本地混合语义检索：自然语言问题 -> 关键词提取 -> AND 优先、不足时 OR 放宽 -> 覆盖率重排
 wi ask 关账平台超时怎么排查

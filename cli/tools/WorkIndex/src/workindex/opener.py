@@ -11,6 +11,7 @@ import subprocess
 from urllib.parse import quote
 
 from .config import Config, default_mdviewer_path
+from .ocr import OCR_IMAGE_EXTS, discover_snapview_exe
 from .search import load_last_results
 
 
@@ -83,10 +84,11 @@ def open_search_result(
     *,
     obsidian: bool = False,
     use_default: bool = False,
+    reveal: bool = False,
     last_path: Path | None = None,
 ) -> OpenOutcome:
-    if obsidian and use_default:
-        raise OpenerError("--obsidian 与 --default 不能同时使用。")
+    if sum(bool(flag) for flag in (obsidian, use_default, reveal)) > 1:
+        raise OpenerError("--obsidian、--default 与 --reveal 不能同时使用。")
 
     data = load_last_results(last_path)
     results = data.get("results")
@@ -161,6 +163,22 @@ def open_search_result(
             message=f"已通过 Obsidian 打开 #{rank}: {abs_path}\n  URI: {uri}",
         )
 
+    if reveal:
+        subprocess.Popen(
+            ["explorer.exe", f"/select,{abs_path}"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+        )
+        return OpenOutcome(
+            rank=rank,
+            mode="reveal",
+            target="explorer.exe",
+            path=abs_path,
+            message=f"已在资源管理器中定位 #{rank}: {abs_path}",
+        )
+
     if use_default:
         _launch_with_default(abs_path)
         return OpenOutcome(
@@ -169,6 +187,27 @@ def open_search_result(
             target=abs_path,
             path=abs_path,
             message=f"已通过系统默认程序打开 #{rank}: {abs_path}",
+        )
+
+    # 图片命中优先用 SnapView 打开，找不到时回退系统默认程序
+    if Path(abs_path).suffix.lower() in OCR_IMAGE_EXTS:
+        snapview_exe, _ = discover_snapview_exe(cfg.ocr_snapview_path)
+        if snapview_exe is not None and snapview_exe.is_file():
+            _launch_mdviewer(str(snapview_exe), abs_path)
+            return OpenOutcome(
+                rank=rank,
+                mode="snapview",
+                target=str(snapview_exe),
+                path=abs_path,
+                message=f"已通过 SnapView 打开 #{rank}: {abs_path}",
+            )
+        _launch_with_default(abs_path)
+        return OpenOutcome(
+            rank=rank,
+            mode="default_fallback",
+            target=abs_path,
+            path=abs_path,
+            message=f"未检测到 SnapView，已回退为系统默认程序打开 #{rank}: {abs_path}",
         )
 
     mdviewer_exe = resolve_mdviewer(cfg)

@@ -1,0 +1,25 @@
+{
+  "name": "KnowViz 知识可视化",
+  "short_name": "KnowViz",
+  "description": "交互式中小学知识点可视化学习网站：数学 / 物理 / 化学 / 生物 / 地理 / 信息技术。",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f8fb",
+  "theme_color": "#0f766e",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "icon-192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

@@ -5,10 +5,13 @@
   "package": "workindex",
   "src_dir": "src",
   "entry": "wi.cmd",
-  "description": "本地 SQLite FTS5 全文秒搜与混合语义问答（只读工作目录）",
+  "description": "本地 SQLite FTS5 全文秒搜（含 Office 与 SnapView 图片 OCR 文字）与汇总导出（只读工作目录）",
   "icon": "search",
   "color": "#10b981",
   "order": 30,
+  "artifact_dirs": [
+    "%LOCALAPPDATA%/WorkIndex/exports"
+  ],
   "watch_paths": [
     "%APPDATA%/WorkIndex/config.toml"
   ],
@@ -22,6 +25,7 @@
   ],
   "groups": [
     { "id": "query", "label": "检索与问答", "commands": ["search", "ask"] },
+    { "id": "ocr", "label": "图片 OCR", "commands": ["ocr-status", "ocr-show", "ocr-export", "ocr-cache-clear"] },
     { "id": "index", "label": "索引维护", "commands": ["index", "stats", "failures", "init"] },
     { "id": "schedule", "label": "定时增量任务", "commands": ["schedule-status", "schedule-install", "schedule-uninstall"] }
   ],
@@ -105,8 +109,58 @@
       "timeout": 600,
       "params": [
         { "name": "full", "label": "清空并全量重建", "kind": "flag", "flag": "--full", "type": "bool" },
+        { "name": "no_ocr", "label": "跳过图片 OCR", "kind": "flag", "flag": "--no-ocr", "type": "bool" },
+        { "name": "retry_no_text", "label": "重试无文字图片", "kind": "flag", "flag": "--retry-no-text", "type": "bool" },
+        { "name": "ocr_all", "label": "扫描全部目录下图片", "kind": "flag", "flag": "--ocr-all", "type": "bool" },
         { "name": "root", "label": "root", "kind": "option", "flag": "--root", "type": "string", "hidden": true }
       ]
+    },
+    {
+      "id": "ocr-status",
+      "argv": ["ocr", "status"],
+      "label": "OCR 引擎与缓存状态",
+      "description": "检查 SnapView OCR CLI 版本、语言包与缓存条目数",
+      "mode": "read",
+      "output": "json",
+      "params": []
+    },
+    {
+      "id": "ocr-show",
+      "argv": ["ocr", "show"],
+      "label": "查看图片识别全文",
+      "description": "按搜索结果序号或相对路径查看完整识别文字与行框坐标",
+      "mode": "read",
+      "output": "json",
+      "params": [
+        { "name": "target", "label": "序号或图片路径", "kind": "positional", "position": 0, "type": "string", "required": true }
+      ]
+    },
+    {
+      "id": "ocr-export",
+      "argv": ["ocr", "export"],
+      "label": "导出 OCR 汇总 Markdown",
+      "description": "将已缓存的图片 OCR 文字按目录聚合导出为 Markdown 文档（零重复 OCR）",
+      "mode": "write",
+      "confirm": false,
+      "previewable": false,
+      "output": "json",
+      "artifacts": [{ "path": "out_path", "label": "OCR 汇总 Markdown" }],
+      "params": [
+        { "name": "vault", "label": "仅导出 PersonalNote", "kind": "flag", "flag": "--vault", "type": "bool" },
+        { "name": "project", "label": "项目目录", "kind": "option", "flag": "--project", "type": "string", "multiple": true },
+        { "name": "path_substr", "label": "相对路径子串", "kind": "option", "flag": "--path", "type": "string" }
+      ]
+    },
+    {
+      "id": "ocr-cache-clear",
+      "argv": ["ocr", "cache", "--clear"],
+      "label": "清空 OCR 缓存",
+      "description": "仅清空图片 OCR 缓存与 OCR 索引项（不影响文本索引与源图片）",
+      "mode": "write",
+      "confirm": true,
+      "previewable": false,
+      "output": "json",
+      "params": []
     },
     {
       "id": "stats",

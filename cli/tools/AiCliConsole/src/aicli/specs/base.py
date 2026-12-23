@@ -7,6 +7,32 @@ from pathlib import Path
 from typing import Any, Callable
 
 
+@dataclass(frozen=True)
+class AgentSpec:
+    id: str
+    display_name: str
+    short_name: str
+    config_format: str  # "json" | "toml" | "dotenv"
+    color: str
+    config_rel_path: str
+    supports_usage: bool = False
+    supports_key_switch: bool = True
+    supports_model_switch: bool = True
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "display_name": self.display_name,
+            "short_name": self.short_name,
+            "config_format": self.config_format,
+            "color": self.color,
+            "config_rel_path": self.config_rel_path,
+            "supports_usage": self.supports_usage,
+            "supports_key_switch": self.supports_key_switch,
+            "supports_model_switch": self.supports_model_switch,
+        }
+
+
 @dataclass
 class ToolStatus:
     tool: str

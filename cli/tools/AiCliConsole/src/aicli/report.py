@@ -156,12 +156,38 @@ def generate_html_report(
     --ink: #1a202c;
     --muted: #5a6577;
     --line: #e2e6ec;
+    --th-bg: #fafbfc;
+    --code-bg: #f1f5f9;
+    --track-bg: #edf0f5;
+    --grid: #e2e8f0;
+    --axis: #64748b;
     --accent: #2563eb;
     --accent-soft: #eff6ff;
     --warn: #b45309;
     --warn-bg: #fffbeb;
+    --warn-border: #fde68a;
     --ok: #047857;
     --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }}
+  @media (prefers-color-scheme: dark) {{
+    :root {{
+      --bg: #0b1120;
+      --card: #111827;
+      --ink: #f1f5f9;
+      --muted: #94a3b8;
+      --line: #243247;
+      --th-bg: #182235;
+      --code-bg: #1e293b;
+      --track-bg: #1e293b;
+      --grid: #243247;
+      --axis: #94a3b8;
+      --accent: #60a5fa;
+      --accent-soft: #1e2a5a;
+      --warn: #fbbf24;
+      --warn-bg: #312008;
+      --warn-border: #78350f;
+      --ok: #34d399;
+    }}
   }}
   * {{ box-sizing: border-box; }}
   body {{
@@ -219,7 +245,7 @@ def generate_html_report(
   .tabs {{ display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }}
   .tab-btn {{
     border: 1px solid var(--line);
-    background: #fff;
+    background: var(--card);
     color: var(--ink);
     padding: 6px 14px;
     border-radius: 6px;
@@ -233,7 +259,7 @@ def generate_html_report(
   }}
   table {{ width: 100%; border-collapse: collapse; font-size: 13px; }}
   th, td {{ padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; }}
-  th {{ color: var(--muted); font-weight: 600; font-size: 12px; background: #fafbfc; }}
+  th {{ color: var(--muted); font-weight: 600; font-size: 12px; background: var(--th-bg); }}
   td.num, th.num {{ text-align: right; font-variant-numeric: tabular-nums; font-family: var(--mono); }}
   tr:last-child td {{ border-bottom: none; }}
   .badge-warn {{
@@ -243,11 +269,11 @@ def generate_html_report(
     font-size: 11px;
     background: var(--warn-bg);
     color: var(--warn);
-    border: 1px solid #fde68a;
+    border: 1px solid var(--warn-border);
   }}
   .bar-row {{ margin-bottom: 10px; }}
   .bar-head {{ display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 4px; }}
-  .bar-track {{ height: 10px; background: #edf0f5; border-radius: 999px; overflow: hidden; }}
+  .bar-track {{ height: 10px; background: var(--track-bg); border-radius: 999px; overflow: hidden; }}
   .bar-fill {{ height: 100%; background: var(--accent); border-radius: 999px; }}
   .note {{
     font-size: 12px;
@@ -257,8 +283,10 @@ def generate_html_report(
     margin-top: 12px;
   }}
   .muted {{ color: var(--muted); }}
-  code {{ font-family: var(--mono); font-size: 12px; background: #f1f5f9; padding: 1px 5px; border-radius: 4px; }}
+  code {{ font-family: var(--mono); font-size: 12px; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }}
   svg {{ width: 100%; height: auto; display: block; }}
+  svg rect.bar {{ transition: opacity 120ms ease; }}
+  svg rect.bar:hover {{ opacity: 0.78; }}
 </style>
 </head>
 <body>
@@ -457,7 +485,11 @@ def _build_daily_svg(rows: list[dict[str, Any]]) -> str:
     bar_w = max(4.0, min(28.0, step * 0.68))
 
     bars: list[str] = []
-    bars.append(f'<line x1="{pad_l}" y1="{pad_t + chart_h}" x2="{w - pad_r}" y2="{pad_t + chart_h}" stroke="#cbd5e1" stroke-width="1"/>')
+    for frac in (0.0, 0.5, 1.0):
+        gy = pad_t + chart_h - frac * chart_h
+        bars.append(
+            f'<line x1="{pad_l}" y1="{gy:.1f}" x2="{w - pad_r}" y2="{gy:.1f}" stroke="var(--grid)" stroke-width="1"/>'
+        )
     for idx, r in enumerate(rows):
         val = int(r["total_tokens"])
         bh = (val / max_val) * chart_h
@@ -466,17 +498,17 @@ def _build_daily_svg(rows: list[dict[str, Any]]) -> str:
         raw_label = str(r["key"])
         label = html.escape(raw_label)
         bars.append(
-            f'<rect x="{x:.1f}" y="{y:.1f}" width="{bar_w:.1f}" height="{max(bh, 1.0):.1f}" rx="2" fill="#2563eb">'
+            f'<rect class="bar" x="{x:.1f}" y="{y:.1f}" width="{bar_w:.1f}" height="{max(bh, 1.0):.1f}" rx="2" fill="var(--accent)">'
             f'<title>{label}: {val:,} tokens</title></rect>'
         )
         if n <= 10 or idx in (0, n // 2, n - 1):
             # Slice the raw label BEFORE escaping so HTML entities are never cut in half
             short_lbl = html.escape(raw_label[5:] if len(raw_label) == 10 else raw_label)
             bars.append(
-                f'<text x="{x + bar_w / 2:.1f}" y="{h - 10}" text-anchor="middle" font-size="10" fill="#64748b">{short_lbl}</text>'
+                f'<text x="{x + bar_w / 2:.1f}" y="{h - 10}" text-anchor="middle" font-size="10" fill="var(--axis)">{short_lbl}</text>'
             )
     bars.append(
-        f'<text x="{pad_l}" y="12" font-size="10" fill="#64748b">峰值 {_fmt_tokens_short(max_val)}</text>'
+        f'<text x="{pad_l}" y="12" font-size="10" fill="var(--axis)">峰值 {_fmt_tokens_short(max_val)}</text>'
     )
     return f'<svg viewBox="0 0 {w} {h}" role="img" aria-label="每日 Token 趋势">{"".join(bars)}</svg>'
 

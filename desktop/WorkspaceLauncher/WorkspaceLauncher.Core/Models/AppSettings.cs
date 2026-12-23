@@ -22,7 +22,7 @@ namespace WorkspaceLauncher.Core
         public bool EnableTrayHotkey { get; set; } = true;
         /// <summary>WorkIndex 的 wi.cmd 路径（可选；留空则从 PATH 查找 wi.cmd）。</summary>
         public string WorkIndexCommandPath { get; set; } = string.Empty;
-        /// <summary>EdgeIconFusion.exe 路径（可选；仅作为预留入口，留空时点击提示未配置）。</summary>
+        /// <summary>EdgeIconFusion.exe 路径（可选；留空时自动在数据目录 / 桌面 / PATH 查找）。</summary>
         public string EdgeIconFusionPath { get; set; } = string.Empty;
         /// <summary>PersonalNote 库路径（CR 脚手架可选登记使用；留空默认 C:\1A.Work\Tools.Document\PersonalNote）。</summary>
         public string PersonalNoteVaultPath { get; set; } = string.Empty;

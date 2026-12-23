@@ -184,20 +184,28 @@ def format_index_summary(summary: IndexSummary, *, use_color: bool = False) -> s
     title = f"WorkIndex {mode}完成"
     if use_color:
         title = f"{_GREEN}{_BOLD}{title}{_RESET}"
-    return "\n".join(
-        [
-            title,
-            f"  根目录:   {summary.root}",
-            f"  索引库:   {summary.db_path} ({human_bytes(summary.db_size_bytes)})",
-            f"  耗时:     {summary.duration_ms / 1000.0:.2f} s ({summary.duration_ms:.0f} ms)",
-            f"  扫描文件: {summary.scanned_files} (候选 {summary.candidates})",
-            f"  变更统计: 新增 {summary.added} / 更新 {summary.updated} / 删除 {summary.deleted} / 未变 {summary.unchanged}"
-            + (f" (仅元数据刷新 {summary.meta_updated})" if summary.meta_updated else ""),
-            f"  跳过统计: 排除目录 {summary.skipped_dirs} / 忽略规则 {summary.skipped_ignored} / "
-            f"非白名单扩展名 {summary.skipped_ext} / 符号链接 {summary.skipped_symlinks}",
-            f"  失败记录: {summary.failures} (可用 `wi failures` 查看详情)",
-        ]
-    )
+    lines = [
+        title,
+        f"  根目录:   {summary.root}",
+        f"  索引库:   {summary.db_path} ({human_bytes(summary.db_size_bytes)})",
+        f"  耗时:     {summary.duration_ms / 1000.0:.2f} s ({summary.duration_ms:.0f} ms)",
+        f"  扫描文件: {summary.scanned_files} (候选 {summary.candidates})",
+        f"  变更统计: 新增 {summary.added} / 更新 {summary.updated} / 删除 {summary.deleted} / 未变 {summary.unchanged}"
+        + (f" (仅元数据刷新 {summary.meta_updated})" if summary.meta_updated else ""),
+        f"  跳过统计: 排除目录 {summary.skipped_dirs} / 忽略规则 {summary.skipped_ignored} / "
+        f"非白名单扩展名 {summary.skipped_ext} / 符号链接 {summary.skipped_symlinks}",
+        f"  失败记录: {summary.failures} (可用 `wi failures` 查看详情)",
+    ]
+    if summary.ocr_candidates > 0 or summary.ocr_warning:
+        lines.append(
+            f"  图片 OCR: 候选 {summary.ocr_candidates} / 缓存命中 {summary.ocr_cache_hits} / "
+            f"调用 SnapView {summary.ocr_called} "
+            f"(有文字 {summary.ocr_ok} / 无文字 {summary.ocr_no_text} / 失败 {summary.ocr_failed})"
+            + (f" [v{summary.ocr_engine_version}]" if summary.ocr_engine_version else "")
+        )
+        if summary.ocr_warning:
+            lines.append(f"  OCR 警告: {summary.ocr_warning}")
+    return "\n".join(lines)
 
 
 def format_stats(stats: dict[str, object]) -> str:
@@ -218,6 +226,18 @@ def format_stats(stats: dict[str, object]) -> str:
         f"  上次索引:   {stats['last_indexed_at'] or '未知'} (耗时 {dur_str})",
         f"  Schema:     v{stats['schema_version']}",
     ]
+    ocr_info = stats.get("ocr")
+    if isinstance(ocr_info, dict) and (
+        ocr_info.get("ok_count")
+        or ocr_info.get("no_text_count")
+        or ocr_info.get("failed_count")
+        or ocr_info.get("engine_version")
+    ):
+        ver = ocr_info.get("engine_version") or "-"
+        lines.append(
+            f"  图片 OCR:   有文字 {ocr_info.get('ok_count', 0)} / 无文字 {ocr_info.get('no_text_count', 0)} / "
+            f"失败 {ocr_info.get('failed_count', 0)} / 识别行 {ocr_info.get('line_count', 0)} (SnapView {ver})"
+        )
 
     by_source = stats.get("by_source") or []
     if by_source:
@@ -252,3 +272,86 @@ def format_failures(failures: list[FailureRow]) -> str:
         lines.append(f"  {win_path}  ({human_bytes(row.size)})")
         lines.append(f"    原因: {row.reason}  [{row.seen_at}]")
     return "\n".join(lines)
+
+
+def format_ocr_status(data: dict[str, object]) -> str:
+    eng = data.get("engine") or {}
+    cache = data.get("cache") or {}
+    prefixes = data.get("include_prefixes") or []
+    scope = ", ".join(prefixes) if prefixes else "全部目录"
+    lines = [
+        "WorkIndex 图片 OCR 状态",
+        f"  启用状态:   {'已启用' if data.get('enabled') else '已禁用'} (扫描范围: {scope})",
+        f"  指定语言:   {data.get('lang') or '自动（zh-Hans 优先）'} | 批大小: {data.get('batch_size')} | 上限: {human_bytes(int(data.get('max_file_bytes', 0)))}",
+    ]
+    if isinstance(eng, dict) and eng.get("available"):
+        langs = ", ".join(str(x.get("tag", "")) for x in (eng.get("languages") or []))
+        lines.extend(
+            [
+                f"  SnapView:   可用 v{eng.get('version')} ({eng.get('exe_path')})",
+                f"  来源/键:    {eng.get('source')} | {eng.get('engine_key')}",
+                f"  OCR 语言包: {langs}",
+            ]
+        )
+    elif isinstance(eng, dict):
+        lines.append(f"  SnapView:   不可用 [{eng.get('error_code')}] {eng.get('error')}")
+    if isinstance(cache, dict):
+        lines.append(
+            f"  OCR 缓存:   总计 {cache.get('total_entries', 0)} "
+            f"(有文字 {cache.get('ok_count', 0)} / 无文字 {cache.get('no_text_count', 0)} / "
+            f"失败 {cache.get('failed_count', 0)} / 识别行 {cache.get('line_count', 0)})"
+        )
+    return "\n".join(lines)
+
+
+def format_ocr_show(data: dict[str, object]) -> str:
+    lines = [
+        f"图片: {data['path']}",
+        f"状态: {data['status']} | 尺寸: {data['width']}x{data['height']} | 语言: {data['lang'] or '-'} | "
+        f"行数: {data['line_count']} | 字数: {data['char_count']}",
+        f"修改时间: {data['modified_at']} | OCR 时间: {data['ocr_at']} | 引擎: {data['engine_key']}",
+        "-" * 60,
+    ]
+    ocr_lines = data.get("lines") or []
+    if ocr_lines:
+        for ln in ocr_lines:
+            lines.append(f"{ln['line_no']:>4}: {ln['text']}")
+    else:
+        lines.append("(无识别文字)")
+    return "\n".join(lines)
+
+
+def format_ocr_cache_stats(data: dict[str, object]) -> str:
+    return "\n".join(
+        [
+            "WorkIndex OCR 缓存统计",
+            f"  索引库:   {data['db_path']}",
+            f"  条目总数: {data['total_entries']} (有文字 {data['ok_count']} / 无文字 {data['no_text_count']} / 失败 {data['failed_count']})",
+            f"  识别行数: {data['line_count']} | 总字数: {data['char_count']}",
+            f"  引擎标识: {data['engine_key'] or '-'} (v{data['engine_version'] or '-'})",
+        ]
+    )
+
+
+def format_ocr_cache_clear(data: dict[str, object]) -> str:
+    return "\n".join(
+        [
+            "WorkIndex OCR 缓存已清空（文本索引与源图片均不受影响）",
+            f"  清除缓存条目: {data['removed_entries']}",
+            f"  清除识别行数: {data['removed_lines']}",
+            f"  清除图片文档: {data['removed_docs']}",
+        ]
+    )
+
+
+def format_ocr_export(data: dict[str, object]) -> str:
+    if data.get("out_path") == "-":
+        return str(data.get("content") or "")
+    return "\n".join(
+        [
+            "已导出图片 OCR 汇总 Markdown 文档",
+            f"  输出文件: {data['out_path']}",
+            f"  图片数量: {data['image_count']} 张（{data['group_count']} 个目录）",
+            f"  识别统计: {data['line_count']} 行 / {data['char_count']} 字",
+        ]
+    )

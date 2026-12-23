@@ -38,6 +38,8 @@ class ScanFailure:
 class ScanResult:
     candidates: list[CandidateFile] = field(default_factory=list)
     failures: list[ScanFailure] = field(default_factory=list)
+    image_candidates: list[CandidateFile] = field(default_factory=list)
+    image_failures: list[ScanFailure] = field(default_factory=list)
     failed_dirs: list[str] = field(default_factory=list)  # 访问失败目录的相对路径（用于保护孤儿清理）
     skipped_dirs: int = 0
     skipped_ignored: int = 0
@@ -134,6 +136,15 @@ def scan_directory(cfg: Config, *, workers: int = _DEFAULT_SCAN_WORKERS) -> Scan
     ignore_patterns_lower = tuple(p.strip().lower() for p in cfg.ignore_files if p.strip())
     ignore_matcher = _IgnoreMatcher(ignore_patterns_lower)
     allowed_exts = frozenset(normalize_ext(e) for e in cfg.effective_extensions() if normalize_ext(e))
+    ocr_enabled = bool(cfg.ocr_enabled)
+    ocr_exts = frozenset(normalize_ext(e) for e in cfg.ocr_extensions if normalize_ext(e)) if ocr_enabled else frozenset()
+    ocr_prefixes = tuple(
+        p.replace("\\", "/").strip().strip("/").lower()
+        for p in cfg.ocr_include_prefixes
+        if p.strip()
+    )
+    ocr_match_all = not ocr_prefixes or any(p in ("*", ".") for p in ocr_prefixes)
+    ocr_max_bytes = max(1, int(cfg.ocr_max_file_bytes))
     default_max = cfg.max_file_bytes
     ext_max_map = {normalize_ext(k): v for k, v in cfg.ext_max_bytes.items()}
 
@@ -153,6 +164,8 @@ def scan_directory(cfg: Config, *, workers: int = _DEFAULT_SCAN_WORKERS) -> Scan
         local = ScanResult()
         local_cands = local.candidates
         local_fails = local.failures
+        local_img_cands = local.image_candidates
+        local_img_fails = local.image_failures
         local_dirs_to_push: list[tuple[str, str]] = []
 
         while True:
@@ -218,6 +231,40 @@ def scan_directory(cfg: Config, *, workers: int = _DEFAULT_SCAN_WORKERS) -> Scan
                             else:
                                 ext = lower_name[dot:]
                             if not ext or ext not in allowed_exts:
+                                if ocr_enabled and ext in ocr_exts:
+                                    rel_lower = rel_path.lower()
+                                    if ocr_match_all or any(
+                                        rel_lower == pref or rel_lower.startswith(pref + "/")
+                                        for pref in ocr_prefixes
+                                    ):
+                                        try:
+                                            st = entry.stat(follow_symlinks=False)
+                                        except OSError as exc:
+                                            local_img_fails.append(
+                                                ScanFailure(rel_path=rel_path, reason=f"stat_error: {exc.strerror or exc}", size=0)
+                                            )
+                                            continue
+                                        if st.st_size > ocr_max_bytes:
+                                            limit_mb = ocr_max_bytes / (1024 * 1024)
+                                            local_img_fails.append(
+                                                ScanFailure(
+                                                    rel_path=rel_path,
+                                                    reason=f"size_limit_exceeded ({st.st_size} > {ocr_max_bytes} bytes / {limit_mb:.1f} MB)",
+                                                    size=st.st_size,
+                                                )
+                                            )
+                                            continue
+                                        local_img_cands.append(
+                                            CandidateFile(
+                                                abs_path=entry.path,
+                                                rel_path=rel_path,
+                                                project=project_from_rel_path(rel_path),
+                                                ext=ext,
+                                                size=st.st_size,
+                                                mtime_ns=st.st_mtime_ns,
+                                            )
+                                        )
+                                        continue
                                 local.skipped_ext += 1
                                 continue
 
@@ -290,6 +337,8 @@ def scan_directory(cfg: Config, *, workers: int = _DEFAULT_SCAN_WORKERS) -> Scan
     for part in worker_results:
         merged.candidates.extend(part.candidates)
         merged.failures.extend(part.failures)
+        merged.image_candidates.extend(part.image_candidates)
+        merged.image_failures.extend(part.image_failures)
         merged.failed_dirs.extend(part.failed_dirs)
         merged.skipped_dirs += part.skipped_dirs
         merged.skipped_ignored += part.skipped_ignored
@@ -298,5 +347,6 @@ def scan_directory(cfg: Config, *, workers: int = _DEFAULT_SCAN_WORKERS) -> Scan
         merged.scanned_files += part.scanned_files
 
     merged.candidates.sort(key=lambda c: c.rel_path.lower())
+    merged.image_candidates.sort(key=lambda c: c.rel_path.lower())
     merged.failures.sort(key=lambda f: f.rel_path.lower())
     return merged

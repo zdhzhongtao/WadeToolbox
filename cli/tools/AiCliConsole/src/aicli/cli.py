@@ -14,6 +14,18 @@ from pathlib import Path
 from typing import Sequence
 
 from . import __version__
+from .chat import CHAT_TOOLS
+from .chat.exporter import export_session_markdown
+from .chat.opener import open_session
+from .chat.search import (
+    get_session_detail,
+    get_stats as get_chat_stats,
+    list_failures as list_chat_failures,
+    list_sessions as list_chat_sessions,
+    search_messages as search_chat_messages,
+)
+from .chat.sync import sync_chat_index
+from .chat.view import build_chat_view
 from .creds import (
     CredItem,
     CredsHealthError,
@@ -29,13 +41,33 @@ from .creds import (
 )
 from .doctor import run_doctor
 from .format import format_int, format_json, mask_secret, redact_text, render_table
-from .models_sync import run_models_sync
+from .keys import (
+    KeysError,
+    add_profile,
+    auto_switch,
+    delete_profile,
+    discover_keys,
+    import_legacy_keys,
+    list_profiles,
+    resolve_provider_secret,
+    set_profile_secret,
+    update_profile,
+    use_profile,
+)
+from .models_sync import (
+    add_custom_model,
+    remove_custom_model,
+    run_models_sync,
+    sync_and_add_models,
+)
+from .overview import build_overview
 from .paths import get_paths
 from .probe import probe_target
 from .providers import load_catalog, validate_preset
 from .report import generate_html_report
-from .secrets import SecretsError, SecretStore
+from .secrets import SecretsError, SecretStore, strip_secret_transport_prefix
 from .specs import TOOLS, build_write_plan, extract_importable_secrets, extract_probe_target, read_status
+from .sync_tools import reset_to_official, sync_from_agent
 from .usage.export import export_usage_csv
 from .usage.pricetable import load_price_table, remove_model_price, set_model_price
 from .usage.store import UsageStore
@@ -91,7 +123,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
     if creds:
         for alert in creds["alerts"]:
             _out(f"  {alert}", err=True)
-        if creds["expired"]:
+        if creds["expired"] or creds.get("invalid"):
             has_err = True
 
     if args.json:
@@ -129,9 +161,17 @@ def _cmd_providers(args: argparse.Namespace) -> int:
     paths = get_paths()
     providers, presets = load_catalog(paths.config_path)
     tools = (args.tool,) if args.tool else TOOLS
+    provider_filter = getattr(args, "provider", None)
+    filtered_providers = (
+        {pid: p for pid, p in providers.items() if pid == provider_filter}
+        if provider_filter
+        else providers
+    )
     validation_errors: list[dict[str, str]] = []
     for t in tools:
         for pname, pspec in sorted(presets.get(t, {}).items()):
+            if provider_filter and pspec.provider != provider_filter:
+                continue
             errs = validate_preset(pspec, providers.get(pspec.provider))
             for e in errs:
                 validation_errors.append({"tool": t, "preset": pname, "error": e})
@@ -150,7 +190,7 @@ def _cmd_providers(args: argparse.Namespace) -> int:
                     "compact_window_1m": p.compact_window_1m,
                     "coding_plan_guard": p.coding_plan_guard,
                 }
-                for p in providers.values()
+                for p in filtered_providers.values()
             ],
             "presets": {
                 t: [
@@ -166,6 +206,7 @@ def _cmd_providers(args: argparse.Namespace) -> int:
                         "description": ps.description,
                     }
                     for ps in sorted(presets.get(t, {}).values(), key=lambda x: x.name)
+                    if not provider_filter or ps.provider == provider_filter
                 ]
                 for t in tools
             },
@@ -184,7 +225,7 @@ def _cmd_providers(args: argparse.Namespace) -> int:
             p.codex_base_url or "-",
             p.kimi_base_url or "-",
         ]
-        for p in providers.values()
+        for p in filtered_providers.values()
     ]
     _out(render_table(["ID", "名称", "密钥名", "Claude URL", "Codex URL", "Kimi URL"], prov_rows))
 
@@ -192,6 +233,8 @@ def _cmd_providers(args: argparse.Namespace) -> int:
         _out(f"\n== {t} 预设 ==")
         ps_rows = []
         for ps in sorted(presets.get(t, {}).values(), key=lambda x: x.name):
+            if provider_filter and ps.provider != provider_filter:
+                continue
             tier = (
                 f"1M / win={ps.compact_window}" if ps.is_1m
                 else (f"ctx={ps.max_context_size}/out={ps.max_output_size}" if ps.max_context_size else (ps.reasoning_effort or "-"))
@@ -207,6 +250,60 @@ def _cmd_providers(args: argparse.Namespace) -> int:
     if args.check:
         _out("\n全部预设通过提供方端点与 1M 上下文护栏校验。")
     return 0
+
+
+def _cmd_sync_from(args: argparse.Namespace) -> int:
+    paths = get_paths()
+    raw_targets = getattr(args, "targets", None)
+    targets = [t.strip() for t in raw_targets.split(",") if t.strip()] if raw_targets else None
+    result = sync_from_agent(
+        paths,
+        args.source,
+        targets=targets,
+        include_unconfigured=bool(getattr(args, "include_unconfigured", False)),
+        dry_run=bool(args.dry_run),
+        yes=bool(args.yes),
+        force=bool(args.force),
+    )
+    if args.json:
+        _out(format_json(result))
+        return 0 if result.get("ok") else 1
+    if result.get("results"):
+        rows = [
+            [r.get("tool", "-"), r.get("status", "-"), r.get("preset") or "-", r.get("model") or "-", r.get("message", "")]
+            for r in result["results"]
+        ]
+        _out(render_table(["目标 Agent", "状态", "预设", "模型", "说明"], rows))
+    if result.get("diff"):
+        _out(result["diff"].rstrip("\n"))
+    _out(result.get("message") or result.get("error") or "")
+    for err in result.get("errors") or []:
+        _out(f"[错误] {err}", err=True)
+    return 0 if result.get("ok") else 1
+
+
+def _cmd_reset(args: argparse.Namespace) -> int:
+    paths = get_paths()
+    result = reset_to_official(
+        paths,
+        tool=args.tool,
+        reset_all=bool(getattr(args, "all", False)),
+        dry_run=bool(args.dry_run),
+        yes=bool(args.yes),
+        force=bool(args.force),
+    )
+    if args.json:
+        _out(format_json(result))
+        return 0 if result.get("ok") else 1
+    if result.get("results"):
+        rows = [[r.get("tool", "-"), r.get("status", "-"), r.get("message", "")] for r in result["results"]]
+        _out(render_table(["Agent", "状态", "说明"], rows))
+    if result.get("diff"):
+        _out(result["diff"].rstrip("\n"))
+    _out(result.get("message") or result.get("error") or "")
+    for err in result.get("errors") or []:
+        _out(f"[错误] {err}", err=True)
+    return 0 if result.get("ok") else 1
 
 
 def _cmd_use(args: argparse.Namespace) -> int:
@@ -228,6 +325,17 @@ def _cmd_use(args: argparse.Namespace) -> int:
         return 1
 
     provider = providers.get(preset.provider)
+    secret_override: str | None = None
+    if provider is not None and not preset.clear_env:
+        # Honor Key profiles stored in keys.json when switching models directly via `use`.
+        resolved_val, resolved_src = resolve_provider_secret(
+            paths,
+            provider,
+            tool=tool,
+            secret_store=secret_store,
+        )
+        if resolved_val and resolved_src.startswith("key:"):
+            secret_override = resolved_val
     try:
         plan = build_write_plan(
             tool,
@@ -236,6 +344,7 @@ def _cmd_use(args: argparse.Namespace) -> int:
             provider,
             providers,
             secret_store,
+            secret_override=secret_override,
         )
     except Exception as exc:
         safe = redact_text(str(exc), secret_store.all_values())
@@ -568,6 +677,278 @@ def _cmd_secrets(args: argparse.Namespace) -> int:
     return 1
 
 
+def _cmd_overview(args: argparse.Namespace) -> int:
+    paths = get_paths()
+    payload = build_overview(paths, days=int(args.days), sync=not args.no_sync)
+    if args.json:
+        _out(format_json(payload))
+        return 0
+    _out(f"AI CLI 总览（{payload['today']}，近 {payload['days']} 天）")
+    for t in payload["tools"]:
+        _out(f"  {t['tool']}: {t['provider']} · {t['primary_model']} · {t['secret_masked']}")
+    keys = payload["keys"]["profiles"]
+    _out(f"\nKey 档案: {len(keys)} 个")
+    for k in keys:
+        _out(f"  - {k['alias']} ({k['id']}) [{k['status_label']}] {k['summary']} {k['secret_masked']}")
+    u = payload["usage"]
+    today_row = u["today"]
+    _out(
+        f"\n今日 Token: {format_int(today_row['total_tokens'])}（事件 {format_int(today_row['events'])}，"
+        f"输入 {format_int(today_row['input_tokens'])} / 缓存读 {format_int(today_row['cache_read_tokens'])} / "
+        f"输出 {format_int(today_row['output_tokens'])}）"
+    )
+    rows = []
+    for d in u["days"]:
+        rows.append([
+            d["date"], format_int(d["events"]), format_int(d["input_tokens"]),
+            format_int(d["cache_read_tokens"]), format_int(d["output_tokens"]),
+            format_int(d["total_tokens"]), d["cost_label"],
+        ])
+    _out("")
+    _out(render_table(["日期", "事件", "输入(非缓存)", "缓存读", "输出", "总Token", "估算成本"], rows))
+    return 0
+
+
+def _cmd_keys(args: argparse.Namespace) -> int:
+    paths = get_paths()
+    sub = args.keys_cmd
+    as_json = bool(getattr(args, "json", False))
+    try:
+        if sub == "list":
+            report = list_profiles(paths, tool=getattr(args, "tool", None))
+            if as_json:
+                _out(format_json(report))
+                return 0
+            if not report["profiles"]:
+                _out("尚未登记 Key 档案。可执行 `aicli keys import-legacy --yes` 从旧脚本/当前配置导入，或 `aicli keys add ...`。")
+                return 0
+            rows = [
+                [
+                    p["alias"],
+                    p["id"],
+                    p["tool"],
+                    p["provider_name"],
+                    p["preset"],
+                    p["secret_masked"],
+                    p["status_label"],
+                    str(p["priority"]),
+                ]
+                for p in report["profiles"]
+            ]
+            _out(render_table(["别名", "ID", "工具", "提供方", "预设", "密钥(末4位)", "状态", "优先级"], rows))
+            for t, cur in report["current"].items():
+                alias = cur.get("matched_profile_alias") or "-"
+                _out(f"  {t}: 当前 Key 档案={alias} | {cur.get('provider') or '-'} | {cur.get('primary_model') or '-'} | {cur.get('secret_masked')}")
+            return 0
+
+        if sub == "add":
+            if getattr(args, "api_key", None):
+                set_value = strip_secret_transport_prefix(args.api_key)
+                if not set_value:
+                    msg = "密钥不能为空"
+                    _out(format_json({"ok": False, "error": msg}) if as_json else f"[错误] {msg}", err=not as_json)
+                    return 1
+            elif getattr(args, "from_env", None):
+                val = os.environ.get(args.from_env, "").strip()
+                if not val:
+                    msg = f"环境变量 {args.from_env} 为空或未设置"
+                    _out(format_json({"ok": False, "error": msg}) if as_json else f"[错误] {msg}", err=not as_json)
+                    return 1
+                set_value = val
+            elif getattr(args, "stdin", False):
+                set_value = strip_secret_transport_prefix(sys.stdin.read())
+            else:
+                set_value = ""
+            profile = add_profile(
+                paths,
+                profile_id=getattr(args, "id", None) or "",
+                alias=args.alias,
+                tool=args.tool,
+                provider_id=args.provider,
+                preset_name=getattr(args, "preset", None) or "",
+                priority=getattr(args, "priority", None),
+                notes=args.notes or "",
+                api_key=set_value if set_value else None,
+            )
+            payload = {
+                "ok": True,
+                "profile": {**profile.to_dict(), "secret_name": profile.secret_name},
+                "has_secret": bool(set_value),
+                "secret_masked": mask_secret(set_value) if set_value else "未设置",
+            }
+            if as_json:
+                _out(format_json(payload))
+            else:
+                _out(f"已添加 Key 档案: {profile.alias} ({profile.id}) · {profile.tool}/{profile.provider}/{profile.preset}")
+                if set_value:
+                    _out(f"  密钥已加密存入 DPAPI: {mask_secret(set_value)}")
+                else:
+                    _out(f"  提示: 尚未录入密钥，请执行 `aicli keys set-secret {profile.id}`")
+            return 0
+
+        if sub == "set-secret":
+            if getattr(args, "api_key", None):
+                val = strip_secret_transport_prefix(args.api_key)
+                if not val:
+                    msg = "密钥不能为空"
+                    if as_json:
+                        _out(format_json({"ok": False, "error": msg}))
+                    else:
+                        _out(f"[错误] {msg}", err=True)
+                    return 1
+            elif getattr(args, "from_env", None):
+                val = os.environ.get(args.from_env, "").strip()
+                if not val:
+                    msg = f"环境变量 {args.from_env} 为空或未设置"
+                    if as_json:
+                        _out(format_json({"ok": False, "error": msg}))
+                    else:
+                        _out(f"[错误] {msg}", err=True)
+                    return 1
+            elif getattr(args, "stdin", False):
+                val = strip_secret_transport_prefix(sys.stdin.read())
+            else:
+                val = getpass.getpass(f"请输入 Key 档案 [{args.id}] 的密钥（输入不回显）: ").strip()
+            set_profile_secret(paths, args.id, val)
+            if as_json:
+                _out(format_json({"ok": True, "id": args.id, "masked": mask_secret(val)}))
+            else:
+                _out(f"已加密写入 Key 档案 {args.id} 的密钥: {mask_secret(val)}")
+            return 0
+
+        if sub == "update":
+            if args.enable and args.disable:
+                raise KeysError("--enable 与 --disable 不能同时使用")
+            enabled = True if args.enable else (False if args.disable else None)
+            raw_api_key = getattr(args, "api_key", None)
+            profile = update_profile(
+                paths,
+                args.id,
+                alias=args.alias,
+                preset=getattr(args, "preset", None),
+                priority=args.priority,
+                enabled=enabled,
+                notes=args.notes,
+                api_key=raw_api_key if raw_api_key is not None else None,
+            )
+            payload: dict[str, object] = {"ok": True, "profile": profile.to_dict()}
+            if raw_api_key is not None:
+                payload["secret_masked"] = mask_secret(strip_secret_transport_prefix(raw_api_key))
+            if as_json:
+                _out(format_json(payload))
+            else:
+                _out(f"已更新 Key 档案: {profile.alias} ({profile.id})")
+            return 0
+
+        if sub == "delete":
+            if not args.yes:
+                report = list_profiles(paths)
+                found = next((p for p in report["profiles"] if p["id"] == args.id), None)
+                if found is None:
+                    msg = f"未找到 Key 档案: {args.id}"
+                    if as_json:
+                        _out(format_json({"ok": False, "deleted": False, "id": args.id, "error": msg}))
+                    else:
+                        _out(f"[错误] {msg}", err=True)
+                    return 1
+                msg = (
+                    f"预演：将删除 Key 档案「{found['alias']}」（{found['id']}，{found['summary']}，"
+                    f"密钥 {found['secret_masked']}）及其 DPAPI 密钥（不修改 CLI 当前配置）；确认请加 --yes"
+                )
+                if as_json:
+                    _out(format_json({
+                        "ok": True,
+                        "deleted": False,
+                        "id": args.id,
+                        "profile": found,
+                        "message": msg,
+                    }))
+                else:
+                    _out(msg)
+                return 0
+            deleted = delete_profile(paths, args.id)
+            if not deleted:
+                msg = f"未找到 Key 档案: {args.id}"
+                if as_json:
+                    _out(format_json({"ok": False, "deleted": False, "id": args.id, "error": msg}))
+                else:
+                    _out(f"[错误] {msg}", err=True)
+                return 1
+            if as_json:
+                _out(format_json({"ok": True, "deleted": True, "id": args.id}))
+            else:
+                _out(f"已删除 Key 档案: {args.id}")
+            return 0
+
+        if sub == "use":
+            result = use_profile(
+                paths,
+                args.profile_id,
+                dry_run=bool(args.dry_run),
+                yes=bool(args.yes),
+                force=bool(args.force),
+                auto_fallback=bool(getattr(args, "auto_fallback", False)),
+                timeout=float(getattr(args, "timeout", 8.0)),
+            )
+            if as_json:
+                _out(format_json(result))
+                return 0 if result.get("ok") else 1
+            if result.get("diff"):
+                _out(result["diff"].rstrip("\n"))
+            _out(result.get("message") or result.get("error") or "")
+            for err in result.get("errors") or []:
+                _out(f"[错误] {err}", err=True)
+            return 0 if result.get("ok") else 1
+
+        if sub == "auto-switch":
+            result = auto_switch(
+                paths,
+                tool=getattr(args, "tool", None),
+                dry_run=bool(args.dry_run),
+                yes=bool(args.yes),
+                force=bool(args.force),
+                timeout=float(getattr(args, "timeout", 8.0)),
+            )
+            if as_json:
+                _out(format_json(result))
+                return 0 if result.get("ok") else 1
+            for r in result.get("results") or []:
+                _out(f"[{r.get('tool')}] {r.get('message') or r.get('action')}")
+                for c in r.get("candidates") or []:
+                    mark = "可用" if c.get("healthy") else f"不可用({c.get('health')})"
+                    _out(f"    - {c.get('alias')} ({c.get('id')}) {c.get('key_masked')}: {mark}")
+                if r.get("write", {}).get("diff"):
+                    _out(r["write"]["diff"].rstrip("\n"))
+            _out(result.get("message") or "")
+            return 0 if result.get("ok") else 1
+
+        if sub in ("import-legacy", "discover"):
+            fn = discover_keys if sub == "discover" else import_legacy_keys
+            result = fn(
+                paths,
+                dry_run=bool(args.dry_run),
+                yes=bool(args.yes),
+            )
+            if as_json:
+                _out(format_json(result))
+                return 0
+            rows = [
+                [i["id"] or "-", i["alias"], i["tool"], i["provider"], i["preset"], i["masked"], i["source"], i["status"]]
+                for i in result["items"]
+            ]
+            if rows:
+                _out(render_table(["ID", "别名", "工具", "提供方", "预设", "密钥(末4位)", "来源", "状态"], rows))
+            _out(result["message"])
+            return 0
+    except KeysError as exc:
+        if as_json:
+            _out(format_json({"ok": False, "error": str(exc)}))
+        else:
+            _out(f"[错误] {exc}", err=True)
+        return 1
+    return 1
+
+
 def _cmd_price(args: argparse.Namespace) -> int:
     paths = get_paths()
     sub = args.price_cmd
@@ -767,12 +1148,34 @@ _MODEL_SYNC_LABELS = {
 
 def _cmd_models_sync(args: argparse.Namespace) -> int:
     paths = get_paths()
+    if getattr(args, "apply", False):
+        report = sync_and_add_models(
+            paths,
+            tool=args.tool,
+            provider_filter=args.provider,
+            apply=True,
+            dry_run=bool(getattr(args, "dry_run", False)),
+            yes=bool(getattr(args, "yes", False)),
+            timeout=args.timeout,
+        )
+        if args.json:
+            _out(format_json(report))
+            return 0 if report["ok"] else 1
+        if report.get("added"):
+            rows = [[a["tool"], a["provider"], a["preset"], a["model"], a["description"]] for a in report["added"]]
+            _out(render_table(["工具", "提供方", "预设名", "模型 ID", "说明"], rows))
+        if report.get("diff"):
+            _out(report["diff"].rstrip("\n"))
+        _out(report["message"])
+        return 0 if report["ok"] else 1
+
     report = run_models_sync(
         paths.config_path,
         SecretStore(paths.secrets_path),
         tools=(args.tool,) if args.tool else TOOLS,
         provider_filter=args.provider,
         timeout=args.timeout,
+        paths=paths,
     )
     if args.json:
         _out(format_json(report))
@@ -796,6 +1199,49 @@ def _cmd_models_sync(args: argparse.Namespace) -> int:
             _out("远程新增可用模型: " + ", ".join(r["added"]))
     _out(f"\n汇总: {report['drift_count']} 个本地模型未在远程找到，{report['error_count']} 个提供方检查失败。")
     return 0 if report["ok"] else 1
+
+
+def _cmd_models(args: argparse.Namespace) -> int:
+    paths = get_paths()
+    sub = args.models_cmd
+    as_json = bool(getattr(args, "json", False))
+    try:
+        if sub == "add":
+            res = add_custom_model(
+                paths,
+                tool=args.tool,
+                provider_id=args.provider,
+                model=args.model,
+                name=getattr(args, "name", None) or "",
+                description=getattr(args, "description", None) or "",
+                is_1m=bool(getattr(args, "is_1m", False)),
+            )
+            if as_json:
+                _out(format_json(res))
+            else:
+                _out(res["message"])
+            return 0
+        if sub == "remove":
+            if not args.yes:
+                msg = f"预演：将移除自定义模型预设 {args.tool}/{args.name}；确认请加 --yes"
+                if as_json:
+                    _out(format_json({"ok": True, "removed": False, "tool": args.tool, "preset": args.name, "message": msg}))
+                else:
+                    _out(msg)
+                return 0
+            res = remove_custom_model(paths, tool=args.tool, name=args.name)
+            if as_json:
+                _out(format_json(res))
+            else:
+                _out(res["message"])
+            return 0
+    except ValueError as exc:
+        if as_json:
+            _out(format_json({"ok": False, "error": str(exc)}))
+        else:
+            _out(f"[错误] {exc}", err=True)
+        return 1
+    return 1
 
 
 def _now_iso() -> str:
@@ -965,6 +1411,227 @@ def _cmd_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def _highlight_terminal(text: str, terms: Sequence[str], *, use_color: bool) -> str:
+    if not use_color or not terms:
+        return text
+    uniq = sorted({t for t in terms if t}, key=len, reverse=True)
+    if not uniq:
+        return text
+    pat = re.compile("(" + "|".join(re.escape(t) for t in uniq) + ")", re.IGNORECASE)
+    return pat.sub(lambda m: f"\x1b[1;33m{m.group(0)}\x1b[0m", text)
+
+
+def _format_bytes_human(num: int) -> str:
+    val = float(max(0, int(num or 0)))
+    if val < 1024:
+        return f"{int(val)} B"
+    if val < 1024 * 1024:
+        return f"{val / 1024:.1f} KB"
+    return f"{val / (1024 * 1024):.2f} MB"
+
+
+def _cmd_chat(args: argparse.Namespace) -> int:
+    paths = get_paths()
+    sub = args.chat_cmd
+    as_json = bool(getattr(args, "json", False))
+
+    if sub == "index":
+        res = sync_chat_index(
+            paths,
+            full=bool(args.full),
+            tool=args.tool,
+            include_thinking=bool(args.include_thinking),
+            include_subagents=bool(args.include_subagents),
+        )
+        if as_json:
+            _out(format_json(res))
+            return 0 if res.get("ok") else 1
+        _out(str(res.get("message") or ""))
+        _out(f"索引库: {res.get('db_path')}")
+        if res.get("malformed_lines"):
+            _out(f"畸形跳过行数: {res['malformed_lines']}")
+        return 0 if res.get("ok") else 1
+
+    if sub == "search":
+        date_err = _validate_date_args(args.date_from, args.date_to)
+        if date_err:
+            _out(format_json({"ok": False, "error": date_err}) if as_json else f"[错误] {date_err}", err=not as_json)
+            return 2
+        query_text = " ".join(args.query).strip()
+        res = search_chat_messages(
+            paths,
+            query=query_text,
+            tool=args.tool,
+            project=args.project,
+            role=args.role,
+            date_from=args.date_from,
+            date_to=args.date_to,
+            path_substr=args.path_substr,
+            sort=args.sort,
+            limit=int(args.limit),
+            write_last=True,
+        )
+        if as_json:
+            _out(format_json(res))
+            return 0
+        if not res.get("indexed"):
+            _out(str(res.get("message") or "尚未建立会话索引，请先执行 `aicli chat index`。"))
+            return 0
+        results = res.get("results") or []
+        if not results:
+            _out(f"未找到与「{query_text}」匹配的会话记录。")
+            return 0
+        use_color = (not args.no_color) and (not os.environ.get("NO_COLOR")) and sys.stdout.isatty()
+        hl_terms = res.get("highlight_terms") or []
+        role_map = {"user": "提问", "assistant": "回复", "thinking": "思考"}
+        for item in results:
+            snip = _highlight_terminal(item["snippet"], hl_terms, use_color=use_color)
+            _out(
+                f"[{item['index']}] {item['tool']} | {item['project']} | "
+                f"{item['time'] or '-'} | {role_map.get(item['role'], item['role'])} | "
+                f"Turn {item['turn_index']} | {item['session_id'][:12]}"
+            )
+            _out(f"    {snip}")
+        _out(f"\n共命中 {len(results)} 条（可用 `aicli chat open <序号>` 恢复原会话，或 `aicli chat show <session-id>:<turn>` 查看完整问答）。")
+        return 0
+
+    if sub == "show":
+        res = get_session_detail(paths, target=args.target, full=bool(args.full))
+        if as_json:
+            _out(format_json(res))
+            return 0 if res.get("ok") else 1
+        if not res.get("ok"):
+            _out(f"[错误] {res.get('error')}", err=True)
+            return 1
+        sess = res["session"]
+        _out(f"会话: {sess['session_id']} ({sess['tool']})")
+        _out(f"项目: {sess['project']} | 工作目录: {sess['cwd'] or '-'} | 模型: {sess['model'] or '-'}")
+        _out(f"时间: {sess['started_at'] or '-'} ~ {sess['updated_at'] or '-'} | 轮次数: {sess['turn_count']}")
+        _out(f"文件: {sess['source_file']}")
+        role_map = {"user": "用户", "assistant": "助手", "thinking": "思考"}
+        for turn in res.get("turns") or []:
+            _out(f"\n== Turn {turn['turn_index']} ==")
+            for m in turn.get("messages") or []:
+                ts_note = f" ({m['time']})" if m.get("time") else ""
+                _out(f"[{role_map.get(m['role'], m['role'])}{ts_note}]")
+                _out(str(m.get("text") or ""))
+        if res.get("has_truncated"):
+            _out("\n提示: 部分消息已截断，追加 --full 可查看完整文本。")
+        return 0
+
+    if sub == "open":
+        detach = bool(as_json or not sys.stdin.isatty())
+        res = open_session(paths, args.target, detach=detach)
+        if as_json:
+            _out(format_json(res))
+            return 0 if res.get("ok") else 1
+        if not res.get("ok"):
+            _out(f"[错误] {res.get('error')}", err=True)
+            return 1
+        _out(str(res.get("message") or ""))
+        return 0
+
+    if sub == "sessions":
+        res = list_chat_sessions(
+            paths,
+            tool=args.tool,
+            project=args.project,
+            limit=int(args.limit),
+        )
+        if as_json:
+            _out(format_json(res))
+            return 0
+        if not res.get("indexed"):
+            _out(str(res.get("message") or "尚未建立会话索引，请先执行 `aicli chat index`。"))
+            return 0
+        sessions = res.get("sessions") or []
+        if not sessions:
+            _out("暂无已索引的会话。")
+            return 0
+        rows = [
+            [
+                s["tool"],
+                s["project"],
+                s["session_id"][:12],
+                str(s["turn_count"]),
+                s["updated_at"] or "-",
+                (s["summary"] or "-")[:48],
+            ]
+            for s in sessions
+        ]
+        _out(render_table(["工具", "项目", "会话ID", "轮次", "更新时间", "首句摘要"], rows))
+        return 0
+
+    if sub == "export":
+        out_p = Path(args.out) if args.out else None
+        res = export_session_markdown(paths, args.session, out_path=out_p)
+        if as_json:
+            _out(format_json(res))
+            return 0 if res.get("ok") else 1
+        if not res.get("ok"):
+            _out(f"[错误] {res.get('error')}", err=True)
+            return 1
+        _out(str(res.get("message") or f"已导出: {res.get('path')}"))
+        return 0
+
+    if sub == "stats":
+        res = get_chat_stats(paths)
+        if as_json:
+            _out(format_json(res))
+            return 0
+        _out(f"会话索引库: {res['db_path']} ({'已建立' if res['indexed'] else '尚未建立'})")
+        if res["indexed"]:
+            _out(
+                f"规模: {format_int(res['session_count'])} 会话 / {format_int(res['message_count'])} 消息 / "
+                f"{format_int(res['file_count'])} 文件 / {format_int(res['failure_count'])} 失败跳过 / "
+                f"体积 {_format_bytes_human(res['db_size_bytes'])}"
+            )
+            by_tool = res.get("by_tool") or {}
+            _out("按工具: " + " | ".join(f"{t}={by_tool.get(t, 0)}" for t in CHAT_TOOLS))
+            if res.get("last_indexed_at"):
+                _out(f"上次索引: {res['last_indexed_at']}（耗时 {res['last_duration_ms']} ms）")
+        _out(f"隐私提示: {res['privacy_notice']}")
+        return 0
+
+    if sub == "failures":
+        res = list_chat_failures(paths, limit=int(args.limit))
+        if as_json:
+            _out(format_json(res))
+            return 0
+        fails = res.get("failures") or []
+        if not fails:
+            _out("暂无解析失败或跳过记录。" if res.get("indexed") else "尚未建立会话索引（chat.db 不存在）。")
+            return 0
+        rows = [[f["reason"], _format_bytes_human(f["size"]), f["seen_at"], f["path"]] for f in fails]
+        _out(render_table(["原因", "大小", "记录时间", "路径"], rows))
+        return 0
+
+    if sub == "view":
+        date_err = _validate_date_args(args.date_from, args.date_to)
+        if date_err:
+            _out(format_json({"ok": False, "error": date_err}) if as_json else f"[错误] {date_err}", err=not as_json)
+            return 2
+        res = build_chat_view(
+            paths,
+            query=args.query or "",
+            tool=args.tool,
+            project=args.project,
+            role=args.role,
+            date_from=args.date_from,
+            date_to=args.date_to,
+            path_substr=args.path_substr,
+            sort=args.sort,
+            limit=int(args.limit),
+            session=args.session,
+            turn=args.turn,
+            full=bool(args.full),
+        )
+        _out(format_json(res))
+        return 0
+
+    return 1
+
+
 def _cmd_doctor(args: argparse.Namespace) -> int:
     paths = get_paths()
     report = run_doctor(paths)
@@ -993,7 +1660,9 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
             "一致" if dr["in_legacy_script"] is True
             else ("不一致" if dr["in_legacy_script"] is False else ("无旧脚本" if not dr["script_exists"] else "-"))
         )
-        if not tr["sessions_exists"]:
+        if not tr.get("sessions_supported", True):
+            sessions_str = "不支持"
+        elif not tr["sessions_exists"]:
             sessions_str = "尚无日志"
         elif tr["sessions_readable"]:
             sessions_str = f"{tr['sessions_file_count']} 文件"
@@ -1052,6 +1721,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_prov = sub.add_parser("providers", help="列出或校验提供方与预设目录")
     p_prov.add_argument("--check", action="store_true", help="运行端点与 1M 上下文护栏校验")
     p_prov.add_argument("--tool", choices=TOOLS)
+    p_prov.add_argument("--provider", help="只列出指定提供方 ID 的信息与预设")
     p_prov.add_argument("--json", action="store_true")
     p_prov.set_defaults(func=_cmd_providers)
 
@@ -1063,6 +1733,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_use.add_argument("--force", action="store_true", help="在检测到外部修改时仍强制覆盖")
     p_use.add_argument("--json", action="store_true")
     p_use.set_defaults(func=_cmd_use)
+
+    p_sf = sub.add_parser("sync-from", help="以某个 Agent 的当前模型/提供方/Key 为准，覆盖其他支持的 Agent")
+    p_sf.add_argument("source", nargs="?", choices=TOOLS, default="claude", help="基准 Agent 工具（默认 claude）")
+    p_sf.add_argument("--targets", help="仅同步到指定工具（逗号分隔，如 codex,kimi）")
+    p_sf.add_argument("--include-unconfigured", action="store_true", help="同时初始化尚未存在配置文件的受支持工具")
+    p_sf.add_argument("--dry-run", action="store_true", help="只预览脱敏差异，不写入")
+    p_sf.add_argument("--yes", action="store_true", help="确认落盘覆盖")
+    p_sf.add_argument("--force", action="store_true", help="在检测到外部修改时仍强制覆盖")
+    p_sf.add_argument("--json", action="store_true")
+    p_sf.set_defaults(func=_cmd_sync_from)
+
+    p_rst = sub.add_parser("reset", help="一键重置某个或全部 Agent 回官方默认登录账号")
+    p_rst.add_argument("tool", nargs="?", choices=TOOLS, help="要重置的 Agent 工具")
+    p_rst.add_argument("--all", action="store_true", help="重置全部已配置的 Agent 工具")
+    p_rst.add_argument("--dry-run", action="store_true", help="只预览脱敏差异，不写入")
+    p_rst.add_argument("--yes", action="store_true", help="确认落盘重置")
+    p_rst.add_argument("--force", action="store_true", help="在检测到外部修改时仍强制覆盖")
+    p_rst.add_argument("--json", action="store_true")
+    p_rst.set_defaults(func=_cmd_reset)
 
     p_res = sub.add_parser("restore", help="回滚配置到最新或指定备份（回滚前再次备份当前状态）")
     p_res.add_argument("tool", choices=TOOLS)
@@ -1100,6 +1789,87 @@ def build_parser() -> argparse.ArgumentParser:
     p_sec_imp.add_argument("--overwrite", action="store_true", help="覆盖 DPAPI 中已存在但值不同的同名密钥")
     p_sec_imp.add_argument("--json", action="store_true")
     p_sec.set_defaults(func=_cmd_secrets)
+
+    p_ov = sub.add_parser("overview", help="总览：三工具状态、Key 档案与近 N 天每日 Token 消耗")
+    p_ov.add_argument("--days", type=int, default=14, help="统计最近天数（1-90，默认 14）")
+    p_ov.add_argument("--no-sync", action="store_true", help="跳过日志增量扫描，仅查询缓存")
+    p_ov.add_argument("--json", action="store_true")
+    p_ov.set_defaults(func=_cmd_overview)
+
+    p_keys = sub.add_parser("keys", help="多 Key 档案管理：别名、一键切换与健康自动切换")
+    p_keys.add_argument("--json", action="store_true")
+    keys_sub = p_keys.add_subparsers(dest="keys_cmd", required=True)
+
+    p_k_list = keys_sub.add_parser("list", help="列出 Key 档案（密钥仅显示末4位）与当前使用状态")
+    p_k_list.add_argument("--tool", choices=TOOLS)
+    p_k_list.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_k_add = keys_sub.add_parser("add", help="登记一个带别名的 Key 档案（可同时录入密钥）")
+    p_k_add.add_argument("--id", help="档案 ID（可选，留空自动生成）")
+    p_k_add.add_argument("--alias", required=True, help="显示别名，如 蚂蚁预付费 / DeepSeek 原生")
+    p_k_add.add_argument("--tool", required=True, choices=TOOLS)
+    p_k_add.add_argument("--provider", required=True, help="提供方 ID，如 antdigital / deepseek / volc")
+    p_k_add.add_argument("--preset", help="切换时使用的预设名（可选，留空自动选默认预设）")
+    p_k_add.add_argument("--priority", type=int, default=None, help="优先级（数字越小越优先，自动切换按此排序）")
+    p_k_add.add_argument("--notes", help="备注")
+    g_add = p_k_add.add_mutually_exclusive_group()
+    g_add.add_argument("--api-key", help="直接加密写入 DPAPI 的密钥值（供本机 WebUI 密码框使用，建议前缀 secret=）")
+    g_add.add_argument("--from-env", help="从环境变量读取密钥值")
+    g_add.add_argument("--stdin", action="store_true", help="从标准输入读取密钥值")
+    p_k_add.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_k_sec = keys_sub.add_parser("set-secret", help="为 Key 档案安全录入/更新密钥")
+    p_k_sec.add_argument("id")
+    g_sec = p_k_sec.add_mutually_exclusive_group()
+    g_sec.add_argument("--api-key", help="直接加密写入 DPAPI 的密钥值（供本机 WebUI 密码框使用，建议前缀 secret=）")
+    g_sec.add_argument("--from-env", help="从环境变量读取密钥值")
+    g_sec.add_argument("--stdin", action="store_true", help="从标准输入读取密钥值")
+    p_k_sec.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_k_upd = keys_sub.add_parser("update", help="修改别名、预设、优先级、备注、密钥或启用状态")
+    p_k_upd.add_argument("id")
+    p_k_upd.add_argument("--alias")
+    p_k_upd.add_argument("--preset")
+    p_k_upd.add_argument("--priority", type=int)
+    p_k_upd.add_argument("--notes")
+    p_k_upd.add_argument("--api-key", help="更新加密存入 DPAPI 的密钥值（建议前缀 secret=）")
+    p_k_upd.add_argument("--enable", action="store_true")
+    p_k_upd.add_argument("--disable", action="store_true")
+    p_k_upd.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_k_del = keys_sub.add_parser("delete", help="删除 Key 档案及其 DPAPI 密钥")
+    p_k_del.add_argument("id")
+    p_k_del.add_argument("--yes", action="store_true")
+    p_k_del.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_k_use = keys_sub.add_parser("use", help="一键切换某个 Key 档案（先预演，加 --yes 落盘）")
+    p_k_use.add_argument("profile_id")
+    p_k_use.add_argument("--dry-run", action="store_true")
+    p_k_use.add_argument("--yes", action="store_true")
+    p_k_use.add_argument("--force", action="store_true")
+    p_k_use.add_argument("--auto-fallback", action="store_true", help="目标 Key 不健康时自动回退到下一个健康档案")
+    p_k_use.add_argument("--timeout", type=float, default=8.0)
+    p_k_use.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_k_auto = keys_sub.add_parser("auto-switch", help="探测所有 Key 档案健康状态，当前不健康时自动切到下一个健康档案")
+    p_k_auto.add_argument("--tool", choices=TOOLS)
+    p_k_auto.add_argument("--dry-run", action="store_true")
+    p_k_auto.add_argument("--yes", action="store_true")
+    p_k_auto.add_argument("--force", action="store_true")
+    p_k_auto.add_argument("--timeout", type=float, default=8.0)
+    p_k_auto.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_k_imp = keys_sub.add_parser("import-legacy", help="从旧切换脚本与当前 CLI 配置导入 Key 为带别名的档案")
+    p_k_imp.add_argument("--dry-run", action="store_true")
+    p_k_imp.add_argument("--yes", action="store_true")
+    p_k_imp.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_k_disc = keys_sub.add_parser("discover", help="自动扫描各 Agent 配置、环境变量与旧脚本，发现并导入 Key")
+    p_k_disc.add_argument("--dry-run", action="store_true")
+    p_k_disc.add_argument("--yes", action="store_true")
+    p_k_disc.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_keys.set_defaults(func=_cmd_keys)
 
     p_price = sub.add_parser("price", help="查看或维护模型单价表（元/百万 token）")
     price_sub = p_price.add_subparsers(dest="price_cmd", required=True)
@@ -1139,12 +1909,33 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp_usage.add_argument("--json", action="store_true")
     p_exp_usage.set_defaults(func=_cmd_export)
 
-    p_ms = sub.add_parser("models-sync", help="拉取提供方 /models 与本地预设目录比对（标出下线/改名/新增模型）")
-    p_ms.add_argument("--tool", choices=TOOLS, help="只比对指定工具的预设")
+    p_ms = sub.add_parser("models-sync", help="拉取提供方 /models 与本地预设目录比对，并可选自动添加新模型")
+    p_ms.add_argument("--tool", choices=TOOLS, help="只比对或添加指定工具的预设")
     p_ms.add_argument("--provider", help="只检查指定提供方 ID")
     p_ms.add_argument("--timeout", type=float, default=10.0)
+    p_ms.add_argument("--apply", action="store_true", help="自动为新发现的对话模型生成预设")
+    p_ms.add_argument("--dry-run", action="store_true", help="只预览新增预设 diff，不写入")
+    p_ms.add_argument("--yes", action="store_true", help="确认将新增预设写入 config.toml")
     p_ms.add_argument("--json", action="store_true")
     p_ms.set_defaults(func=_cmd_models_sync)
+
+    p_mod = sub.add_parser("models", help="手动添加或移除自定义模型预设")
+    p_mod.add_argument("--json", action="store_true")
+    mod_sub = p_mod.add_subparsers(dest="models_cmd", required=True)
+    p_mod_add = mod_sub.add_parser("add", help="添加自定义模型预设到 config.toml")
+    p_mod_add.add_argument("--tool", required=True, choices=TOOLS)
+    p_mod_add.add_argument("--provider", required=True, help="提供方 ID")
+    p_mod_add.add_argument("--model", required=True, help="模型 ID")
+    p_mod_add.add_argument("--name", help="预设名（可选，留空自动生成）")
+    p_mod_add.add_argument("--description", help="说明")
+    p_mod_add.add_argument("--is-1m", action="store_true", help="Claude 1M 上下文预设")
+    p_mod_add.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    p_mod_rm = mod_sub.add_parser("remove", help="移除用户自定义模型预设（不能移除内置预设）")
+    p_mod_rm.add_argument("--tool", required=True, choices=TOOLS)
+    p_mod_rm.add_argument("--name", required=True, help="预设名")
+    p_mod_rm.add_argument("--yes", action="store_true")
+    p_mod_rm.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    p_mod.set_defaults(func=_cmd_models)
 
     p_ch = sub.add_parser("creds-health", help="凭据到期登记与提醒（仅存元数据，不存明文）")
     p_ch.add_argument("--json", action="store_true")
@@ -1197,6 +1988,75 @@ def build_parser() -> argparse.ArgumentParser:
     p_doc.add_argument("--json", action="store_true")
     p_doc.set_defaults(func=_cmd_doctor)
 
+    p_chat = sub.add_parser("chat", help="AI 会话历史检索（独立 chat.db + FTS5，按需索引）")
+    p_chat.add_argument("--json", action="store_true")
+    chat_sub = p_chat.add_subparsers(dest="chat_cmd", required=True)
+
+    p_ch_idx = chat_sub.add_parser("index", help="增量扫描并更新 chat.db（全量重建请加 --full）")
+    p_ch_idx.add_argument("--full", action="store_true", help="清空并全量重建所选工具索引")
+    p_ch_idx.add_argument("--tool", choices=CHAT_TOOLS, help="仅索引指定工具")
+    p_ch_idx.add_argument("--include-thinking", action="store_true", help="收录思考块（默认跳过）")
+    p_ch_idx.add_argument("--include-subagents", action="store_true", help="收录子代理会话（默认跳过）")
+    p_ch_idx.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_ch_srch = chat_sub.add_parser("search", help="全文检索会话（多词 AND、引号短语、-排除词）")
+    p_ch_srch.add_argument("query", nargs="+", help="检索词")
+    p_ch_srch.add_argument("--tool", choices=CHAT_TOOLS)
+    p_ch_srch.add_argument("--project")
+    p_ch_srch.add_argument("--role", choices=("user", "assistant", "thinking"))
+    p_ch_srch.add_argument("--from", dest="date_from", help="起始本地日期 YYYY-MM-DD")
+    p_ch_srch.add_argument("--to", dest="date_to", help="结束本地日期 YYYY-MM-DD")
+    p_ch_srch.add_argument("--path", dest="path_substr", help="cwd 或源文件路径子串")
+    p_ch_srch.add_argument("--sort", choices=("relevance", "recent"), default="relevance")
+    p_ch_srch.add_argument("--limit", type=int, default=20)
+    p_ch_srch.add_argument("--no-color", action="store_true")
+    p_ch_srch.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_ch_show = chat_sub.add_parser("show", help="查看会话概要或指定轮次完整问答（<session-id[:turn]>）")
+    p_ch_show.add_argument("target", help="session-id 或 session-id:turn")
+    p_ch_show.add_argument("--full", action="store_true", help="输出完整正文不截断")
+    p_ch_show.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_ch_open = chat_sub.add_parser("open", help="恢复指定会话（支持 chat_last.json 序号或 session-id）")
+    p_ch_open.add_argument("target", help="搜索结果序号或 session-id")
+    p_ch_open.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_ch_sess = chat_sub.add_parser("sessions", help="按最近更新时间列出已索引会话")
+    p_ch_sess.add_argument("--tool", choices=CHAT_TOOLS)
+    p_ch_sess.add_argument("--project")
+    p_ch_sess.add_argument("--limit", type=int, default=30)
+    p_ch_sess.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_ch_exp = chat_sub.add_parser("export", help="导出单会话为 Markdown（默认写 reports 目录）")
+    p_ch_exp.add_argument("session", help="session-id")
+    p_ch_exp.add_argument("--format", choices=("md",), default="md")
+    p_ch_exp.add_argument("-o", "--out", help="指定输出文件路径")
+    p_ch_exp.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_ch_st = chat_sub.add_parser("stats", help="查看 chat.db 索引规模与隐私提示")
+    p_ch_st.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_ch_fail = chat_sub.add_parser("failures", help="列出解析失败或跳过文件与原因")
+    p_ch_fail.add_argument("--limit", type=int, default=50)
+    p_ch_fail.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_ch_view = chat_sub.add_parser("view", help="供 WadeCliHub「会话检索」页面使用的只读聚合接口")
+    p_ch_view.add_argument("--query", default="")
+    p_ch_view.add_argument("--tool", choices=CHAT_TOOLS)
+    p_ch_view.add_argument("--project")
+    p_ch_view.add_argument("--role", choices=("user", "assistant", "thinking"))
+    p_ch_view.add_argument("--from", dest="date_from")
+    p_ch_view.add_argument("--to", dest="date_to")
+    p_ch_view.add_argument("--path", dest="path_substr")
+    p_ch_view.add_argument("--sort", choices=("relevance", "recent"), default="relevance")
+    p_ch_view.add_argument("--limit", type=int, default=30)
+    p_ch_view.add_argument("--session")
+    p_ch_view.add_argument("--turn", type=int)
+    p_ch_view.add_argument("--full", action="store_true")
+    p_ch_view.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_chat.set_defaults(func=_cmd_chat)
+
     return parser
 
 
@@ -1214,6 +2074,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             _out(f"[错误] {msg}", err=True)
         return 2
     except CredsHealthError as exc:
+        msg = str(exc)
+        if getattr(args, "json", False):
+            _out(format_json({"ok": False, "error": msg}))
+        else:
+            _out(f"[错误] {msg}", err=True)
+        return 2
+    except KeysError as exc:
         msg = str(exc)
         if getattr(args, "json", False):
             _out(format_json({"ok": False, "error": msg}))

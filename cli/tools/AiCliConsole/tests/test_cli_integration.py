@@ -60,7 +60,7 @@ class TestCliIntegration(unittest.TestCase):
         code, out, _ = self._run(["status", "--json"])
         self.assertEqual(code, 0)
         data = json.loads(out)
-        self.assertEqual(len(data), 3)
+        self.assertEqual(len(data), 5)
         self.assertNotIn("sk-fake-0000000000000000000000001234", out)
 
         code, out, _ = self._run(["providers", "--check"])

@@ -73,9 +73,9 @@
                                     <Button Grid.Row="0" Grid.Column="2" Content="浏览…" Style="{StaticResource SmallButton}"
                                             Margin="8,0,0,0" Click="BrowseWorkIndex_Click" />
 
-                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="EdgeIconFusion.exe（预留）" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="EdgeIconFusion.exe" VerticalAlignment="Center" ToolTip="Edge 图标融合程序路径（留空自动在数据目录 / 桌面 / PATH 查找）" />
                                     <TextBox Grid.Row="2" Grid.Column="1" x:Name="EdgeIconFusionPathBox"
-                                             ToolTip="可选：项目图标生成入口" />
+                                             ToolTip="可选：Edge 图标融合程序路径（留空自动在桌面 / PATH 查找）" />
                                     <Button Grid.Row="2" Grid.Column="2" Content="浏览…" Style="{StaticResource SmallButton}"
                                             Margin="8,0,0,0" Click="BrowseEdgeIconFusion_Click" />
 
@@ -91,7 +91,7 @@
                                             Click="ReadEdgeProfiles_Click" />
                                 </Grid>
                                 <TextBlock Style="{StaticResource MutedText}" Margin="0,6,0,0" TextWrapping="Wrap"
-                                           Text="WorkIndex 终端会在新窗口执行 wi search --project &lt;项目名&gt;；EdgeIconFusion 为预留入口；PersonalNote 仅在创建 CR 脚手架勾选登记时写入 _work\WorkspaceLauncher。" />
+                                           Text="WorkIndex 终端会在新窗口执行 wi search --project &lt;项目名&gt;；EdgeIconFusion 启动 Edge 图标融合并预选项目的 Edge Profile；PersonalNote 仅在创建 CR 脚手架勾选登记时写入 _work\WorkspaceLauncher。" />
 
                                 <TextBlock Text="生产主机名清单（每行一个 host；命中主机的 testUrls 一律拦截）" Style="{StaticResource SectionText}" Margin="0,14,0,6" />
                                 <TextBox x:Name="ProductionHostsBox" AcceptsReturn="True" TextWrapping="NoWrap"

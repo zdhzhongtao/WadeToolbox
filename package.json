@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.2.0",
   "workspaces": [
-    "web"
+    "web/toolbox"
   ],
   "scripts": {
     "dev": "npm run dev --workspace=wadetoolbox-web",

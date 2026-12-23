@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "note": "PhET 单文件仿真（CC BY-NC 4.0）与 MIT 主仓物理隔离：文件不提交进 Git，由 scripts/fetch-embeds.mjs 按需拉取到 public/embeds/phet/ 并校验 SHA256。sha256 为上游原始文件的哈希；localSha256 为移除统计脚本后的本地文件哈希。",
+  "embeds": [
+    {
+      "id": "geometric-optics",
+      "title": "几何光学",
+      "simVersion": "1.3.18",
+      "url": "https://phet.colorado.edu/sims/html/geometric-optics/1.3.18/geometric-optics_zh_CN.html",
+      "sourcePage": "https://phet.colorado.edu/zh_CN/simulations/geometric-optics",
+      "file": "embeds/phet/geometric-optics/geometric-optics_zh_CN.html",
+      "sha256": "fa7cec712eb147fbcab04b83a29b155221a3237c750d3f1c6914a43c361d4455",
+      "localSha256": "e3bbcb900b627ef6b76886013063fc75723d04cbc6e7a1dacda758506b972c23",
+      "size": 2353331,
+      "license": "CC BY-NC 4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by-nc/4.0/",
+      "attribution": "Geometric Optics 1.3.18 — Simulation by PhET Interactive Simulations, University of Colorado Boulder, licensed under CC BY-NC 4.0 (https://phet.colorado.edu). 中文界面：几何光学。",
+      "modifications": [
+        "已移除统计脚本（Google Tag Manager / PhET yotta 统计代码），其余内容未改动。"
+      ]
+    },
+    {
+      "id": "circuit-construction-kit-dc",
+      "title": "电路搭建套件：直流",
+      "simVersion": "1.5.4",
+      "url": "https://phet.colorado.edu/sims/html/circuit-construction-kit-dc/1.5.4/circuit-construction-kit-dc_zh_CN.html",
+      "sourcePage": "https://phet.colorado.edu/zh_CN/simulations/circuit-construction-kit-dc",
+      "file": "embeds/phet/circuit-construction-kit-dc/circuit-construction-kit-dc_zh_CN.html",
+      "sha256": "3a0838abb0688720d3b5611ff9cfdb047549053d92d8a71d31fcb14fd73866c4",
+      "localSha256": "1c1f80234d8fd00bc7f7e6ed25d2737940f93ffcc3c785dad69df520f2896783",
+      "size": 3509651,
+      "license": "CC BY-NC 4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by-nc/4.0/",
+      "attribution": "Circuit Construction Kit: DC 1.5.4 — Simulation by PhET Interactive Simulations, University of Colorado Boulder, licensed under CC BY-NC 4.0 (https://phet.colorado.edu). 中文界面：电路搭建套件：直流。",
+      "modifications": [
+        "已移除统计脚本（Google Tag Manager / PhET yotta 统计代码），其余内容未改动。"
+      ]
+    },
+    {
+      "id": "balancing-act",
+      "title": "平衡游戏",
+      "simVersion": "1.3.9",
+      "url": "https://phet.colorado.edu/sims/html/balancing-act/1.3.9/balancing-act_zh_CN.html",
+      "sourcePage": "https://phet.colorado.edu/zh_CN/simulations/balancing-act",
+      "file": "embeds/phet/balancing-act/balancing-act_zh_CN.html",
+      "sha256": "65ed25ae5ba46e6ea2260c7b1c714b8cd430b8113ae4643077c8297137d9f5c0",
+      "localSha256": "e7cc309d78cb26f04cc5a156d2d28f641c59b1c6b6a1409b227662b21ec37f8c",
+      "size": 3152682,
+      "license": "CC BY-NC 4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by-nc/4.0/",
+      "attribution": "Balancing Act 1.3.9 — Simulation by PhET Interactive Simulations, University of Colorado Boulder, licensed under CC BY-NC 4.0 (https://phet.colorado.edu). 中文界面：平衡游戏。",
+      "modifications": [
+        "已移除统计脚本（Google Tag Manager / PhET yotta 统计代码），其余内容未改动。"
+      ]
+    },
+    {
+      "id": "acid-base-solutions",
+      "title": "酸碱溶液",
+      "simVersion": "1.3.17",
+      "url": "https://phet.colorado.edu/sims/html/acid-base-solutions/1.3.17/acid-base-solutions_zh_CN.html",
+      "sourcePage": "https://phet.colorado.edu/zh_CN/simulations/acid-base-solutions",
+      "file": "embeds/phet/acid-base-solutions/acid-base-solutions_zh_CN.html",
+      "sha256": "0bf88c06603e4b1e2fec15e214240bb4bfa298e501d5ad6442428a759122859f",
+      "localSha256": "556ecdcddbbefeb2080648d34182d9cdf79eb87a067c39af0b81020fdca606e5",
+      "size": 2615780,
+      "license": "CC BY-NC 4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by-nc/4.0/",
+      "attribution": "Acid-Base Solutions 1.3.17 — Simulation by PhET Interactive Simulations, University of Colorado Boulder, licensed under CC BY-NC 4.0 (https://phet.colorado.edu). 中文界面：酸碱溶液。",
+      "modifications": [
+        "已移除统计脚本（Google Tag Manager / PhET yotta 统计代码），其余内容未改动。"
+      ]
+    },
+    {
+      "id": "balancing-chemical-equations",
+      "title": "配平化学方程式",
+      "simVersion": "2.1.4",
+      "url": "https://phet.colorado.edu/sims/html/balancing-chemical-equations/2.1.4/balancing-chemical-equations_zh_CN.html",
+      "sourcePage": "https://phet.colorado.edu/zh_CN/simulations/balancing-chemical-equations",
+      "file": "embeds/phet/balancing-chemical-equations/balancing-chemical-equations_zh_CN.html",
+      "sha256": "95c9e2297d0dbcce98d4f9cd20b2dbbd80bcab9e44632466ae0b43b8a7e223a0",
+      "localSha256": "135d6c3fb83dc0e281036a04d4177f9423661c1f18542cbd300ae7adfb3dc343",
+      "size": 2701029,
+      "license": "CC BY-NC 4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by-nc/4.0/",
+      "attribution": "Balancing Chemical Equations 2.1.4 — Simulation by PhET Interactive Simulations, University of Colorado Boulder, licensed under CC BY-NC 4.0 (https://phet.colorado.edu). 中文界面：配平化学方程式。",
+      "modifications": [
+        "已移除统计脚本（Google Tag Manager / PhET yotta 统计代码），其余内容未改动。"
+      ]
+    }
+  ]
+}

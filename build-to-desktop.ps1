@@ -15,7 +15,7 @@
 .PARAMETER Tool
     直接指定要编译的工具，跳过选择窗口。可逗号分隔多个：
     -Tool MdViewer,TableDiff 或 -Tool all。
-    可选值：MdViewer、MoneyCalc、SheetSplitter、TableDiff、WorkEnc、WorkspaceLauncher、DocForge、DuckLens、AiCliConsoleTray、all。
+    可选值：MdViewer、MoneyCalc、SheetSplitter、TableDiff、WorkEnc、WorkspaceLauncher、DocForge、DuckLens、AiCliConsoleTray、EdgeIconFusion、all。
 
 .PARAMETER SkipTests
     跳过编译前的单元测试（默认会先跑所选工具的全部测试）。
@@ -124,6 +124,16 @@ $toolDefs = @(
         )
     },
     [pscustomobject]@{
+        Key     = 'EdgeIconFusion'
+        Title   = 'Edge 图标融合'
+        Kind    = 'single'
+        Project = Join-Path $script:root 'desktop\EdgeIconFusion\EdgeIconFusion.csproj'
+        ExeName = 'EdgeIconFusion.exe'
+        Tests   = @(
+            (Join-Path $script:root 'desktop\EdgeIconFusion\EdgeIconFusion.Tests\EdgeIconFusion.Tests.csproj')
+        )
+    },
+    [pscustomobject]@{
         Key     = 'AiCliConsoleTray'
         Title   = 'AI CLI 快切面板'
         Kind    = 'single'
@@ -175,7 +185,7 @@ function New-ToolPickerForm {
     $form.TopMost = $true
     $form.ShowInTaskbar = $true
     $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
-    $form.ClientSize = New-Object System.Drawing.Size(440, 540)
+    $form.ClientSize = New-Object System.Drawing.Size(440, 580)
     $form.BackColor = [System.Drawing.Color]::FromArgb(248, 250, 252)
     $form.Font = $fontUi
 
@@ -189,7 +199,7 @@ function New-ToolPickerForm {
 
     $panel = New-Object System.Windows.Forms.Panel
     $panel.Location = New-Object System.Drawing.Point(20, 56)
-    $panel.Size = New-Object System.Drawing.Size(400, 336)
+    $panel.Size = New-Object System.Drawing.Size(400, 372)
     $panel.BackColor = [System.Drawing.Color]::White
     $panel.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
     $form.Controls.Add($panel)
@@ -214,7 +224,7 @@ function New-ToolPickerForm {
     $runTestsBox = New-Object System.Windows.Forms.CheckBox
     $runTestsBox.Text = '编译前先跑单元测试'
     $runTestsBox.AutoSize = $true
-    $runTestsBox.Location = New-Object System.Drawing.Point(22, 408)
+    $runTestsBox.Location = New-Object System.Drawing.Point(22, 444)
     $runTestsBox.ForeColor = [System.Drawing.Color]::FromArgb(30, 41, 59)
     $runTestsBox.Checked = $DefaultRunTests
     $form.Controls.Add($runTestsBox)
@@ -223,7 +233,7 @@ function New-ToolPickerForm {
     $hint.Text = 'MdViewer 产出安装包；其余产出单文件 exe，编译完成后都会复制到桌面。'
     $hint.Font = $fontSmall
     $hint.ForeColor = [System.Drawing.Color]::FromArgb(100, 116, 139)
-    $hint.Location = New-Object System.Drawing.Point(22, 442)
+    $hint.Location = New-Object System.Drawing.Point(22, 478)
     $hint.AutoSize = $true
     $form.Controls.Add($hint)
 
@@ -236,7 +246,7 @@ function New-ToolPickerForm {
     $okBtn.BackColor = [System.Drawing.Color]::FromArgb(37, 99, 235)
     $okBtn.ForeColor = [System.Drawing.Color]::White
     $okBtn.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $okBtn.Location = New-Object System.Drawing.Point(192, 484)
+    $okBtn.Location = New-Object System.Drawing.Point(192, 520)
     $okBtn.Size = New-Object System.Drawing.Size(128, 38)
     $okBtn.Add_Click({
         $f = $this.FindForm()
@@ -260,7 +270,7 @@ function New-ToolPickerForm {
     $cancelBtn.BackColor = [System.Drawing.Color]::FromArgb(226, 232, 240)
     $cancelBtn.ForeColor = [System.Drawing.Color]::FromArgb(30, 41, 59)
     $cancelBtn.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $cancelBtn.Location = New-Object System.Drawing.Point(328, 484)
+    $cancelBtn.Location = New-Object System.Drawing.Point(328, 520)
     $cancelBtn.Size = New-Object System.Drawing.Size(92, 38)
     $cancelBtn.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
     $form.Controls.Add($cancelBtn)

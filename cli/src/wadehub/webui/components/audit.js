@@ -98,12 +98,13 @@ export function renderAuditView({ tools, onRefillParams }) {
             el("td", {}, el("span", { class: `badge ${sm.cls}`, text: sm.label })),
             el("td", { class: "mono", text: String(rec.exit_code ?? "-") }),
             el("td", { text: `${rec.duration_ms ?? 0} ms` }),
+            el("td", { class: "mono small cmd-cell", title: rec.command_line || "", text: rec.command_line || "-" }),
           ]);
           tbody.appendChild(tr);
         }
         const table = el("table", { class: "data-table" }, [
           el("thead", {}, el("tr", {}, [
-            "时间", "工具", "命令", "阶段", "模式", "状态", "退出码", "耗时",
+            "时间", "工具", "命令", "阶段", "模式", "状态", "退出码", "耗时", "实际执行命令",
           ].map((h) => el("th", { text: h })))),
           tbody,
         ]);

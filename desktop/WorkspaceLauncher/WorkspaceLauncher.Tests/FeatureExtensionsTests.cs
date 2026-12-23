@@ -447,5 +447,27 @@ namespace WorkspaceLauncher.Tests
                 SafeDelete(tempDir);
             }
         }
+
+        [Fact]
+        public void ToolboxIntegration_ResolvesEdgeIconFusionExecutable()
+        {
+            string tempDir = NewTempDir();
+            try
+            {
+                string exe = Path.Combine(tempDir, "EdgeIconFusion.exe");
+                File.WriteAllBytes(exe, new byte[] { 0x4D, 0x5A });
+                Assert.Equal(Path.GetFullPath(exe), ToolboxIntegration.ResolveEdgeIconFusionExecutable(exe, null));
+                Assert.Null(ToolboxIntegration.ResolveEdgeIconFusionExecutable(Path.Combine(tempDir, "missing.exe"), null));
+                Assert.Equal(Path.GetFullPath(exe), ToolboxIntegration.ResolveEdgeIconFusionExecutable(string.Empty, tempDir));
+                Assert.Equal(Path.GetFullPath(exe), ToolboxIntegration.ResolveEdgeIconFusionExecutable("  ", null, tempDir, tempDir));
+                string emptyDataDir = Path.Combine(tempDir, "empty-data");
+                Directory.CreateDirectory(emptyDataDir);
+                Assert.Null(ToolboxIntegration.ResolveEdgeIconFusionExecutable(string.Empty, emptyDataDir, @"C:\NoSuchDir", emptyDataDir));
+            }
+            finally
+            {
+                SafeDelete(tempDir);
+            }
+        }
     }
 }

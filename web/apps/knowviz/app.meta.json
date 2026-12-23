@@ -1,0 +1,12 @@
+{
+  "id": "knowviz",
+  "name": "KnowViz · 知识可视化",
+  "shortName": "KnowViz",
+  "badge": "K",
+  "accent": "#0f766e",
+  "accentSoft": "#dff3f0",
+  "stack": "React 19 · Tailwind v4 · MDX",
+  "order": 2,
+  "description": "覆盖小学 5–6、初中 7–9、高中 10–12 的数理化生地信交互式知识点实验与原理讲解。",
+  "tags": ["交互实验", "数理化生地信", "15 知识点"]
+}

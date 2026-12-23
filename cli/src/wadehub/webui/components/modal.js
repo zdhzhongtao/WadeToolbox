@@ -1,5 +1,6 @@
 // Modal dialogs (confirmation with focus on Cancel, artifact HTML sandbox preview, search modal).
 
+import { buildCommandPreview } from "../command_preview.js";
 import { clear, el, renderObjectCards, renderAnsiText } from "../render.js";
 
 const modalRoot = () => document.getElementById("modal-root");
@@ -68,6 +69,7 @@ export function confirmDialog({
 
 export function commandConfirmModal({
   toolName,
+  tool = null,
   commandDef,
   params,
   previewResult = null,
@@ -80,6 +82,22 @@ export function commandConfirmModal({
     const dangerParams = (commandDef.params || []).filter(
       (p) => p.risk === "danger" && params[p.name]
     );
+
+    const commitLineEl = el("pre", { class: "pre-box cmd-line" });
+    const previewLineEl = el("pre", { class: "pre-box cmd-line" });
+    const refreshCommitLine = () => {
+      const line = previewResult?.command_line || "";
+      if (line) previewLineEl.textContent = line;
+      if (tool) {
+        commitLineEl.textContent = buildCommandPreview({
+          tool,
+          commandDef,
+          params,
+          phase: "commit",
+          escalate: Array.from(selectedEscalations),
+        });
+      }
+    };
 
     const cancelBtn = el("button", {
       class: "btn",
@@ -95,13 +113,36 @@ export function commandConfirmModal({
       },
     });
 
+    const maskedParams = {};
+    for (const [k, v] of Object.entries(params || {})) {
+      const pdef = (commandDef.params || []).find((p) => p.name === k);
+      maskedParams[k] = pdef?.sensitive ? "***" : v;
+    }
+
     const parts = [
       el("div", { class: "row-between" }, [
         el("h3", { class: "card-title", text: isRetryAfterFailure ? `需要升级确认：${commandDef.label}` : `确认操作：${toolName} · ${commandDef.label}` }),
         el("span", { class: `badge ${commandDef.mode === "danger" ? "badge-danger" : "badge-warn"}`, text: commandDef.mode === "danger" ? "危险操作" : "写操作" }),
       ]),
-      el("div", { class: "small muted mono", text: `命令路径：${commandDef.argv.join(" ")}  |  参数：${JSON.stringify(params)}` }),
+      el("div", { class: "small muted mono", text: `命令路径：${commandDef.argv.join(" ")}  |  参数：${JSON.stringify(maskedParams)}` }),
     ];
+
+    if (previewResult?.command_line) {
+      parts.push(
+        el("div", { class: "stack-sm" }, [
+          el("strong", { class: "small", text: "已执行预演命令（实际命令行）" }),
+          previewLineEl,
+        ])
+      );
+    }
+    if (tool) {
+      parts.push(
+        el("div", { class: "stack-sm" }, [
+          el("strong", { class: "small", text: "确认后将执行（实际命令行）" }),
+          commitLineEl,
+        ])
+      );
+    }
 
     if (dangerParams.length > 0) {
       parts.push(
@@ -158,6 +199,7 @@ export function commandConfirmModal({
         cb.addEventListener("change", () => {
           if (cb.checked) selectedEscalations.add(esc.flag);
           else selectedEscalations.delete(esc.flag);
+          refreshCommitLine();
         });
         box.appendChild(
           el("label", { class: "checkbox-row danger-row" }, [
@@ -169,6 +211,7 @@ export function commandConfirmModal({
       parts.push(box);
     }
 
+    refreshCommitLine();
     parts.push(el("div", { class: "row", style: "justify-content:flex-end;margin-top:8px" }, [cancelBtn, okBtn]));
     openModal(el("div", { class: "modal-card stack" }, parts), {
       onClose: () => resolve({ confirmed: false, escalate: [] }),

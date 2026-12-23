@@ -1,0 +1,10 @@
+{"type":"profile.bind","agentId":"main","modelAlias":"kimi-k2","systemPrompt":"SYSTEM_PROMPT_MARKER_KIMI","time":1766286000000}
+{"type":"llm.request","agentId":"main","model":"kimi-k2.5","time":1766286001000}
+{"type":"context.append_message","agentId":"main","message":{"role":"user","content":[{"type":"text","text":"请帮我排查 PowerAutomate 流程超时原因"}]},"time":1766286002000}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"content.part","part":{"type":"think","think":"KIMI_THINKING_MARKER"}},"time":1766286003000}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"content.part","part":{"type":"text","text":"建议先检查 "}},"time":1766286004000}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"content.part","part":{"type":"text","text":"retry_policy 配置，"}},"time":1766286005000}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"content.part","part":{"type":"text","text":"并避免大批量同步查询。"}},"time":1766286006000}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"tool.call","name":"Bash","args":{"command":"TOOL_CALL_MARKER_KIMI"}},"time":1766286007000}
+{"type":"context.append_loop_event","agentId":"main","event":{"type":"tool.result","result":{"output":"TOOL_RESULT_MARKER_KIMI"}},"time":1766286008000}
+{"type":"context.append_message","agentId":"main","message":{"role":"assistant","content":[{"type":"text","text":"建议先检查 retry_policy 配置，并避免大批量同步查询。"}]},"time":1766286009000}

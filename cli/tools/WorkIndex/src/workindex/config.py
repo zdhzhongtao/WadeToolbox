@@ -11,6 +11,15 @@ import os
 from pathlib import Path
 import tomllib
 
+from .ocr import (
+    DEFAULT_OCR_BATCH_SIZE,
+    DEFAULT_OCR_EXTENSIONS,
+    DEFAULT_OCR_MAX_EDGE,
+    DEFAULT_OCR_MAX_FILE_BYTES,
+    DEFAULT_OCR_PER_IMAGE_TIMEOUT,
+    DEFAULT_OCR_PROBE_TIMEOUT,
+)
+
 APP_NAME = "WorkIndex"
 
 DEFAULT_ROOT = r"C:\1A.Work"
@@ -116,6 +125,17 @@ class Config:
     mdviewer_path: str = ""
     batch_size: int = DEFAULT_BATCH_SIZE
     office_enabled: bool = True
+    ocr_enabled: bool = True
+    ocr_include_prefixes: list[str] = field(default_factory=lambda: [DEFAULT_VAULT_REL_PREFIX])
+    ocr_extensions: list[str] = field(default_factory=lambda: list(DEFAULT_OCR_EXTENSIONS))
+    ocr_max_file_bytes: int = DEFAULT_OCR_MAX_FILE_BYTES
+    ocr_snapview_path: str = ""
+    ocr_lang: str = ""
+    ocr_batch_size: int = DEFAULT_OCR_BATCH_SIZE
+    ocr_max_edge: int = DEFAULT_OCR_MAX_EDGE
+    ocr_per_image_timeout: int = DEFAULT_OCR_PER_IMAGE_TIMEOUT
+    ocr_probe_timeout: int = DEFAULT_OCR_PROBE_TIMEOUT
+    ocr_skip_version_check: bool = False
 
     def effective_extensions(self) -> list[str]:
         """Configured extension whitelist plus Office OOXML extensions when enabled."""
@@ -181,6 +201,10 @@ def get_log_path() -> Path:
     return get_data_dir() / "logs" / "index.log"
 
 
+def get_exports_dir() -> Path:
+    return get_data_dir() / "exports"
+
+
 def default_mdviewer_path() -> str:
     local_appdata = os.environ.get("LOCALAPPDATA")
     if not local_appdata:
@@ -225,6 +249,21 @@ def render_config_toml(cfg: Config) -> str:
         "[office]",
         "# Extract text from .docx/.xlsx/.pptx via stdlib zip+XML (no third-party deps)",
         f"enabled = {'true' if cfg.office_enabled else 'false'}",
+        "",
+        "[ocr]",
+        "# Extract text from images via SnapView.exe ocr (>= 0.0.10, zero third-party deps)",
+        f"enabled = {'true' if cfg.ocr_enabled else 'false'}",
+        "# Relative path prefixes under root to OCR (empty list [] means scan all images)",
+        f"include_prefixes = {_toml_str_list(cfg.ocr_include_prefixes)}",
+        f"extensions = {_toml_str_list(cfg.ocr_extensions)}",
+        f"max_file_bytes = {int(cfg.ocr_max_file_bytes)}",
+        f"snapview_path = {_toml_str(cfg.ocr_snapview_path)}",
+        f"lang = {_toml_str(cfg.ocr_lang)}",
+        f"batch_size = {int(cfg.ocr_batch_size)}",
+        f"max_edge = {int(cfg.ocr_max_edge)}",
+        f"per_image_timeout = {int(cfg.ocr_per_image_timeout)}",
+        f"probe_timeout = {int(cfg.ocr_probe_timeout)}",
+        f"skip_version_check = {'true' if cfg.ocr_skip_version_check else 'false'}",
         "",
         "[scan]",
         "# Do NOT add .scratch here; it holds high-value troubleshooting scripts.",
@@ -306,6 +345,39 @@ def load_config(config_path: Path | None = None) -> Config:
     office = raw.get("office")
     if isinstance(office, dict) and isinstance(office.get("enabled"), bool):
         cfg.office_enabled = office["enabled"]
+
+    ocr = raw.get("ocr")
+    if isinstance(ocr, dict):
+        if isinstance(ocr.get("enabled"), bool):
+            cfg.ocr_enabled = ocr["enabled"]
+        if isinstance(ocr.get("include_prefixes"), list):
+            cfg.ocr_include_prefixes = [
+                str(x).replace("\\", "/").strip().strip("/")
+                for x in ocr["include_prefixes"]
+                if str(x).strip()
+            ]
+        if isinstance(ocr.get("extensions"), list):
+            exts = [
+                norm for norm in (normalize_ext(str(x)) for x in ocr["extensions"]) if norm
+            ]
+            if exts:
+                cfg.ocr_extensions = list(dict.fromkeys(exts))
+        if isinstance(ocr.get("max_file_bytes"), int) and not isinstance(ocr.get("max_file_bytes"), bool) and ocr["max_file_bytes"] > 0:
+            cfg.ocr_max_file_bytes = ocr["max_file_bytes"]
+        if isinstance(ocr.get("snapview_path"), str):
+            cfg.ocr_snapview_path = ocr["snapview_path"].strip()
+        if isinstance(ocr.get("lang"), str):
+            cfg.ocr_lang = ocr["lang"].strip()
+        if isinstance(ocr.get("batch_size"), int) and not isinstance(ocr.get("batch_size"), bool) and ocr["batch_size"] > 0:
+            cfg.ocr_batch_size = min(1000, ocr["batch_size"])
+        if isinstance(ocr.get("max_edge"), int) and not isinstance(ocr.get("max_edge"), bool):
+            cfg.ocr_max_edge = max(512, min(4096, ocr["max_edge"]))
+        if isinstance(ocr.get("per_image_timeout"), int) and not isinstance(ocr.get("per_image_timeout"), bool):
+            cfg.ocr_per_image_timeout = max(1, min(3600, ocr["per_image_timeout"]))
+        if isinstance(ocr.get("probe_timeout"), int) and not isinstance(ocr.get("probe_timeout"), bool):
+            cfg.ocr_probe_timeout = max(1, min(120, ocr["probe_timeout"]))
+        if isinstance(ocr.get("skip_version_check"), bool):
+            cfg.ocr_skip_version_check = ocr["skip_version_check"]
 
     scan = raw.get("scan")
     if isinstance(scan, dict):

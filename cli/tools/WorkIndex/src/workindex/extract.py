@@ -656,13 +656,22 @@ class SnippetLineCache:
     def __init__(self, max_entries: int = 32) -> None:
         self.max_entries = max(1, max_entries)
         self._entries: OrderedDict[str, tuple[int, int, list[tuple[int, str]]]] = OrderedDict()
+        self._seeded: dict[str, tuple[int, int, list[tuple[int, str]]]] = {}
         self.hits = 0
         self.misses = 0
+
+    def seed(self, abs_path: str, size: int, mtime_ns: int, lines: list[tuple[int, str]]) -> None:
+        """Preload pre-extracted lines (e.g., cached image OCR lines from SQLite)."""
+        self._seeded[abs_path] = (size, mtime_ns, lines)
 
     def get(self, abs_path: str, ext: str) -> list[tuple[int, str]]:
         st = os.lstat(abs_path)
         if stat.S_ISLNK(st.st_mode):
             raise OSError(f"拒绝读取符号链接：{abs_path}")
+        seeded = self._seeded.get(abs_path)
+        if seeded is not None and seeded[0] == st.st_size and seeded[1] == st.st_mtime_ns:
+            self.hits += 1
+            return seeded[2]
         cached = self._entries.get(abs_path)
         if cached is not None and cached[0] == st.st_size and cached[1] == st.st_mtime_ns:
             self.hits += 1
@@ -679,6 +688,7 @@ class SnippetLineCache:
 
     def clear(self) -> None:
         self._entries.clear()
+        self._seeded.clear()
         self.hits = 0
         self.misses = 0
 

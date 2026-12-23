@@ -1,0 +1,261 @@
+@import "tailwindcss" source("..");
+@source "../../../shared";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg: #f6f8fb;
+  --surface: #ffffff;
+  --surface-2: #f0f3f8;
+  --border: #d9e0ea;
+  --text: #14202e;
+  --muted: #52657a;
+  --accent: #0f766e;
+  --accent-strong: #0b5d57;
+  --accent-soft: #dff3f0;
+  --warn: #b45309;
+  --danger: #b91c1c;
+  --ok: #15803d;
+  /* Mafs 调色板（同时供图例使用） */
+  --mafs-red: #dc2626;
+  --mafs-orange: #ea580c;
+  --mafs-yellow: #a16207;
+  --mafs-green: #16a34a;
+  --mafs-blue: #2563eb;
+  --mafs-indigo: #4f46e5;
+  --mafs-violet: #7c3aed;
+  --mafs-pink: #db2777;
+}
+
+.dark {
+  --bg: #0b1220;
+  --surface: #111b2e;
+  --surface-2: #18243a;
+  --border: #26364f;
+  --text: #e8eef7;
+  --muted: #9fb0c7;
+  --accent: #2dd4bf;
+  --accent-strong: #5eead4;
+  --accent-soft: #12312f;
+  --warn: #fbbf24;
+  --danger: #f87171;
+  --ok: #4ade80;
+  --mafs-red: #f87171;
+  --mafs-orange: #fb923c;
+  --mafs-yellow: #facc15;
+  --mafs-green: #4ade80;
+  --mafs-blue: #60a5fa;
+  --mafs-indigo: #818cf8;
+  --mafs-violet: #a78bfa;
+  --mafs-pink: #f472b6;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+
+  input[type="search"]::-webkit-search-cancel-button {
+    -webkit-appearance: none;
+  }
+
+  input[type="range"] {
+    width: 100%;
+    height: 44px;
+    accent-color: var(--accent);
+    cursor: pointer;
+    touch-action: none;
+  }
+  input[type="range"]:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+}
+
+@layer components {
+  /* Mafs 主题变量 */
+  .MafsView {
+    --mafs-bg: var(--surface);
+    --mafs-fg: var(--text);
+    --mafs-line-color: var(--border);
+  }
+
+  /* MDX 正文排版 */
+  .mdx-body h2 {
+    font-size: 1.35rem;
+    font-weight: 700;
+    margin: 1.6rem 0 0.6rem;
+    line-height: 1.3;
+  }
+  .mdx-body h3 {
+    font-size: 1.12rem;
+    font-weight: 600;
+    margin: 1.2rem 0 0.4rem;
+  }
+  .mdx-body p {
+    margin: 0.55rem 0;
+  }
+  .mdx-body ul,
+  .mdx-body ol {
+    margin: 0.5rem 0 0.5rem 1.4rem;
+    padding: 0;
+  }
+  .mdx-body ul {
+    list-style: disc;
+  }
+  .mdx-body ol {
+    list-style: decimal;
+  }
+  .mdx-body li {
+    margin: 0.25rem 0;
+  }
+  .mdx-body strong {
+    font-weight: 650;
+  }
+  .mdx-body code {
+    background: var(--surface-2);
+    border-radius: 5px;
+    padding: 0.1em 0.35em;
+    font-size: 0.92em;
+  }
+  .mdx-body blockquote {
+    border-left: 4px solid var(--accent);
+    background: var(--accent-soft);
+    padding: 0.5rem 0.9rem;
+    margin: 0.8rem 0;
+    border-radius: 0 8px 8px 0;
+  }
+  .mdx-body table {
+    border-collapse: collapse;
+    width: 100%;
+    margin: 0.8rem 0;
+    font-size: 0.95rem;
+  }
+  .mdx-body th,
+  .mdx-body td {
+    border: 1px solid var(--border);
+    padding: 0.45rem 0.6rem;
+    text-align: left;
+  }
+  .mdx-body th {
+    background: var(--surface-2);
+  }
+  .mdx-body a {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .mdx-body .katex-display {
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 0.3rem 0;
+  }
+  .mdx-body .katex {
+    font-size: 1.05em;
+  }
+
+  /* 通用控件 */
+  .kv-input {
+    width: 100%;
+    min-height: 44px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--text);
+    padding: 0.5rem 0.75rem;
+    font-size: 0.95rem;
+  }
+  .kv-input:focus {
+    border-color: var(--accent);
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  .kv-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    min-height: 44px;
+    padding: 0.5rem 0.95rem;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 0.92rem;
+    font-weight: 550;
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  .kv-btn:hover {
+    background: var(--surface-2);
+  }
+  .kv-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .kv-btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #ffffff;
+  }
+  .kv-btn-primary:hover {
+    background: var(--accent-strong);
+  }
+  .dark .kv-btn-primary {
+    color: #042f2e;
+  }
+
+  .kv-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+  }
+
+  .kv-canvas {
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    width: 100%;
+    height: auto;
+    display: block;
+    border-radius: 12px;
+    background: var(--surface);
+  }
+
+  /* 投影模式 */
+  html.projector {
+    font-size: 118%;
+  }
+  html.projector .kv-card {
+    border-width: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}

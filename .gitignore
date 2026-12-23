@@ -30,13 +30,22 @@ Thumbs.db
 desktop.ini
 .DS_Store
 
-# ===== 网页工具箱 (web/) =====
+# ===== 网页站点 (web/<site>/) =====
 node_modules/
 .vite/
-web/dist/
-# 单文件打包产物：web/ 下这份是给人下载的，不进库；
+web/*/dist/
+web/*/release/
+# 单文件打包产物：web/toolbox/release/ 下这份是给人下载的，不进库；
 # desktop/MdViewer/Assets/toolbox.html 是同一份内容，那个必须提交（编译要嵌进 exe）
-web/release/
+
+# ===== KnowViz (web/knowviz/) =====
+# PhET 单文件仿真为 CC BY-NC 4.0 许可，与 MIT 主仓物理隔离：绝不提交进 Git，
+# 由 web/knowviz/scripts/fetch-embeds.mjs 按需拉取到 public/embeds/phet/ 并校验 SHA256
+web/knowviz/public/embeds/phet/
+# 构建期生成的搜索索引与端到端测试产物
+web/knowviz/public/search-index.json
+web/knowviz/test-results/
+web/knowviz/playwright-report/
 
 # ===== WorkBuddy 项目数据 =====
 .workbuddy/

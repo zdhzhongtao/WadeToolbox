@@ -306,6 +306,11 @@ class TestServerEndToEnd(unittest.TestCase):
         self.assertEqual(res["status"], "ok")
         self.assertEqual(res["data"]["text"], "-dash-query")
         self.assertFalse(res["data"]["secret_leaked"])
+        # Actual executed command line is surfaced (redacted, includes framework flags + params)
+        self.assertIn("-m faketool echo", res["command_line"])
+        self.assertIn("--json", res["command_line"])
+        self.assertIn("-- -dash-query", res["command_line"])
+        self.assertIsInstance(res["argv"], list)
 
         # Hidden / unverified / path traversal rejected
         code, _, _ = self._req("POST", "/api/run", {"tool": "faketool", "command": "hidden-cmd", "phase": "commit"})
@@ -402,7 +407,9 @@ class TestServerEndToEnd(unittest.TestCase):
 
         # Audit & CLI tool log tail
         code, _, body = self._req("GET", "/api/audit?tool=faketool")
-        self.assertGreaterEqual(json.loads(body)["data"]["total"], 3)
+        audit_data = json.loads(body)["data"]
+        self.assertGreaterEqual(audit_data["total"], 3)
+        self.assertTrue(any("faketool" in str(r.get("command_line", "")) for r in audit_data["items"]))
         code, _, body = self._req("GET", "/api/audit/tool-logs/faketool/main")
         log_txt = "\n".join(json.loads(body)["data"]["lines"])
         self.assertNotIn("secret-token-xyz", log_txt)

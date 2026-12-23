@@ -13,6 +13,7 @@ import time
 from .config import Config, get_db_path, get_last_results_path, normalize_ext
 from .extract import ExtractionError, SnippetLineCache, read_lines_for_snippet
 from .index import open_db, utc_now_iso
+from .ocr import OCR_IMAGE_EXTS
 from .tokenizer import QueryPlan, parse_query, tokenize
 
 SNIPPET_CONTEXT_BEFORE = 60
@@ -619,12 +620,32 @@ def search_index(
             f"LIMIT ?"
         )
         rows = conn.execute(select_sql, [*params, limit]).fetchall()
+        active_line_cache = line_cache if line_cache is not None else SnippetLineCache()
+        # Seed cached OCR lines for matched image rows so snippet generation & `wi ask` work seamlessly.
+        ocr_rows = [r for r in rows if str(r["ext"]).lower() in OCR_IMAGE_EXTS]
+        if ocr_rows:
+            has_ocr_lines = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ocr_lines'"
+            ).fetchone()
+            if has_ocr_lines:
+                for r in ocr_rows:
+                    rel_p = str(r["path"])
+                    abs_p = str(root_path / Path(*rel_p.split("/")))
+                    lr = conn.execute(
+                        "SELECT line_no, text FROM ocr_lines WHERE path = ? ORDER BY line_no ASC",
+                        (rel_p,),
+                    ).fetchall()
+                    active_line_cache.seed(
+                        abs_p,
+                        int(r["size"]),
+                        int(r["mtime_ns"]),
+                        [(int(x["line_no"]), str(x["text"])) for x in lr],
+                    )
     finally:
         conn.close()
 
     hits: list[SearchHit] = []
     stale_count = 0
-    active_line_cache = line_cache if line_cache is not None else SnippetLineCache()
     for rank, row in enumerate(rows, start=1):
         rel_path: str = row["path"]
         abs_path = str(root_path / Path(*rel_path.split("/")))

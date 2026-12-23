@@ -6,6 +6,7 @@ import argparse
 from dataclasses import asdict
 import sqlite3
 import sys
+import threading
 
 from . import __version__
 from .ask import ask_index
@@ -14,12 +15,25 @@ from .format import (
     format_ask_response,
     format_failures,
     format_index_summary,
+    format_ocr_cache_clear,
+    format_ocr_cache_stats,
+    format_ocr_export,
+    format_ocr_show,
+    format_ocr_status,
     format_search_results,
     format_stats,
     should_use_color,
     to_json,
 )
 from .index import get_failures, get_stats, run_index
+from .ocr import (
+    SnapViewError,
+    clear_ocr_cache,
+    export_ocr_markdown,
+    get_ocr_cache_stats,
+    get_ocr_status,
+    show_ocr_image,
+)
 from .opener import OpenerError, open_search_result
 from .schedule import (
     DEFAULT_TIMES,
@@ -68,8 +82,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     # wi index
     p_index = sub.add_parser("index", help="执行增量索引（或 --full 全量重建）")
-    p_index.add_argument("--full", action="store_true", help="清空并全量重建索引")
+    p_index.add_argument("--full", action="store_true", help="清空并全量重建索引（保留未变图片 OCR 缓存）")
     p_index.add_argument("--root", help="临时覆盖配置的索引根目录")
+    p_index.add_argument("--no-ocr", action="store_true", help="本次跳过图片 OCR（保留已有 OCR 索引）")
+    p_index.add_argument("--retry-no-text", action="store_true", help="重试此前标记为无文字（no_text）的图片")
+    p_index.add_argument("--ocr-all", action="store_true", help="忽略 ocr.include_prefixes，扫描根目录下全部位图")
+    p_index.add_argument("--ocr-strict", action="store_true", help="SnapView 不可用或探测失败时直接报错退出")
     p_index.add_argument("--json", action="store_true", help="以 JSON 格式输出索引摘要")
 
     # wi search
@@ -153,7 +171,7 @@ def build_parser() -> argparse.ArgumentParser:
             p_action.add_argument("--dry-run", action="store_true", help="仅打印将执行的 schtasks 命令，不实际注册")
 
     # wi open
-    p_open = sub.add_parser("open", help="打开上次搜索结果中的第 N 条")
+    p_open = sub.add_parser("open", help="打开上次搜索结果中的第 N 条（文档用 MdViewer，图片自动用 SnapView）")
     p_open.add_argument("rank", type=int, help="结果序号（从 1 开始）")
     open_mode = p_open.add_mutually_exclusive_group()
     open_mode.add_argument(
@@ -162,11 +180,42 @@ def build_parser() -> argparse.ArgumentParser:
         help="对 PersonalNote 库内笔记使用 obsidian:// URI 直达打开",
     )
     open_mode.add_argument(
+        "--reveal",
+        "--dir",
+        dest="reveal",
+        action="store_true",
+        help="在资源管理器中定位文件所在目录",
+    )
+    open_mode.add_argument(
         "--default",
         dest="use_default",
         action="store_true",
         help="改用系统默认程序打开",
     )
+
+    # wi ocr
+    p_ocr = sub.add_parser("ocr", help="图片 OCR 状态、查看识别全文、导出汇总 Markdown 与缓存管理")
+    ocr_sub = p_ocr.add_subparsers(dest="ocr_action", required=True)
+
+    p_ocr_status = ocr_sub.add_parser("status", help="探测 SnapView OCR CLI 能力与缓存统计")
+    p_ocr_status.add_argument("--json", action="store_true", help="输出 JSON 格式")
+
+    p_ocr_show = ocr_sub.add_parser("show", help="查看图片完整 OCR 识别文本与行框坐标")
+    p_ocr_show.add_argument("target", help="上次搜索结果序号或图片路径")
+    p_ocr_show.add_argument("--json", action="store_true", help="输出 JSON 格式")
+
+    p_ocr_export = ocr_sub.add_parser("export", help="将已缓存的图片 OCR 文字导出为 Markdown 汇总文档（零重复 OCR）")
+    p_ocr_export.add_argument("--vault", "--notes", dest="vault", action="store_true", help="仅导出 PersonalNote 内图片")
+    p_ocr_export.add_argument("--project", action="append", help="按项目目录过滤")
+    p_ocr_export.add_argument("--path", dest="path_substr", help="按相对路径子串过滤")
+    p_ocr_export.add_argument("--out", "-o", dest="out_path", help="输出 Markdown 文件路径（传 - 直接打印到 stdout）")
+    p_ocr_export.add_argument("--json", action="store_true", help="输出 JSON 格式")
+
+    p_ocr_cache = ocr_sub.add_parser("cache", help="查看或清空 OCR 缓存（不影响文本索引与源图片）")
+    cache_mode = p_ocr_cache.add_mutually_exclusive_group()
+    cache_mode.add_argument("--stats", action="store_true", help="查看缓存统计（默认）")
+    cache_mode.add_argument("--clear", action="store_true", help="清空 OCR 缓存与 OCR 图片索引项")
+    p_ocr_cache.add_argument("--json", action="store_true", help="输出 JSON 格式")
 
     # wi stats
     p_stats = sub.add_parser("stats", help="查看索引规模、分布与上次运行信息")
@@ -197,7 +246,22 @@ def _cmd_index(args: argparse.Namespace) -> int:
     cfg = load_config()
     if args.root:
         cfg.root = args.root
-    summary = run_index(cfg, full=args.full)
+    if args.ocr_all:
+        cfg.ocr_include_prefixes = []
+    cancel_event = threading.Event()
+    try:
+        summary = run_index(
+            cfg,
+            full=args.full,
+            no_ocr=bool(args.no_ocr),
+            retry_no_text=bool(args.retry_no_text),
+            ocr_strict=bool(args.ocr_strict),
+            cancel_event=cancel_event,
+        )
+    except KeyboardInterrupt:
+        cancel_event.set()
+        print("已中断。", file=sys.stderr)
+        return 130
     if args.json:
         print(to_json(asdict(summary)))
     else:
@@ -271,9 +335,42 @@ def _cmd_open(args: argparse.Namespace) -> int:
         args.rank,
         obsidian=args.obsidian,
         use_default=args.use_default,
+        reveal=bool(args.reveal),
     )
     print(outcome.message)
     return 0
+
+
+def _cmd_ocr(args: argparse.Namespace) -> int:
+    cfg = load_config()
+    action = args.ocr_action
+    if action == "status":
+        data = get_ocr_status(cfg)
+        print(to_json(data) if args.json else format_ocr_status(data))
+        return 0
+    if action == "show":
+        data = show_ocr_image(cfg, args.target)
+        print(to_json(data) if args.json else format_ocr_show(data))
+        return 0
+    if action == "export":
+        data = export_ocr_markdown(
+            cfg,
+            vault=bool(args.vault),
+            projects=_split_multi(args.project),
+            path_substr=args.path_substr,
+            out_path=args.out_path,
+        )
+        print(to_json(data) if args.json else format_ocr_export(data))
+        return 0
+    if action == "cache":
+        if args.clear:
+            data = clear_ocr_cache()
+            print(to_json(data) if args.json else format_ocr_cache_clear(data))
+        else:
+            data = get_ocr_cache_stats()
+            print(to_json(data) if args.json else format_ocr_cache_stats(data))
+        return 0
+    raise ValueError(f"未知的 ocr 子命令：{action}")
 
 
 def _cmd_stats(args: argparse.Namespace) -> int:
@@ -312,11 +409,16 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_schedule(args)
         if args.command == "open":
             return _cmd_open(args)
+        if args.command == "ocr":
+            return _cmd_ocr(args)
         if args.command == "stats":
             return _cmd_stats(args)
         if args.command == "failures":
             return _cmd_failures(args)
         parser.error(f"Unknown command: {args.command}")
+        return 2
+    except SnapViewError as exc:
+        print(f"错误 [{exc.error_code}]: {exc.message}", file=sys.stderr)
         return 2
     except (FileNotFoundError, NotADirectoryError, ValueError, OpenerError) as exc:
         print(f"错误: {exc}", file=sys.stderr)

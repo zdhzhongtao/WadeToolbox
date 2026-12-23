@@ -6,7 +6,7 @@ import json
 from typing import Any
 
 from .artifacts import ArtifactRegistry
-from .audit import now_iso, redact_text
+from .audit import mask_argv, now_iso, redact_text
 from .config import STDERR_MAX_BYTES, STDOUT_EXCERPT_MAX_BYTES, get_by_dot_path, has_dot_path
 from .dispatcher import SubprocessOutcome
 
@@ -14,6 +14,25 @@ _DEFAULT_OK_STATUSES = {"applied", "restored", "ok", "imported", "trashed_pendin
 _DEFAULT_BADGE_STATUSES = {"dry_run", "preview", "planned", "noop", "skipped_all", "unchanged", "empty"}
 _DEFAULT_FAILED_STATUSES = {"failed", "failed_and_rolled_back", "rollback_partial"}
 _DEFAULT_WARNING_STATUSES = {"warning"}
+
+
+def _quote_arg(arg: str) -> str:
+    if arg == "" or any(ch.isspace() or ch in "\"'`$&|<>()^;," for ch in arg):
+        escaped = arg.replace('"', '\\"')
+        return f'"{escaped}"'
+    return arg
+
+
+def format_command_line(argv: list[str] | None, command_def: dict[str, Any] | None = None) -> str:
+    """Render a redacted, copy-ready command line from the real argv that was executed."""
+    safe = mask_argv(argv, command_def)
+    if not safe:
+        return ""
+    return " ".join(_quote_arg(a) for a in safe)
+
+
+def _redact_argv(argv: list[str] | None, command_def: dict[str, Any] | None = None) -> list[str]:
+    return mask_argv(argv, command_def)
 
 
 def _truncate_utf8(text: str, max_bytes: int, *, keep_tail: bool = False) -> tuple[str, bool]:
@@ -250,6 +269,8 @@ def adapt_result(
         "duration_ms": outcome.duration_ms,
         "kind": kind,
         "data": data,
+        "argv": _redact_argv(outcome.argv, command_def),
+        "command_line": format_command_line(outcome.argv, command_def),
         "artifacts": artifacts_out,
         "available_escalations": available_escalations,
         "stdout_excerpt": stdout_excerpt,

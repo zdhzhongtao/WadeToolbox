@@ -205,6 +205,79 @@ class ReviewFixTests(unittest.TestCase):
         finally:
             store.close()
 
+    def test_invalid_cred_expiry_fails_doctor_and_status_json(self) -> None:
+        import io
+        from aicli.cli import main as cli_main
+        from aicli.doctor import run_doctor
+        from aicli.paths import get_paths
+
+        cfg_dir = self.base / "cfg_inv"
+        local_dir = self.base / "local_inv"
+        cfg_dir.mkdir()
+        local_dir.mkdir()
+        (cfg_dir / "creds.json").write_text(
+            json.dumps({
+                "version": 1,
+                "items": [{
+                    "id": "bad-date", "kind": "ado_pat", "label": "坏日期凭据", "customer": "",
+                    "expires_on": "2026-99-99", "renew_hint": "", "path": "", "command": "",
+                    "git_check_url": "", "updated_at": "",
+                }],
+            }),
+            encoding="utf-8",
+        )
+        out_buf, err_buf = io.StringIO(), io.StringIO()
+        with mock.patch.dict(
+            os.environ,
+            {
+                "AICLI_HOME": str(self.base / "home_inv"),
+                "AICLI_APPDATA_DIR": str(cfg_dir),
+                "AICLI_LOCALAPPDATA_DIR": str(local_dir),
+            },
+        ):
+            doc = run_doctor(get_paths())
+            self.assertFalse(doc["ok"])
+            self.assertTrue(any("凭据登记异常" in iss for iss in doc["issues"]))
+            with mock.patch("sys.stdout", out_buf), mock.patch("sys.stderr", err_buf):
+                rc = cli_main(["status", "--json"])
+        self.assertEqual(rc, 1)
+        self.assertIsInstance(json.loads(out_buf.getvalue()), list)
+        self.assertIn("登记异常", err_buf.getvalue())
+
+    def test_claude_logs_inherit_cwd_from_preceding_user_line(self) -> None:
+        from aicli.usage.claude_logs import parse_claude_file
+
+        log = self.base / "cc_user_cwd.jsonl"
+        lines = [
+            json.dumps({
+                "type": "user",
+                "sessionId": "s-u1",
+                "cwd": r"C:\1A.Work\Carlsberg\Code\app",
+                "timestamp": "2026-12-18T03:11:50.000Z",
+                "message": {"role": "user", "content": "SECRET_PROMPT_NEVER_STORED"},
+            }),
+            json.dumps({
+                "type": "assistant",
+                "sessionId": "s-u1",
+                "timestamp": "2026-12-18T03:11:57.000Z",
+                "message": {
+                    "id": "m-u1",
+                    "model": "deepseek-flash",
+                    "usage": {
+                        "input_tokens": 100,
+                        "output_tokens": 20,
+                        "cache_read_input_tokens": 0,
+                        "cache_creation_input_tokens": 0,
+                    },
+                },
+            }),
+        ]
+        log.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        res = parse_claude_file(log, 0, {}, None)
+        self.assertEqual(len(res.events), 1)
+        self.assertEqual(res.events[0].project, "Carlsberg")
+        self.assertEqual(res.events[0].cwd, r"C:\1A.Work\Carlsberg\Code\app")
+
 
 if __name__ == "__main__":
     unittest.main()

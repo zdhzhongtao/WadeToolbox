@@ -51,6 +51,56 @@ namespace WorkspaceLauncher.Core
             return null;
         }
 
+        /// <summary>
+        /// 解析 Edge 图标融合程序（EdgeIconFusion.exe）：优先设置路径 → 数据目录 → 桌面 → 当前目录 → PATH。
+        /// 找不到返回 null。
+        /// </summary>
+        public static string ResolveEdgeIconFusionExecutable(string configuredPath, string dataDir, string pathEnv = null, string desktopDir = null)
+        {
+            string configured = configuredPath?.Trim() ?? string.Empty;
+            if (configured.Length > 0)
+            {
+                return File.Exists(configured) ? Path.GetFullPath(configured) : null;
+            }
+
+            var candidates = new List<string>();
+            if (!string.IsNullOrWhiteSpace(dataDir))
+                candidates.Add(Path.Combine(dataDir, "EdgeIconFusion.exe"));
+            string desktop = desktopDir ?? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            if (!string.IsNullOrWhiteSpace(desktop))
+            {
+                try
+                {
+                    if (Directory.Exists(desktop))
+                    {
+                        foreach (string file in Directory.GetFiles(desktop, "EdgeIconFusion-*.exe"))
+                            candidates.Add(file);
+                    }
+                }
+                catch { }
+            }
+            candidates.Add(Path.Combine(AppContext.BaseDirectory, "EdgeIconFusion.exe"));
+
+            foreach (string candidate in candidates)
+            {
+                try { if (File.Exists(candidate)) return Path.GetFullPath(candidate); } catch { }
+            }
+
+            string pathValue = pathEnv ?? Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+            foreach (string rawDir in pathValue.Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string dir = rawDir.Trim().Trim('"');
+                if (dir.Length == 0) continue;
+                try
+                {
+                    string candidate = Path.Combine(dir, "EdgeIconFusion.exe");
+                    if (File.Exists(candidate)) return Path.GetFullPath(candidate);
+                }
+                catch { }
+            }
+            return null;
+        }
+
         public static string ResolveWorkIndexProjectName(ProjectConfig project)
         {
             if (project == null) return string.Empty;

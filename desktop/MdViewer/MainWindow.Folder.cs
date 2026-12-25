@@ -90,11 +90,26 @@ namespace MdViewer
 
         private readonly ObservableCollection<FileNode> _folderRoots = new ObservableCollection<FileNode>();
         private readonly List<FileSystemWatcher> _folderWatchers = new List<FileSystemWatcher>();
+        private readonly WorkspaceIndex _workspaceIndex = CreateWorkspaceIndex();
+        private readonly object _indexQueueLock = new object();
+        private readonly HashSet<string> _pendingIndexUpserts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _pendingIndexRemovals = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private DispatcherTimer _folderRefreshTimer;
+        private DispatcherTimer _indexDeltaTimer;
         private DispatcherTimer _folderSearchTimer;
         private CancellationTokenSource _folderSearchCts;
+        private CancellationTokenSource _workspaceIndexCts;
         private bool _folderTreePending;
         private int _folderLoadSeq;
+
+        private static WorkspaceIndex CreateWorkspaceIndex()
+        {
+            string overrideDir = Environment.GetEnvironmentVariable("MDVIEWER_DATA_DIR");
+            string cachePath = !string.IsNullOrWhiteSpace(overrideDir)
+                ? Path.Combine(App.DataDir, "index", "workspace-index-v1.json")
+                : WorkspaceIndex.DefaultCachePath();
+            return new WorkspaceIndex(cachePath);
+        }
 
         /// <summary>当前树里展开着的目录，刷新后按这个恢复（不然每次改文件树都塌回去）。</summary>
         private readonly HashSet<string> _expandedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -108,8 +123,131 @@ namespace MdViewer
                 ReloadFolderTree();
             };
 
+            _indexDeltaTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
+            _indexDeltaTimer.Tick += (s, e) =>
+            {
+                _indexDeltaTimer.Stop();
+                FlushWorkspaceIndexDelta();
+            };
+
             // 文件树面板本身按需从 FolderPanelTemplate 实例化（见 EnsureFolderPanel）。
             if (FolderPanel != null) UpdateFolderHint();
+        }
+
+        private void ScheduleWorkspaceIndexRefresh()
+        {
+            List<string> roots = EffectiveFolderRoots().Where(Directory.Exists).ToList();
+            if (_workspaceIndexCts != null)
+            {
+                try { _workspaceIndexCts.Cancel(); } catch (Exception) { }
+                try { _workspaceIndexCts.Dispose(); } catch (Exception) { }
+                _workspaceIndexCts = null;
+            }
+
+            if (roots.Count == 0)
+            {
+                _ = _workspaceIndex.BuildOrRefreshAsync(Array.Empty<string>());
+                return;
+            }
+
+            var cts = new CancellationTokenSource();
+            _workspaceIndexCts = cts;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await _workspaceIndex.BuildOrRefreshAsync(roots, cts.Token).ConfigureAwait(false);
+                    _ = Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (PalettePopup != null && PalettePopup.IsOpen && PaletteInput != null)
+                        {
+                            string q = PaletteInput.Text ?? string.Empty;
+                            if (!q.StartsWith(">", StringComparison.Ordinal) && !q.StartsWith("@", StringComparison.Ordinal))
+                                RefreshPaletteItems(q);
+                        }
+                    }));
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception ex) { Log.Error("构建书库增量索引失败", ex); }
+            }, cts.Token);
+        }
+
+        private void UpsertWorkspaceIndexFile(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return;
+            string root = FolderRootForPath(path);
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    _workspaceIndex.UpsertFile(path, root);
+                    _workspaceIndex.SaveCache();
+                }
+                catch (Exception ex) { Log.Error("单文件增量更新索引失败：" + path, ex); }
+            });
+        }
+
+        private void RemoveWorkspaceIndexFile(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return;
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    _workspaceIndex.RemoveFile(path);
+                    _workspaceIndex.SaveCache();
+                }
+                catch (Exception ex) { Log.Error("单文件移除索引失败：" + path, ex); }
+            });
+        }
+
+        private void QueueWorkspaceIndexDelta(string path, bool isDelete)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return;
+            lock (_indexQueueLock)
+            {
+                if (isDelete)
+                {
+                    _pendingIndexUpserts.Remove(path);
+                    _pendingIndexRemovals.Add(path);
+                }
+                else
+                {
+                    _pendingIndexRemovals.Remove(path);
+                    _pendingIndexUpserts.Add(path);
+                }
+            }
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (_indexDeltaTimer == null) return;
+                _indexDeltaTimer.Stop();
+                _indexDeltaTimer.Start();
+            }));
+        }
+
+        private void FlushWorkspaceIndexDelta()
+        {
+            List<string> upserts;
+            List<string> removals;
+            lock (_indexQueueLock)
+            {
+                upserts = new List<string>(_pendingIndexUpserts);
+                removals = new List<string>(_pendingIndexRemovals);
+                _pendingIndexUpserts.Clear();
+                _pendingIndexRemovals.Clear();
+            }
+            if (upserts.Count == 0 && removals.Count == 0) return;
+
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    foreach (string p in removals) _workspaceIndex.RemoveFile(p);
+                    foreach (string p in upserts) _workspaceIndex.UpsertFile(p, FolderRootForPath(p));
+                    _workspaceIndex.SaveCache();
+                }
+                catch (Exception ex) { Log.Error("增量同步书库索引失败", ex); }
+            });
         }
 
         /// <summary>当前生效的书库文件夹列表（兼容只有旧 FolderRoot 字段的配置）。</summary>
@@ -205,6 +343,8 @@ namespace MdViewer
             // 未添加书库时隐藏顶部「搜索 / 添加 / 刷新 / 清空」工具行，避免与下方主按钮重复入口。
             if (FolderToolbar != null)
                 FolderToolbar.Visibility = hasRoot ? Visibility.Visible : Visibility.Collapsed;
+            if (FolderModeBar != null)
+                FolderModeBar.Visibility = hasRoot ? Visibility.Visible : Visibility.Collapsed;
 
             if (PickFolderButton != null)
                 PickFolderButton.ToolTip = hasRoot
@@ -235,9 +375,11 @@ namespace MdViewer
                 return;
             }
             SaveFolderRoots(roots);
+            ScheduleWorkspaceIndexRefresh();
             _folderTreePending = FileTree == null;
             if (FileTree != null) ReloadFolderTree();
             SwitchSidebarTab("files");
+            UpdateBreadcrumb();
             StatusRight.Text = added == 1
                 ? "已添加书库文件夹：" + FolderRootName(roots[roots.Count - 1])
                 : "已添加 " + added + " 个书库文件夹";
@@ -252,9 +394,11 @@ namespace MdViewer
             int removed = roots.RemoveAll(r => string.Equals(r, node.Path, StringComparison.OrdinalIgnoreCase));
             if (removed == 0) return;
             SaveFolderRoots(roots);
+            ScheduleWorkspaceIndexRefresh();
             if (roots.Count == 0 && FolderSearchBox != null) FolderSearchBox.Text = string.Empty;
             ReloadFolderTree();
             UpdateFolderHint();
+            UpdateBreadcrumb();
             StatusRight.Text = "已移除书库文件夹：" + node.Name;
         }
 
@@ -262,9 +406,11 @@ namespace MdViewer
         {
             if (EffectiveFolderRoots().Count == 0) return;
             SaveFolderRoots(new List<string>());
+            ScheduleWorkspaceIndexRefresh();
             if (FolderSearchBox != null) FolderSearchBox.Text = string.Empty;
             ReloadFolderTree();
             UpdateFolderHint();
+            UpdateBreadcrumb();
             StatusRight.Text = "已清空书库文件夹";
         }
 
@@ -307,6 +453,8 @@ namespace MdViewer
         private void ScheduleInitialFolderLoad()
         {
             if (EffectiveFolderRoots().Count == 0) return;
+            ScheduleWorkspaceIndexRefresh();
+            StartFolderWatcher(EffectiveFolderRoots().Where(Directory.Exists));
             if (string.Equals(App.Settings.SidebarTab, "files", StringComparison.OrdinalIgnoreCase))
             {
                 _folderTreePending = false;
@@ -579,11 +727,24 @@ namespace MdViewer
 
         private void FileTree_KeyDown(object sender, KeyEventArgs e)
         {
-            if (e.Key != Key.Enter) return;
             var node = FileTree.SelectedItem as FileNode;
-            if (node == null || node.IsFolder) return;
-            e.Handled = true;
-            OpenFile(node.Path, true);
+            if (node == null) return;
+
+            if (e.Key == Key.Enter && !node.IsFolder)
+            {
+                e.Handled = true;
+                OpenFile(node.Path, true);
+            }
+            else if (e.Key == Key.F2 && !node.IsRoot)
+            {
+                e.Handled = true;
+                _ = RenameNodeAsync(node);
+            }
+            else if (e.Key == Key.Delete && !node.IsRoot)
+            {
+                e.Handled = true;
+                _ = DeleteNodeToRecycleBinAsync(node);
+            }
         }
 
         // ───────────────────────── 目录变化监听 ─────────────────────────
@@ -599,12 +760,14 @@ namespace MdViewer
                     var watcher = new FileSystemWatcher(root)
                     {
                         IncludeSubdirectories = true,
-                        NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName,
-                        InternalBufferSize = 32 * 1024
+                        NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName |
+                                       NotifyFilters.LastWrite | NotifyFilters.Size,
+                        InternalBufferSize = 64 * 1024
                     };
                     watcher.Created += FolderChanged;
                     watcher.Deleted += FolderChanged;
-                    watcher.Renamed += FolderChanged;
+                    watcher.Renamed += FolderRenamed;
+                    watcher.Changed += FolderContentChanged;
                     watcher.Error += FolderWatcherError;
                     watcher.EnableRaisingEvents = true;
                     _folderWatchers.Add(watcher);
@@ -619,6 +782,7 @@ namespace MdViewer
         private void StopFolderWatcher()
         {
             if (_folderRefreshTimer != null) _folderRefreshTimer.Stop();
+            if (_indexDeltaTimer != null) _indexDeltaTimer.Stop();
             foreach (FileSystemWatcher watcher in _folderWatchers)
             {
                 try
@@ -626,7 +790,8 @@ namespace MdViewer
                     watcher.EnableRaisingEvents = false;
                     watcher.Created -= FolderChanged;
                     watcher.Deleted -= FolderChanged;
-                    watcher.Renamed -= FolderChanged;
+                    watcher.Renamed -= FolderRenamed;
+                    watcher.Changed -= FolderContentChanged;
                     watcher.Error -= FolderWatcherError;
                     watcher.Dispose();
                 }
@@ -646,16 +811,46 @@ namespace MdViewer
             }));
         }
 
+        /// <summary>单文件改内容时只增量更新书库索引（防抖 450ms），不重建整棵 UI 文件树。</summary>
+        private void FolderContentChanged(object sender, FileSystemEventArgs e)
+        {
+            string ext = Path.GetExtension(e.FullPath).ToLowerInvariant();
+            if (Array.IndexOf(BrowsableExtensions, ext) < 0) return;
+            QueueWorkspaceIndexDelta(e.FullPath, isDelete: false);
+        }
+
+        private void FolderRenamed(object sender, RenamedEventArgs e)
+        {
+            QueueWorkspaceIndexDelta(e.OldFullPath, isDelete: true);
+            string newExt = Path.GetExtension(e.FullPath).ToLowerInvariant();
+            if (Directory.Exists(e.FullPath))
+                Dispatcher.BeginInvoke(new Action(ScheduleWorkspaceIndexRefresh));
+            else if (Array.IndexOf(BrowsableExtensions, newExt) >= 0)
+                QueueWorkspaceIndexDelta(e.FullPath, isDelete: false);
+
+            FolderChanged(sender, e);
+        }
+
         private void FolderChanged(object sender, FileSystemEventArgs e)
         {
             // 只关心「多了 / 少了」文档或目录，改内容不影响树形。
             // 目录被删除时 Directory.Exists 已经返回 false，且通常没有扩展名，也要放行刷新。
             string ext = Path.GetExtension(e.FullPath).ToLowerInvariant();
-            bool relevant = e is RenamedEventArgs
-                            || Directory.Exists(e.FullPath)
-                            || (e.ChangeType == WatcherChangeTypes.Deleted && string.IsNullOrEmpty(ext))
-                            || Array.IndexOf(BrowsableExtensions, ext) >= 0;
+            bool isDir = Directory.Exists(e.FullPath)
+                         || (e.ChangeType == WatcherChangeTypes.Deleted && string.IsNullOrEmpty(ext));
+            bool isDoc = Array.IndexOf(BrowsableExtensions, ext) >= 0;
+            bool relevant = e is RenamedEventArgs || isDir || isDoc;
             if (!relevant) return;
+
+            if (!(e is RenamedEventArgs))
+            {
+                if (e.ChangeType == WatcherChangeTypes.Deleted)
+                    QueueWorkspaceIndexDelta(e.FullPath, isDelete: true);
+                else if (isDoc)
+                    QueueWorkspaceIndexDelta(e.FullPath, isDelete: false);
+                else if (isDir)
+                    Dispatcher.BeginInvoke(new Action(ScheduleWorkspaceIndexRefresh));
+            }
 
             Dispatcher.BeginInvoke(new Action(() =>
             {
@@ -690,7 +885,7 @@ namespace MdViewer
                     FolderSearchList.ItemsSource = null;
                     FolderSearchList.Visibility = Visibility.Collapsed;
                 }
-                if (FileTree != null) FileTree.Visibility = Visibility.Visible;
+                SwitchFolderViewMode(_folderViewMode);
                 return;
             }
 
@@ -794,7 +989,28 @@ namespace MdViewer
             List<FolderSearchResult> results;
             try
             {
-                results = await Task.Run(() => SearchFolderDocuments(roots, query, cts.Token), cts.Token);
+                results = await Task.Run(() =>
+                {
+                    if (_workspaceIndex.DocumentCount == 0)
+                        _workspaceIndex.BuildOrRefresh(roots, cts.Token);
+                    cts.Token.ThrowIfCancellationRequested();
+
+                    List<WorkspaceSearchHit> hits = _workspaceIndex.Search(query, new WorkspaceSearchOptions
+                    {
+                        Limit = 200
+                    });
+                    var mapped = new List<FolderSearchResult>(hits.Count);
+                    foreach (var hit in hits)
+                    {
+                        mapped.Add(new FolderSearchResult
+                        {
+                            Path = hit.Path,
+                            FileName = hit.FileName,
+                            Snippet = hit.Snippet
+                        });
+                    }
+                    return mapped;
+                }, cts.Token);
             }
             catch (OperationCanceledException)
             {
@@ -809,6 +1025,8 @@ namespace MdViewer
             if (cts.IsCancellationRequested) return;
 
             if (FileTree != null) FileTree.Visibility = Visibility.Collapsed;
+            if (FolderTagsView != null) FolderTagsView.Visibility = Visibility.Collapsed;
+            if (FolderTasksView != null) FolderTasksView.Visibility = Visibility.Collapsed;
             if (FolderSearchList != null)
             {
                 FolderSearchList.ItemsSource = results;
@@ -818,89 +1036,6 @@ namespace MdViewer
             StatusRight.Text = results.Count == 0
                 ? "书库里没有找到「" + query + "」"
                 : string.Format("在书库里找到 {0} 篇匹配文档", results.Count);
-        }
-
-        private static List<FolderSearchResult> SearchFolderDocuments(IReadOnlyList<string> roots, string query, CancellationToken token)
-        {
-            const int maxResults = 60;
-            const long maxFileBytes = 2 * 1024 * 1024;
-            var results = new List<FolderSearchResult>();
-            var stack = new Stack<KeyValuePair<string, string>>();
-            foreach (string root in roots) stack.Push(new KeyValuePair<string, string>(root, root));
-
-            while (stack.Count > 0 && results.Count < maxResults)
-            {
-                token.ThrowIfCancellationRequested();
-                KeyValuePair<string, string> entry = stack.Pop();
-                string dir = entry.Key;
-                string root = entry.Value;
-
-                string[] subDirs;
-                try { subDirs = Directory.GetDirectories(dir); }
-                catch (Exception) { continue; }
-
-                foreach (string sub in subDirs)
-                {
-                    try
-                    {
-                        var info = new DirectoryInfo(sub);
-                        if ((info.Attributes & FileAttributes.Hidden) != 0) continue;
-                        if (string.Equals(info.Name, "node_modules", StringComparison.OrdinalIgnoreCase)) continue;
-                        if (info.Name.StartsWith(".", StringComparison.Ordinal)) continue;
-                        stack.Push(new KeyValuePair<string, string>(sub, root));
-                    }
-                    catch (Exception) { }
-                }
-
-                string[] files;
-                try { files = Directory.GetFiles(dir); }
-                catch (Exception) { continue; }
-
-                foreach (string file in files)
-                {
-                    token.ThrowIfCancellationRequested();
-                    if (results.Count >= maxResults) break;
-
-                    string ext = Path.GetExtension(file).ToLowerInvariant();
-                    if (ext != ".md" && ext != ".markdown" && ext != ".mdown" && ext != ".txt") continue;
-
-                    try
-                    {
-                        var fi = new FileInfo(file);
-                        if (fi.Length > maxFileBytes) continue;
-
-                        string fileName = fi.Name;
-                        string content = TextLoader.ReadAllText(file);
-                        int idx = content.IndexOf(query, StringComparison.OrdinalIgnoreCase);
-                        bool nameHit = fileName.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
-                        if (idx < 0 && !nameHit) continue;
-
-                        string snippet;
-                        if (idx >= 0)
-                        {
-                            int start = Math.Max(0, idx - 24);
-                            int len = Math.Min(content.Length - start, query.Length + 64);
-                            snippet = content.Substring(start, len)
-                                .Replace('\r', ' ').Replace('\n', ' ').Trim();
-                            if (start > 0) snippet = "…" + snippet;
-                            if (start + len < content.Length) snippet += "…";
-                        }
-                        else
-                        {
-                            snippet = Path.GetRelativePath(root, file);
-                        }
-
-                        results.Add(new FolderSearchResult
-                        {
-                            Path = file,
-                            FileName = fileName,
-                            Snippet = snippet
-                        });
-                    }
-                    catch (Exception) { }
-                }
-            }
-            return results;
         }
     }
 }

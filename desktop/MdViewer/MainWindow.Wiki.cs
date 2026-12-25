@@ -157,12 +157,18 @@ namespace MdViewer
             IReadOnlyList<Backlink> links;
             try
             {
-                // 首次冷启动给首屏更充裕的静默窗口（650ms），后续切页 260ms 防抖且命中内存增量缓存
+                // 首次冷启动给首屏更充裕的静默窗口（650ms），后续切页 260ms 防抖；
+                // 当前文档属于已建索引书库时秒级读内存索引，不在书库内回退原有目录扫描。
                 int delayMs = _backlinksEverCompleted ? 260 : 650;
                 await Task.Delay(delayMs, token);
                 if (token.IsCancellationRequested || !NoteStore.SamePath(path, _currentPath) || _currentMode != ModeRead)
                     return;
-                links = await Task.Run(() => WikiLinks.FindBacklinks(path, root, 200, token), token);
+                links = await Task.Run<IReadOnlyList<Backlink>>(() =>
+                {
+                    if (_workspaceIndex.ContainsRootFor(path) && _workspaceIndex.DocumentCount > 0)
+                        return _workspaceIndex.GetBacklinks(path);
+                    return WikiLinks.FindBacklinks(path, root, 200, token);
+                }, token);
             }
             catch (OperationCanceledException)
             {

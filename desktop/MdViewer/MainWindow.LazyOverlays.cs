@@ -72,6 +72,16 @@ namespace MdViewer
         // ── 文件树面板 / 笔记面板（首次切到对应页签时实例化） ──
         private DockPanel FolderPanel;
         private Grid FolderToolbar;
+        private StackPanel FolderModeBar;
+        private RadioButton FolderModeTree;
+        private RadioButton FolderModeTags;
+        private RadioButton FolderModeTasks;
+        private Grid FolderTagsView;
+        private ListBox TagSummaryList;
+        private ListBox TagDocsList;
+        private DockPanel FolderTasksView;
+        private TextBlock FolderTasksSummary;
+        private ListBox FolderTasksList;
         private TextBox FolderSearchBox;
         private ListBox FolderSearchList;
         private TreeView FileTree;
@@ -253,6 +263,16 @@ namespace MdViewer
             FolderPanel = content;
 
             FolderToolbar = FindChild<Grid>(content, "FolderToolbar");
+            FolderModeBar = FindChild<StackPanel>(content, "FolderModeBar");
+            FolderModeTree = FindChild<RadioButton>(content, "FolderModeTree");
+            FolderModeTags = FindChild<RadioButton>(content, "FolderModeTags");
+            FolderModeTasks = FindChild<RadioButton>(content, "FolderModeTasks");
+            FolderTagsView = FindChild<Grid>(content, "FolderTagsView");
+            TagSummaryList = FindChild<ListBox>(content, "TagSummaryList");
+            TagDocsList = FindChild<ListBox>(content, "TagDocsList");
+            FolderTasksView = FindChild<DockPanel>(content, "FolderTasksView");
+            FolderTasksSummary = FindChild<TextBlock>(content, "FolderTasksSummary");
+            FolderTasksList = FindChild<ListBox>(content, "FolderTasksList");
             FolderSearchBox = FindChild<TextBox>(content, "FolderSearchBox");
             FolderSearchList = FindChild<ListBox>(content, "FolderSearchList");
             FileTree = FindChild<TreeView>(content, "FileTree");

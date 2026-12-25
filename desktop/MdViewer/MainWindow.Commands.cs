@@ -23,10 +23,11 @@ namespace MdViewer
         {
             var dialog = new OpenFileDialog
             {
-                Title = "打开文档",
-                Filter = "Markdown 与 EPUB|*.md;*.markdown;*.mdown;*.epub|"
+                Title = "打开或导入文档",
+                Filter = "所有支持文档|*.md;*.markdown;*.mdown;*.epub;*.txt;*.docx;*.xlsx;*.pptx;*.html;*.htm;*.csv;*.tsv;*.json;*.xml;*.pdf|"
                          + "Markdown 文件|*.md;*.markdown;*.mdown|"
                          + "EPUB 电子书|*.epub|"
+                         + "可转 Markdown 的外部文档|*.docx;*.xlsx;*.pptx;*.html;*.htm;*.csv;*.tsv;*.json;*.xml;*.pdf|"
                          + "文本文件|*.txt|所有文件|*.*",
                 CheckFileExists = true,
                 Multiselect = false
@@ -34,7 +35,11 @@ namespace MdViewer
             if (!string.IsNullOrWhiteSpace(App.Settings.LastDir) && Directory.Exists(App.Settings.LastDir))
                 dialog.InitialDirectory = App.Settings.LastDir;
 
-            if (dialog.ShowDialog(this) == true) OpenFile(dialog.FileName, true);
+            if (dialog.ShowDialog(this) != true) return;
+            if (!IsReadableDocument(dialog.FileName) && MdViewer.Core.Importers.DocumentImporter.IsSupported(dialog.FileName))
+                _ = ImportExternalDocumentAsync(dialog.FileName);
+            else
+                OpenFile(dialog.FileName, true);
         }
 
         private void Demo_Click(object sender, RoutedEventArgs e)
@@ -200,6 +205,7 @@ namespace MdViewer
             FindBar.Visibility = Visibility.Visible;
             FindReplaceRow.Visibility = replace ? Visibility.Visible : Visibility.Collapsed;
             _replaceCursor = 0;
+            if (_webReady) PostToPage("findActive", "1");
             if (replace && !string.IsNullOrEmpty(FindBox.Text))
             {
                 ReplaceBox.Focus();
@@ -224,6 +230,7 @@ namespace MdViewer
             ReplaceBox.Text = string.Empty;
             _suppressFind = false;
             _replaceCursor = 0;
+            if (_webReady) PostToPage("findActive", "0");
             _web.Focus();
         }
 
@@ -797,11 +804,49 @@ namespace MdViewer
             OpenMany(files);
         }
 
+        private bool _compactAltPending;
+
         private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
+            if (App.Settings != null && App.Settings.CompactTitleBar)
+            {
+                bool isBareAlt = e.Key == Key.System
+                    && (e.SystemKey == Key.LeftAlt || e.SystemKey == Key.RightAlt)
+                    && Keyboard.Modifiers == ModifierKeys.Alt;
+                if (isBareAlt)
+                {
+                    // 仅记下“单独按下 Alt”，等松开且中途没有按其他键时再开菜单，避免劫持 Alt+← / Alt+→ / Alt+P / Alt+F4
+                    if (!e.IsRepeat) _compactAltPending = true;
+                    return;
+                }
+                _compactAltPending = false;
+            }
+            else
+            {
+                _compactAltPending = false;
+            }
+
             string action = ShortcutActionFor(e);
             if (action == null) return;
             if (HandleShortcut(action)) e.Handled = true;
+        }
+
+        private void Window_PreviewKeyUp(object sender, KeyEventArgs e)
+        {
+            if (!_compactAltPending) return;
+            bool isAltRelease = e.Key == Key.LeftAlt || e.Key == Key.RightAlt
+                || (e.Key == Key.System && (e.SystemKey == Key.LeftAlt || e.SystemKey == Key.RightAlt));
+            _compactAltPending = false;
+            if (isAltRelease && App.Settings != null && App.Settings.CompactTitleBar)
+            {
+                OpenCompactMenu();
+                e.Handled = true;
+            }
+        }
+
+        private void Window_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+        {
+            _compactAltPending = false;
         }
         private void DownloadWebView_Click(object sender, RoutedEventArgs e)
         {

@@ -10,6 +10,7 @@
         Background="{DynamicResource ThemeWindowBg}"
         AllowDrop="True" Drop="Window_Drop" DragOver="Window_DragOver"
         Closing="Window_Closing" PreviewKeyDown="Window_PreviewKeyDown"
+        PreviewKeyUp="Window_PreviewKeyUp" PreviewMouseDown="Window_PreviewMouseDown"
         StateChanged="Window_StateChanged"
         Activated="Window_Activated" Deactivated="Window_Deactivated"
         Loaded="Window_Loaded">
@@ -379,7 +380,7 @@
                         CornerRadius="8" Padding="14,10,12,10"
                         MouseEnter="Toast_MouseEnter" MouseLeave="Toast_MouseLeave">
                     <Border.Effect>
-                        <DropShadowEffect BlurRadius="16" ShadowDepth="2" Opacity="0.16" Color="#000000" />
+                        <DropShadowEffect BlurRadius="16" ShadowDepth="2" Opacity="0.12" Color="#000000" />
                     </Border.Effect>
                     <StackPanel>
                         <DockPanel>
@@ -412,7 +413,7 @@
             <Border Width="480" Background="{DynamicResource ThemeCardBg}" CornerRadius="10"
                     BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1" Padding="8">
                 <Border.Effect>
-                    <DropShadowEffect BlurRadius="18" ShadowDepth="3" Opacity="0.22" Color="#000000" />
+                    <DropShadowEffect BlurRadius="18" ShadowDepth="3" Opacity="0.14" Color="#000000" />
                 </Border.Effect>
                 <DockPanel>
                     <TextBox x:Name="RecentFilter" DockPanel.Dock="Top" Margin="2,0,2,7"
@@ -454,7 +455,7 @@
             <Border Width="540" Background="{DynamicResource ThemeCardBg}" CornerRadius="11"
                     BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1" Padding="10">
                 <Border.Effect>
-                    <DropShadowEffect BlurRadius="24" ShadowDepth="5" Opacity="0.26" Color="#000000" />
+                    <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.16" Color="#000000" />
                 </Border.Effect>
                 <DockPanel>
                     <TextBox x:Name="PaletteInput" DockPanel.Dock="Top" Margin="0,0,0,7"
@@ -492,7 +493,7 @@
             <Border Width="428" Background="{DynamicResource ThemeCardBg}" CornerRadius="11"
                     BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1" Padding="14,12">
                 <Border.Effect>
-                    <DropShadowEffect BlurRadius="22" ShadowDepth="4" Opacity="0.24" Color="#000000" />
+                    <DropShadowEffect BlurRadius="18" ShadowDepth="3" Opacity="0.14" Color="#000000" />
                 </Border.Effect>
                 <ScrollViewer MaxHeight="520" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
@@ -575,7 +576,7 @@
             <Border Width="286" Background="{DynamicResource ThemeCardBg}" CornerRadius="10"
                     BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1" Padding="14,12">
                 <Border.Effect>
-                    <DropShadowEffect BlurRadius="18" ShadowDepth="3" Opacity="0.22" Color="#000000" />
+                    <DropShadowEffect BlurRadius="18" ShadowDepth="3" Opacity="0.14" Color="#000000" />
                 </Border.Effect>
                 <StackPanel>
                     <TextBlock Text="文档统计详情" Style="{StaticResource SectionText}" Margin="0,0,0,10" />
@@ -627,7 +628,7 @@
             <Border Width="560" Background="{DynamicResource ThemeCardBg}" CornerRadius="11"
                     BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1" Padding="18,14">
                 <Border.Effect>
-                    <DropShadowEffect BlurRadius="24" ShadowDepth="5" Opacity="0.26" Color="#000000" />
+                    <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.16" Color="#000000" />
                 </Border.Effect>
                 <StackPanel>
                     <DockPanel Margin="0,0,0,12">
@@ -761,6 +762,23 @@
                                 </Button>
                             </Grid>
 
+                            <!-- P2-3 书库轻量视图胶囊：目录树 / 标签 / 待办 -->
+                            <StackPanel x:Name="FolderModeBar" DockPanel.Dock="Top" Orientation="Horizontal"
+                                        Margin="2,0,2,6" Visibility="Collapsed">
+                                <RadioButton x:Name="FolderModeTree" Content="目录树" GroupName="folderViewMode"
+                                             IsChecked="True" Style="{StaticResource SidebarTabButton}"
+                                             Height="22" Padding="8,0" FontSize="11"
+                                             Checked="FolderMode_Checked" />
+                                <RadioButton x:Name="FolderModeTags" Content="标签" GroupName="folderViewMode"
+                                             Style="{StaticResource SidebarTabButton}"
+                                             Height="22" Padding="8,0" Margin="3,0,0,0" FontSize="11"
+                                             Checked="FolderMode_Checked" />
+                                <RadioButton x:Name="FolderModeTasks" Content="待办" GroupName="folderViewMode"
+                                             Style="{StaticResource SidebarTabButton}"
+                                             Height="22" Padding="8,0" Margin="3,0,0,0" FontSize="11"
+                                             Checked="FolderMode_Checked" />
+                            </StackPanel>
+
                             <StackPanel x:Name="FolderEmptyHint" DockPanel.Dock="Top" Visibility="Collapsed"
                                         Margin="6,18,6,0" HorizontalAlignment="Stretch">
                                 <TextBlock Style="{StaticResource MutedText}" TextWrapping="Wrap"
@@ -791,12 +809,80 @@
                                 </ListBox.ItemTemplate>
                             </ListBox>
 
-                            <TreeView x:Name="FileTree" Background="Transparent" BorderThickness="0"
-                                      ItemTemplate="{StaticResource FileNodeTemplate}"
-                                      ItemContainerStyle="{StaticResource FileTreeItemStyle}"
-                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                      MouseDoubleClick="FileTree_MouseDoubleClick"
-                                      KeyDown="FileTree_KeyDown" />
+                            <Grid>
+                                <TreeView x:Name="FileTree" Background="Transparent" BorderThickness="0"
+                                          ItemTemplate="{StaticResource FileNodeTemplate}"
+                                          ItemContainerStyle="{StaticResource FileTreeItemStyle}"
+                                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                          PreviewMouseRightButtonDown="FileTree_PreviewMouseRightButtonDown"
+                                          MouseDoubleClick="FileTree_MouseDoubleClick"
+                                          KeyDown="FileTree_KeyDown" />
+
+                                <!-- P2-3 标签聚合视图 -->
+                                <Grid x:Name="FolderTagsView" Visibility="Collapsed">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="2*" MinHeight="90" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="3*" MinHeight="90" />
+                                    </Grid.RowDefinitions>
+                                    <ListBox x:Name="TagSummaryList" Grid.Row="0" BorderThickness="0" Background="Transparent"
+                                             SelectionChanged="TagSummaryList_SelectionChanged"
+                                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <DockPanel Margin="0,1">
+                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" FontSize="11"
+                                                               Foreground="{DynamicResource ThemeTextMuted}" VerticalAlignment="Center" />
+                                                    <TextBlock Text="{Binding Display}" FontSize="12" TextTrimming="CharacterEllipsis"
+                                                               Foreground="{DynamicResource ThemeTextPrimary}" />
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                    <Border Grid.Row="1" Height="1" Background="{DynamicResource ThemeDivider}" Margin="2,6" />
+                                    <ListBox x:Name="TagDocsList" Grid.Row="2" BorderThickness="0" Background="Transparent"
+                                             MouseDoubleClick="TagDocsList_MouseDoubleClick"
+                                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Margin="0,2">
+                                                    <TextBlock Text="{Binding FileName}" FontSize="12.5" FontWeight="Medium"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               Foreground="{DynamicResource ThemeTextPrimary}" />
+                                                    <TextBlock Text="{Binding Snippet}" FontSize="11" TextTrimming="CharacterEllipsis"
+                                                               Foreground="{DynamicResource ThemeTextMuted}" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                </Grid>
+
+                                <!-- P2-3 跨书库待办视图（支持直接勾选回写原 .md） -->
+                                <DockPanel x:Name="FolderTasksView" Visibility="Collapsed">
+                                    <TextBlock x:Name="FolderTasksSummary" DockPanel.Dock="Top"
+                                               Style="{StaticResource MutedText}" FontSize="11" Margin="4,0,4,6" />
+                                    <ListBox x:Name="FolderTasksList" BorderThickness="0" Background="Transparent"
+                                             MouseDoubleClick="FolderTasksList_MouseDoubleClick"
+                                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <DockPanel Margin="0,2">
+                                                    <CheckBox DockPanel.Dock="Left" IsChecked="{Binding Done, Mode=OneWay}"
+                                                              VerticalAlignment="Top" Margin="0,2,6,0"
+                                                              Click="FolderTaskCheck_Click" ToolTip="勾选并直接回写原文档" />
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding Text}" FontSize="12" TextWrapping="Wrap"
+                                                                   Foreground="{DynamicResource ThemeTextPrimary}" />
+                                                        <TextBlock Text="{Binding Location}" FontSize="10.5" Margin="0,2,0,0"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   Foreground="{DynamicResource ThemeTextMuted}" />
+                                                    </StackPanel>
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                </DockPanel>
+                            </Grid>
                         </DockPanel>
         </DataTemplate>
 
@@ -912,29 +998,47 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- ══════════ 自绘标题栏：标题 + 菜单 + 窗口按钮，同一行 ══════════ -->
+        <!-- ══════════ 自绘标题栏：标题 + 菜单 + 窗口按钮（紧凑模式下合并汉堡菜单与标签栏） ══════════ -->
         <Border x:Name="Toolbar" Grid.Row="0" Height="36" Background="{DynamicResource ThemeCardBg}"
                 BorderBrush="{DynamicResource ThemeDivider}" BorderThickness="0,0,0,1">
-            <Grid>
+            <Grid x:Name="ToolbarGrid">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition x:Name="ToolbarLeftCol" Width="*" />
+                    <ColumnDefinition x:Name="ToolbarCenterCol" Width="Auto" />
+                    <ColumnDefinition x:Name="ToolbarRightCol" Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <!-- 菜单居左，和标题、窗口按钮垂直居中 -->
-                <Menu Grid.Column="0" x:Name="MainMenu" Background="Transparent" BorderThickness="0"
-                      HorizontalAlignment="Left"
-                      VerticalAlignment="Center" Padding="4,0,0,0"
-                      shell:WindowChrome.IsHitTestVisibleInChrome="True">
-                    <MenuItem x:Name="FileMenu" Header="文件" Style="{StaticResource MenuBarItem}" SubmenuOpened="MainMenu_SubmenuOpened" />
-                    <MenuItem x:Name="EditMenu" Header="编辑" Style="{StaticResource MenuBarItem}" SubmenuOpened="MainMenu_SubmenuOpened" />
-                    <MenuItem x:Name="ViewMenu" Header="视图" Style="{StaticResource MenuBarItem}" SubmenuOpened="MainMenu_SubmenuOpened" />
-                    <MenuItem x:Name="ModeMenuItem" Header="模式" Style="{StaticResource MenuBarItem}" ToolTip="Ctrl+Shift+M 打开模式菜单" SubmenuOpened="MainMenu_SubmenuOpened" />
-                    <MenuItem x:Name="ExportMenu" Header="导出" Style="{StaticResource MenuBarItem}" SubmenuOpened="MainMenu_SubmenuOpened" />
-                    <MenuItem x:Name="ToolsMenuItem" Header="工具" Style="{StaticResource MenuBarItem}" SubmenuOpened="ToolsMenu_SubmenuOpened" />
-                    <MenuItem x:Name="HelpMenu" Header="帮助" Style="{StaticResource MenuBarItem}" SubmenuOpened="MainMenu_SubmenuOpened" />
-                </Menu>
+                <!-- 左侧：经典模式显示 7 项文字菜单；紧凑模式收进汉堡菜单按钮 + 标签栏 -->
+                <DockPanel Grid.Column="0" VerticalAlignment="Stretch" LastChildFill="True">
+                    <Button x:Name="CompactMenuButton" DockPanel.Dock="Left"
+                            Visibility="Collapsed" Width="36" VerticalAlignment="Stretch"
+                            Style="{StaticResource WindowCaptionButton}"
+                            Click="CompactMenuButton_Click"
+                            ToolTip="主菜单 (Alt)" AutomationProperties.Name="主菜单"
+                            shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                        <Path Style="{StaticResource IconPath}" Width="14" Height="14"
+                              Data="M2.5,4.2 H13.5 M2.5,8 H13.5 M2.5,11.8 H13.5" />
+                    </Button>
+
+                    <Menu x:Name="MainMenu" DockPanel.Dock="Left" Background="Transparent" BorderThickness="0"
+                          HorizontalAlignment="Left"
+                          VerticalAlignment="Center" Padding="4,0,0,0"
+                          shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                        <MenuItem x:Name="FileMenu" Header="文件" Style="{StaticResource MenuBarItem}" SubmenuOpened="MainMenu_SubmenuOpened" />
+                        <MenuItem x:Name="EditMenu" Header="编辑" Style="{StaticResource MenuBarItem}" SubmenuOpened="MainMenu_SubmenuOpened" />
+                        <MenuItem x:Name="ViewMenu" Header="视图" Style="{StaticResource MenuBarItem}" SubmenuOpened="MainMenu_SubmenuOpened" />
+                        <MenuItem x:Name="ModeMenuItem" Header="模式" Style="{StaticResource MenuBarItem}" ToolTip="Ctrl+Shift+M 打开模式菜单" SubmenuOpened="MainMenu_SubmenuOpened" />
+                        <MenuItem x:Name="ExportMenu" Header="导出" Style="{StaticResource MenuBarItem}" SubmenuOpened="MainMenu_SubmenuOpened" />
+                        <MenuItem x:Name="ToolsMenuItem" Header="工具" Style="{StaticResource MenuBarItem}" SubmenuOpened="ToolsMenu_SubmenuOpened" />
+                        <MenuItem x:Name="HelpMenu" Header="帮助" Style="{StaticResource MenuBarItem}" SubmenuOpened="MainMenu_SubmenuOpened" />
+                    </Menu>
+
+                    <!-- 紧凑一体顶栏时标签栏停靠此处（右侧自动保留可拖动空白区） -->
+                    <Border x:Name="CompactTabHost" Visibility="Collapsed"
+                            HorizontalAlignment="Left" VerticalAlignment="Stretch"
+                            Margin="2,0,48,0"
+                            shell:WindowChrome.IsHitTestVisibleInChrome="True" />
+                </DockPanel>
 
                 <!-- 标题组放在中间 Auto 列：两侧 * 列等宽，所以整组是真正居中的。
                      窗口窄于 1000 时由代码整组收起，避免和菜单 / 窗口按钮重叠。 -->
@@ -992,7 +1096,7 @@
         <Border x:Name="TabBar" Grid.Row="1" Visibility="Collapsed"
                 Background="{DynamicResource ThemeNavBg}"
                 Padding="0">
-            <Grid>
+            <Grid x:Name="TabBarInnerGrid">
                 <Border Height="1" VerticalAlignment="Bottom"
                         Background="{DynamicResource ThemeDivider}" />
                 <ScrollViewer x:Name="TabScroller" HorizontalScrollBarVisibility="Auto"
@@ -1019,8 +1123,9 @@
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
+            <!-- 侧栏去硬框线分层：以柔和 ThemeNavBg 自然过渡，消除生硬黑/灰硬边 -->
             <Border x:Name="TocPanel" Grid.Column="0" Background="{DynamicResource ThemeNavBg}"
-                    BorderBrush="{DynamicResource ThemeDivider}" BorderThickness="0,0,1,0">
+                    BorderThickness="0">
                 <DockPanel>
                     <!-- 单行图标页签头：大纲 / 文件 / 笔记 图标 + 同行右侧精简上下文（计数或目录名） -->
                     <DockPanel DockPanel.Dock="Top" Margin="8,7,8,6">
@@ -1128,55 +1233,109 @@
                           ResizeBehavior="CurrentAndNext" DragCompleted="TocSplitter_DragCompleted" />
 
             <Grid x:Name="ContentGrid" Grid.Column="1" Background="{DynamicResource ThemeCardBg}">
-                <local:WebViewSurface x:Name="View" Visibility="Collapsed" />
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
 
-                <!-- 冷启动骨架屏：WebView2 首帧到达前先给主题色加载占位，随后整块替换为正文页 -->
-                <Border x:Name="LoadingHost" Visibility="Collapsed"
-                        Background="{DynamicResource ThemeCardBg}">
-                    <Grid x:Name="LoadingSkeleton" MaxWidth="860" Margin="48,44,48,24"
-                          VerticalAlignment="Top" HorizontalAlignment="Stretch">
-                        <StackPanel>
-                            <Border Height="26" Width="200" HorizontalAlignment="Left" CornerRadius="6"
-                                    Background="{DynamicResource ThemeDivider}" Margin="0,0,0,22" />
-                            <Border Height="13" CornerRadius="5" Background="{DynamicResource ThemeDivider}" Margin="0,0,0,11" />
-                            <Border Height="13" CornerRadius="5" Background="{DynamicResource ThemeDivider}" Margin="0,0,60,11" />
-                            <Border Height="13" CornerRadius="5" Background="{DynamicResource ThemeDivider}" Margin="0,0,180,11" />
-                            <Border Height="13" CornerRadius="5" Background="{DynamicResource ThemeDivider}" Margin="0,0,40,26" />
-                            <Border Height="84" CornerRadius="8" Background="{DynamicResource ThemeHoverBg}" Margin="0,0,0,24" />
-                            <Border Height="13" CornerRadius="5" Background="{DynamicResource ThemeDivider}" Margin="0,0,70,11" />
-                            <Border Height="13" CornerRadius="5" Background="{DynamicResource ThemeDivider}" Margin="0,0,120,11" />
-                            <Border Height="13" CornerRadius="5" Background="{DynamicResource ThemeDivider}" Margin="0,0,30,11" />
-                            <Border Height="13" CornerRadius="5" Background="{DynamicResource ThemeDivider}" Margin="0,0,200,0" />
-                        </StackPanel>
-                    </Grid>
-                </Border>
+                <!-- 顶部柔和信息区（面包屑 / 导入提示条 / 外部修改冲突条），独立于 WebView2 行避免 HWND 遮挡 -->
+                <StackPanel x:Name="ContentTopBanners" Grid.Row="0">
+                    <Border x:Name="BreadcrumbBar" Height="24" Padding="14,0" Visibility="Collapsed"
+                            Background="{DynamicResource ThemeCardBg}">
+                        <StackPanel x:Name="BreadcrumbItems" Orientation="Horizontal" VerticalAlignment="Center" />
+                    </Border>
 
-                <!-- 欢迎 / 起始页（按需加载 WelcomePanelTemplate，双击文档启动时不实例化） -->
-                <Border x:Name="WelcomePanel" Background="{DynamicResource ThemeCardBg}"
-                        Visibility="Collapsed" />
+                    <!-- P1-1 万能文档转换预览横幅（只读源文件，一键另存为 .md） -->
+                    <Border x:Name="ImportBanner" Visibility="Collapsed" Padding="12,6"
+                            Background="{DynamicResource ThemeNavBg}"
+                            BorderBrush="{DynamicResource ThemeDivider}" BorderThickness="0,0,0,1">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                                <Button Content="另存为 .md" Style="{StaticResource PrimaryButton}"
+                                        Padding="10,3" FontSize="11.5" Click="ImportSaveMd_Click" />
+                                <Button Content="进入编辑" Style="{StaticResource GhostButton}"
+                                        Padding="9,3" FontSize="11.5" Margin="6,0,0,0" Click="ImportEdit_Click" />
+                                <Button Content="复制 Markdown" Style="{StaticResource GhostButton}"
+                                        Padding="9,3" FontSize="11.5" Margin="6,0,0,0" Click="ImportCopyMd_Click" />
+                                <Button Style="{StaticResource FlatIconButton}" Width="22" Height="22" Margin="6,0,0,0"
+                                        ToolTip="关闭提示条" Click="ImportBannerClose_Click">
+                                    <Path Style="{StaticResource StatusIconPath}" Data="M5,5 L11,11 M11,5 L5,11" />
+                                </Button>
+                            </StackPanel>
+                            <TextBlock x:Name="ImportBannerText" FontSize="12" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{DynamicResource ThemeTextPrimary}" />
+                        </DockPanel>
+                    </Border>
 
-                <!-- WebView2 运行时缺失时的降级界面（按需加载 FallbackPanelTemplate） -->
-                <Border x:Name="FallbackPanel" Background="{DynamicResource ThemeCardBg}"
-                        Visibility="Collapsed" />
+                    <!-- P1-3 编辑态外部修改冲突提示条（不覆盖用户编辑内容） -->
+                    <Border x:Name="ExternalConflictBanner" Visibility="Collapsed" Padding="12,6"
+                            Background="{DynamicResource ThemeDiffCellBg}"
+                            BorderBrush="{DynamicResource ThemeWarning}" BorderThickness="0,0,0,1">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                                <Button Content="对比差异" Style="{StaticResource PrimaryButton}"
+                                        Padding="10,3" FontSize="11.5" Click="ConflictCompare_Click" />
+                                <Button Content="重新加载磁盘版本" Style="{StaticResource GhostButton}"
+                                        Padding="9,3" FontSize="11.5" Margin="6,0,0,0" Click="ConflictReload_Click" />
+                                <Button Content="保留当前编辑" Style="{StaticResource GhostButton}"
+                                        Padding="9,3" FontSize="11.5" Margin="6,0,0,0" Click="ConflictKeep_Click" />
+                            </StackPanel>
+                            <TextBlock x:Name="ExternalConflictText" FontSize="12" FontWeight="SemiBold"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                       Foreground="{DynamicResource ThemeDiffCellFg}" />
+                        </DockPanel>
+                    </Border>
+                </StackPanel>
 
+                <Grid x:Name="ContentStage" Grid.Row="1" Background="{DynamicResource ThemeCardBg}">
+                    <local:WebViewSurface x:Name="View" Visibility="Collapsed" />
 
+                    <!-- 冷启动骨架屏：WebView2 首帧到达前先给主题色加载占位，随后整块替换为正文页 -->
+                    <Border x:Name="LoadingHost" Visibility="Collapsed"
+                            Background="{DynamicResource ThemeCardBg}">
+                        <Grid x:Name="LoadingSkeleton" MaxWidth="860" Margin="48,44,48,24"
+                              VerticalAlignment="Top" HorizontalAlignment="Stretch">
+                            <StackPanel>
+                                <Border Height="26" Width="200" HorizontalAlignment="Left" CornerRadius="6"
+                                        Background="{DynamicResource ThemeDivider}" Margin="0,0,0,22" />
+                                <Border Height="13" CornerRadius="5" Background="{DynamicResource ThemeDivider}" Margin="0,0,0,11" />
+                                <Border Height="13" CornerRadius="5" Background="{DynamicResource ThemeDivider}" Margin="0,0,60,11" />
+                                <Border Height="13" CornerRadius="5" Background="{DynamicResource ThemeDivider}" Margin="0,0,180,11" />
+                                <Border Height="13" CornerRadius="5" Background="{DynamicResource ThemeDivider}" Margin="0,0,40,26" />
+                                <Border Height="84" CornerRadius="8" Background="{DynamicResource ThemeHoverBg}" Margin="0,0,0,24" />
+                                <Border Height="13" CornerRadius="5" Background="{DynamicResource ThemeDivider}" Margin="0,0,70,11" />
+                                <Border Height="13" CornerRadius="5" Background="{DynamicResource ThemeDivider}" Margin="0,0,120,11" />
+                                <Border Height="13" CornerRadius="5" Background="{DynamicResource ThemeDivider}" Margin="0,0,30,11" />
+                                <Border Height="13" CornerRadius="5" Background="{DynamicResource ThemeDivider}" Margin="0,0,200,0" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
 
-                <!-- 正在解析 EPUB 之类耗时任务的提示（按需加载 BusyPanelTemplate） -->
-                <Border x:Name="BusyPanel" Background="{DynamicResource ThemeCardBg}" Visibility="Collapsed" />
+                    <!-- 欢迎 / 起始页（按需加载 WelcomePanelTemplate，双击文档启动时不实例化） -->
+                    <Border x:Name="WelcomePanel" Background="{DynamicResource ThemeCardBg}"
+                            Visibility="Collapsed" />
 
+                    <!-- WebView2 运行时缺失时的降级界面（按需加载 FallbackPanelTemplate） -->
+                    <Border x:Name="FallbackPanel" Background="{DynamicResource ThemeCardBg}"
+                            Visibility="Collapsed" />
 
+                    <!-- 正在解析 EPUB / 导入文档等耗时任务的提示（按需加载 BusyPanelTemplate） -->
+                    <Border x:Name="BusyPanel" Background="{DynamicResource ThemeCardBg}" Visibility="Collapsed" />
 
-                <!-- 轻量通知（内容按需加载 ToastPopupTemplate） -->
-                <Popup x:Name="ToastPopup" PlacementTarget="{Binding ElementName=ContentGrid}"
-                       Placement="Relative" AllowsTransparency="True" StaysOpen="True"
-                       PopupAnimation="Fade" />
+                    <!-- 轻量通知（内容按需加载 ToastPopupTemplate） -->
+                    <Popup x:Name="ToastPopup" PlacementTarget="{Binding ElementName=ContentGrid}"
+                           Placement="Relative" AllowsTransparency="True" StaysOpen="True"
+                           PopupAnimation="Fade" />
+                </Grid>
             </Grid>
         </Grid>
 
         <!-- ══════════ 状态栏 ══════════ -->
         <Border x:Name="StatusBar" Grid.Row="4" Background="{DynamicResource ThemeCardBg}" Padding="10,3"
                 BorderBrush="{DynamicResource ThemeDivider}" BorderThickness="0,1,0,0"
-                SizeChanged="StatusBar_SizeChanged">
+                SizeChanged="StatusBar_SizeChanged"
+                MouseEnter="StatusBar_MouseEnter" MouseLeave="StatusBar_MouseLeave">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -1216,6 +1375,8 @@
                                Margin="0,0,10,0" Visibility="Collapsed" />
                     <TextBlock x:Name="ReloadHint" Text="已重载" Foreground="{DynamicResource ThemeSuccess}"
                                FontSize="11.5" VerticalAlignment="Center" Margin="0,0,8,0"
+                               Cursor="Hand" ToolTip="点击跳转到外部变更段落"
+                               MouseLeftButtonUp="ReloadHint_MouseLeftButtonUp"
                                Visibility="Collapsed" />
                     <Button x:Name="StatusProgressButton" Style="{StaticResource StatusLinkButton}"
                             Visibility="Collapsed" Margin="0,0,4,0" Click="StatusProgressButton_Click"
@@ -1235,6 +1396,8 @@
                     <Border Width="1" Height="12" Margin="6,0,4,0" VerticalAlignment="Center"
                             Background="{DynamicResource ThemeDivider}" />
 
+                    <!-- 静默状态栏图标组：启用 QuietStatusBar 时平时淡化，悬停状态栏恢复清晰 -->
+                    <StackPanel x:Name="StatusIconsPanel" Orientation="Horizontal" VerticalAlignment="Center">
                     <!-- 日 / 夜快切 -->
                     <Button x:Name="ThemeQuickButton" Style="{StaticResource StatusIconButton}"
                             Click="ThemeQuickToggle_Click" ToolTip="切换浅色 / 深色 (Ctrl+Shift+D)"
@@ -1294,6 +1457,7 @@
                         <Path Style="{StaticResource StatusIconPath}"
                               Data="M4.2,4.2 L11.8,11.8 M11.8,4.2 L4.2,11.8" />
                     </Button>
+                    </StackPanel>
                 </StackPanel>
             </Grid>
         </Border>

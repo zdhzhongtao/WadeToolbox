@@ -765,6 +765,12 @@ namespace MdViewer.Core
             if (pageMode == "split" || pageMode == "ir") sb.Append(" data-editable=\"1\"");
             if (vendorBase != null && !options.ForExport)
                 sb.Append(" data-vendor-base=\"").Append(WebUtility.HtmlEncode(vendorBase)).Append('"');
+            if (assetsBase != null && !options.ForExport)
+            {
+                sb.Append(" data-assets-base=\"").Append(WebUtility.HtmlEncode(assetsBase)).Append('"');
+                if (!string.IsNullOrWhiteSpace(options.AssetsVersion))
+                    sb.Append(" data-assets-version=\"").Append(WebUtility.HtmlEncode(options.AssetsVersion.Trim())).Append('"');
+            }
             if (!string.IsNullOrWhiteSpace(options.ContentOrigin) && (pageMode == "ir" || pageMode == "split"))
                 sb.Append(" data-doc-origin=\"").Append(WebUtility.HtmlEncode(options.ContentOrigin.TrimEnd('/') + "/")).Append('"');
             bool lazyVendors = options.LazyVendorScripts && pageMode == "read" && !options.ForExport && vendorBase != null;
@@ -818,6 +824,8 @@ namespace MdViewer.Core
             else
             {
                 sb.Append("<div class=\"markdown-body\">\r\n").Append(doc.BodyHtml).Append("\r\n</div>\r\n");
+                if (!options.ForExport)
+                    sb.Append("<aside id=\"mini-toc\" aria-label=\"迷你大纲\" class=\"mini-toc-hidden\"></aside>\r\n");
             }
 
             // 外部库使用 defer 非阻塞并行解析，并在 DOMContentLoaded 前按声明顺序执行；
@@ -840,10 +848,26 @@ namespace MdViewer.Core
             }
 
             if (assetsBase != null)
-                sb.Append("<script defer src=\"").Append(WebUtility.HtmlEncode(assetsBase))
+            {
+                string encAssets = WebUtility.HtmlEncode(assetsBase);
+                sb.Append("<script defer src=\"").Append(encAssets)
                   .Append("app.js").Append(assetsQuery).Append("\"></script>\r\n");
+                if (pageMode == "split" || pageMode == "ir")
+                {
+                    sb.Append("<script defer src=\"").Append(encAssets)
+                      .Append("app-editor.js").Append(assetsQuery).Append("\"></script>\r\n");
+                    sb.Append("<script defer src=\"").Append(encAssets)
+                      .Append("app-extras.js").Append(assetsQuery).Append("\"></script>\r\n");
+                }
+            }
             else
+            {
                 sb.Append("<script nonce=\"").Append(nonce).Append("\">\r\n").Append(Assets.AppJs).Append("\r\n</script>\r\n");
+                if (pageMode == "split" || pageMode == "ir")
+                    sb.Append("<script nonce=\"").Append(nonce).Append("\">\r\n").Append(Assets.AppEditorJs).Append("\r\n</script>\r\n");
+                if (!options.ForExport)
+                    sb.Append("<script nonce=\"").Append(nonce).Append("\">\r\n").Append(Assets.AppExtrasJs).Append("\r\n</script>\r\n");
+            }
             sb.Append("</body>\r\n</html>\r\n");
             return sb.ToString();
         }

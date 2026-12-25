@@ -187,12 +187,32 @@ namespace MdViewer.Core
 
         /// <summary>大纲提取的最大标题层级 2~6，默认 4（H1~H4）。</summary>
         public int TocMaxLevel { get; set; } = 4;
+
+        // ───────────────────────── 0.9.9（v6）新增 ─────────────────────────
+
+        /// <summary>紧凑一体顶栏（菜单折叠进左上角汉堡按钮 + 标签并入标题栏单行）。</summary>
+        public bool CompactTitleBar { get; set; }
+
+        /// <summary>侧栏隐藏时，在正文右侧边缘显示悬浮迷你大纲刻度线。</summary>
+        public bool MiniTocEnabled { get; set; } = true;
+
+        /// <summary>正文顶部显示柔和的相对书库面包屑路径（默认关闭，可在视图菜单或设置开启）。</summary>
+        public bool ShowBreadcrumb { get; set; } = false;
+
+        /// <summary>状态栏非关键图标平时降噪，悬停恢复清晰。</summary>
+        public bool QuietStatusBar { get; set; } = true;
+
+        /// <summary>编辑态粘贴 CF_HTML 富文本时自动转换为标准 Markdown。</summary>
+        public bool SmartHtmlPaste { get; set; } = true;
+
+        /// <summary>可选本机 markitdown CLI 路径（留空自动查 PATH）。</summary>
+        public string MarkItDownPath { get; set; } = string.Empty;
     }
 
     public static class SettingsStore
     {
-        /// <summary>5 = 加行高、段距、中英混排留白、代码块行号、大纲层级、放宽字号至 12~32。</summary>
-        public const int CurrentVersion = 5;
+        /// <summary>7 = 顶部路径面包屑默认改为关闭（可在视图菜单或设置中按需开启）。</summary>
+        public const int CurrentVersion = 7;
 
         public static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
         {
@@ -357,7 +377,32 @@ namespace MdViewer.Core
             if (settings.TocMaxLevel < 2 || settings.TocMaxLevel > 6)
                 settings.TocMaxLevel = 4;
 
+            // ── v6 新增字段收敛 ──
+            settings.MarkItDownPath = CleanExecutablePath(settings.MarkItDownPath);
+
+            // ── v6 → v7：面包屑改为默认关闭；用户在 v7 之后手动开启则持久化保留 ──
+            if (incomingVersion < 7)
+                settings.ShowBreadcrumb = false;
+
             if (settings.Version < CurrentVersion) settings.Version = CurrentVersion;
+        }
+
+        private static string CleanExecutablePath(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+            string value = raw.Trim().Trim('"', '\'');
+            if (value.Length == 0) return string.Empty;
+            var invalid = new HashSet<char>(Path.GetInvalidPathChars());
+            var sb = new System.Text.StringBuilder(value.Length);
+            for (int i = 0; i < value.Length; i++)
+            {
+                char ch = value[i];
+                if (ch == '\r' || ch == '\n' || ch == '\t' || invalid.Contains(ch)) continue;
+                sb.Append(ch);
+            }
+            string cleaned = sb.ToString().Trim();
+            if (cleaned.Length > 400) cleaned = cleaned.Substring(0, 400);
+            return cleaned;
         }
 
         private static string NormalizeFolderRoot(string raw)

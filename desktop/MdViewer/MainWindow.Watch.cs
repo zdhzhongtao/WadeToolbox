@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
@@ -87,16 +88,23 @@ namespace MdViewer
             Dispatcher.BeginInvoke(new Action(StartWatching));
         }
 
-        /// <summary>文件被写入：防抖，等写入方彻底写完再读一次。</summary>
+        /// <summary>文件被写入：阅读态防抖自动热重载并高亮变更段落；编辑态/标脏时对比磁盘差异并弹出非阻塞冲突条。</summary>
         private void OnSourceTouched(object sender, FileSystemEventArgs e)
         {
-            if (!App.Settings.AutoReload || _suppressSelfTaskWatch) return;
+            if (!App.Settings.AutoReload || _suppressSelfTaskWatch || _suppressSelfSaveWatch) return;
 
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                if (_watcher == null || _currentMode != ModeRead || _editDirty) return;
-                _reloadTimer.Stop();
-                _reloadTimer.Start();
+                if (_watcher == null) return;
+                if (_currentMode == ModeRead && !_editDirty)
+                {
+                    _reloadTimer.Stop();
+                    _reloadTimer.Start();
+                }
+                else
+                {
+                    ScheduleExternalConflictCheck();
+                }
             }));
         }
 
@@ -214,7 +222,14 @@ namespace MdViewer
                 return;
             }
 
-            bool needLines = _currentMode == ModeSplit;
+            List<DiffLineRange> changedRanges = null;
+            if (auto && changed && _currentMode == ModeRead)
+            {
+                string prevText = _currentText;
+                changedRanges = await Task.Run(() => TextDiff.ComputeChangedNewLines(prevText, text));
+            }
+
+            bool needLines = true;
             int tocLevel = App.Settings.TocMaxLevel;
             RenderedMarkdown prepared = await Task.Run(() => MarkdownRenderer.Render(text, needLines, tocLevel));
             if (seq != _openSeq) return;
@@ -222,11 +237,18 @@ namespace MdViewer
             if (prepared != null && prepared.Error == null)
                 DocumentCache.Put(path, needLines, tocLevel, text, prepared);
 
+            _lastKnownDiskText = text;
             _currentText = text;
+            _pendingChangedRanges = changedRanges;
+            HideExternalConflictBanner();
             _editRenderAllowed = true;
             try { Render(prepared); }
             finally { _editRenderAllowed = false; }
-            ShowReloadHint(auto ? "已自动重新载入" : "已重新载入", true);
+
+            if (auto && changedRanges != null && changedRanges.Count > 0)
+                ShowReloadHint(string.Format("外部已更新（{0} 处变更）", changedRanges.Count), true);
+            else
+                ShowReloadHint(auto ? "已自动重新载入" : "已重新载入", true);
         }
 
         // ───────────────────────── EPUB ─────────────────────────
@@ -367,7 +389,7 @@ namespace MdViewer
         {
             _busy = false;
             BusyPanel.Visibility = Visibility.Collapsed;
-            if (!_webFailed && !string.IsNullOrEmpty(_currentPath))
+            if (!_webFailed && _session.HasDocument)
             {
                 View.Visibility = Visibility.Visible;
             }
@@ -386,6 +408,7 @@ namespace MdViewer
             PostFontsToPage();
             PostWidthToPage();
             PostTypographyToPage();
+            PostSidebarStateToPage();
         }
 
         private void Settings_Click(object sender, RoutedEventArgs e)

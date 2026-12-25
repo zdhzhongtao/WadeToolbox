@@ -14,6 +14,8 @@
   <ItemGroup>
     <EmbeddedResource Include="Assets\style.css" />
     <EmbeddedResource Include="Assets\app.js" />
+    <EmbeddedResource Include="Assets\app-editor.js" />
+    <EmbeddedResource Include="Assets\app-extras.js" />
     <EmbeddedResource Include="Assets\themes.json" LogicalName="themes.json" />
     <!-- 第三方库打进 exe，首次运行释放到缓存目录再按需加载（见 VendorAssets）。
          LogicalName 用 vendor: 前缀 + 相对路径，避免默认资源名里的点号把扩展名搅混。 -->

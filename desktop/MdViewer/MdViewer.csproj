@@ -12,7 +12,7 @@
     <Product>Markdown 阅读器</Product>
     <AssemblyTitle>Markdown 阅读器</AssemblyTitle>
 
-    <Version>0.9.8</Version>
+    <Version>0.9.9</Version>
     <Company>zhend</Company>
     <DebugType>none</DebugType>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
@@ -40,14 +40,17 @@
   <!-- 主项目只编译根目录源码，排除子项目里的文件 -->
   <ItemGroup>
     <Compile Remove="MdViewer.Core\**\*.cs" />
+    <Compile Remove="MdViewer.Cli\**\*.cs" />
     <Compile Remove="MdViewer.Tests\**\*.cs" />
     <Compile Remove="MdViewer.UiTests\**\*.cs" />
     <Compile Remove="PageTests\**\*.cs" />
     <None Remove="MdViewer.Core\**" />
+    <None Remove="MdViewer.Cli\**" />
     <None Remove="MdViewer.Tests\**" />
     <None Remove="MdViewer.UiTests\**" />
     <None Remove="PageTests\**" />
     <EmbeddedResource Remove="MdViewer.Core\**" />
+    <EmbeddedResource Remove="MdViewer.Cli\**" />
     <EmbeddedResource Remove="MdViewer.Tests\**" />
     <EmbeddedResource Remove="MdViewer.UiTests\**" />
     <EmbeddedResource Remove="PageTests\**" />

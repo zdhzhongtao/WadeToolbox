@@ -11,14 +11,20 @@ namespace MdViewer.Core
     {
         private const string StyleExactName = "MdViewer.Core.Assets.style.css";
         private const string JsExactName = "MdViewer.Core.Assets.app.js";
+        private const string EditorJsExactName = "MdViewer.Core.Assets.app-editor.js";
+        private const string ExtrasJsExactName = "MdViewer.Core.Assets.app-extras.js";
         private const string ThemesExactName = "themes.json";
 
         private static readonly Lazy<string> CssLazy = new Lazy<string>(() => Load(StyleExactName, "style.css"));
         private static readonly Lazy<string> JsLazy = new Lazy<string>(() => Load(JsExactName, "app.js"));
+        private static readonly Lazy<string> EditorJsLazy = new Lazy<string>(() => Load(EditorJsExactName, "app-editor.js"));
+        private static readonly Lazy<string> ExtrasJsLazy = new Lazy<string>(() => Load(ExtrasJsExactName, "app-extras.js"));
         private static readonly Lazy<string> VersionLazy = new Lazy<string>(ComputeAssetsVersion);
 
         public static string StyleCss => CssLazy.Value;
         public static string AppJs => JsLazy.Value;
+        public static string AppEditorJs => EditorJsLazy.Value;
+        public static string AppExtrasJs => ExtrasJsLazy.Value;
 
         /// <summary>由 style.css + themes.json + app.js 原始字节流生成的短哈希，用于外部静态资源缓存失效，不触发大字符串常驻内存。</summary>
         public static string AssetsVersion => VersionLazy.Value;
@@ -49,6 +55,8 @@ namespace MdViewer.Core
                 WriteResourceAtomically(Path.Combine(target, "style.css"), StyleExactName, "style.css");
                 AtomicFile.WriteAllText(Path.Combine(target, "themes.css"), MarkdownThemes.Css ?? string.Empty, keepBackup: false);
                 WriteResourceAtomically(Path.Combine(target, "app.js"), JsExactName, "app.js");
+                WriteResourceAtomically(Path.Combine(target, "app-editor.js"), EditorJsExactName, "app-editor.js");
+                WriteResourceAtomically(Path.Combine(target, "app-extras.js"), ExtrasJsExactName, "app-extras.js");
                 AtomicFile.WriteAllText(marker, expected, keepBackup: false);
                 return target;
             }
@@ -66,7 +74,9 @@ namespace MdViewer.Core
             {
                 return File.Exists(Path.Combine(assetsDir, "style.css"))
                     && File.Exists(Path.Combine(assetsDir, "themes.css"))
-                    && File.Exists(Path.Combine(assetsDir, "app.js"));
+                    && File.Exists(Path.Combine(assetsDir, "app.js"))
+                    && File.Exists(Path.Combine(assetsDir, "app-editor.js"))
+                    && File.Exists(Path.Combine(assetsDir, "app-extras.js"));
             }
             catch (Exception)
             {
@@ -86,6 +96,10 @@ namespace MdViewer.Core
                 AppendResourceHash(hasher, ThemesExactName, "themes.json", buffer);
                 hasher.AppendData(separator);
                 AppendResourceHash(hasher, JsExactName, "app.js", buffer);
+                hasher.AppendData(separator);
+                AppendResourceHash(hasher, EditorJsExactName, "app-editor.js", buffer);
+                hasher.AppendData(separator);
+                AppendResourceHash(hasher, ExtrasJsExactName, "app-extras.js", buffer);
 
                 byte[] hash = hasher.GetHashAndReset();
                 return Convert.ToHexString(hash, 0, 8).ToLowerInvariant();

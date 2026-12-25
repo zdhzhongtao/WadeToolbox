@@ -51,6 +51,7 @@ namespace MdViewer
                     CommitFonts();
                     DimBox_LostFocus(this, new RoutedEventArgs());
                     EditorBox_LostFocus(this, new RoutedEventArgs());
+                    MarkItDownPathBox_LostFocus(this, new RoutedEventArgs());
                     RepoBox_LostFocus(this, new RoutedEventArgs());
                 }
             }
@@ -123,6 +124,10 @@ namespace MdViewer
             WidthValue.Text = ((int)WidthSlider.Value) + " px";
             CjkAutoSpaceBox.IsChecked = App.Settings.CjkAutoSpace;
             CodeLineNumbersBox.IsChecked = App.Settings.CodeLineNumbers;
+            CompactTitleBarBox.IsChecked = App.Settings.CompactTitleBar;
+            MiniTocBox.IsChecked = App.Settings.MiniTocEnabled;
+            ShowBreadcrumbBox.IsChecked = App.Settings.ShowBreadcrumb;
+            QuietStatusBarBox.IsChecked = App.Settings.QuietStatusBar;
 
             AutoReloadBox.IsChecked = App.Settings.AutoReload;
             RememberScrollBox.IsChecked = App.Settings.RememberScroll;
@@ -144,6 +149,8 @@ namespace MdViewer
             DimFromBox.Text = string.IsNullOrWhiteSpace(App.Settings.AutoDimFrom) ? "19:00" : App.Settings.AutoDimFrom;
             DimToBox.Text = string.IsNullOrWhiteSpace(App.Settings.AutoDimTo) ? "07:00" : App.Settings.AutoDimTo;
             EditorBox.Text = App.Settings.ExternalEditor ?? string.Empty;
+            SmartHtmlPasteBox.IsChecked = App.Settings.SmartHtmlPaste;
+            MarkItDownPathBox.Text = App.Settings.MarkItDownPath ?? string.Empty;
 
             CheckOnStartBox.IsChecked = App.Settings.CheckUpdateOnStart;
             RepoBox.Text = App.Settings.UpdateRepo;
@@ -277,6 +284,17 @@ namespace MdViewer
             NotifyOwner();
         }
 
+        private void QuietOption_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_loading) return;
+            App.Settings.CompactTitleBar = CompactTitleBarBox.IsChecked == true;
+            App.Settings.MiniTocEnabled = MiniTocBox.IsChecked == true;
+            App.Settings.ShowBreadcrumb = ShowBreadcrumbBox.IsChecked == true;
+            App.Settings.QuietStatusBar = QuietStatusBarBox.IsChecked == true;
+            App.SaveSettings();
+            NotifyOwner();
+        }
+
         private void TocMaxLevel_Changed(object sender, SelectionChangedEventArgs e)
         {
             if (_loading) return;
@@ -395,6 +413,7 @@ namespace MdViewer
             App.Settings.AutoReload = AutoReloadBox.IsChecked == true;
             App.Settings.RememberScroll = RememberScrollBox.IsChecked == true;
             App.Settings.RestoreLastDocument = RestoreLastDocumentBox.IsChecked == true;
+            if (SmartHtmlPasteBox != null) App.Settings.SmartHtmlPaste = SmartHtmlPasteBox.IsChecked == true;
 
             // 目录开关有两份状态：Settings.TocVisible 和主窗口的 TocToggle。
             // 不同步的话，设置里勾了「默认显示目录」也会被主窗口的旧值覆盖。
@@ -582,6 +601,29 @@ namespace MdViewer
             if (dialog.ShowDialog(this) != true) return;
             EditorBox.Text = dialog.FileName;
             EditorBox_LostFocus(EditorBox, new RoutedEventArgs());
+        }
+
+        private void MarkItDownPathBox_LostFocus(object sender, RoutedEventArgs e)
+        {
+            if (_loading || MarkItDownPathBox == null) return;
+            string path = (MarkItDownPathBox.Text ?? string.Empty).Trim().Trim('"');
+            if (path == (App.Settings.MarkItDownPath ?? string.Empty)) return;
+            App.Settings.MarkItDownPath = path;
+            MdViewer.Core.Importers.MarkItDownBridge.RefreshDetection();
+            App.SaveSettings();
+        }
+
+        private void BrowseMarkItDown_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "选择本机 markitdown 可执行文件",
+                Filter = "可执行文件|*.exe;*.cmd;*.bat|所有文件|*.*",
+                CheckFileExists = true
+            };
+            if (dialog.ShowDialog(this) != true) return;
+            MarkItDownPathBox.Text = dialog.FileName;
+            MarkItDownPathBox_LostFocus(MarkItDownPathBox, new RoutedEventArgs());
         }
 
         private void NotifyOwner()

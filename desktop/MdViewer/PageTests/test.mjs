@@ -7,6 +7,8 @@ import { JSDOM } from 'jsdom';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const appJs = fs.readFileSync(path.join(here, '..', 'MdViewer.Core', 'Assets', 'app.js'), 'utf8');
+const appEditorJs = fs.readFileSync(path.join(here, '..', 'MdViewer.Core', 'Assets', 'app-editor.js'), 'utf8');
+const appExtrasJs = fs.readFileSync(path.join(here, '..', 'MdViewer.Core', 'Assets', 'app-extras.js'), 'utf8');
 const themesJson = JSON.parse(
   fs.readFileSync(path.join(here, '..', 'MdViewer.Core', 'Assets', 'themes.json'), 'utf8')
 );
@@ -30,6 +32,8 @@ function makePage(bodyClass, bodyHtml, extraAttrs = '', preInit = null) {
   };
   if (preInit) preInit(w);
   w.eval(appJs);
+  if (/\bmode-(?:split|ir)\b/.test(bodyClass || '')) w.eval(appEditorJs);
+  w.eval(appExtrasJs);
   w.document.dispatchEvent(new w.Event('DOMContentLoaded'));
   return dom;
 }
@@ -714,5 +718,255 @@ test('exportHtml 会剥离 md-doc.local 虚拟域与 _mdv 缓存版本号', () =
   assert.doesNotMatch(exported, /md-doc\.local/);
   assert.match(exported, /href="sub\/a\.md"/);
 });
+
+test('侧栏隐藏时迷你大纲显示并支持点击跳转，导出 HTML 时被彻底剥离', () => {
+  const dom = makePage(
+    'read',
+    '<div class="markdown-body">' +
+      '<h1 id="sec-1">第一章</h1><p>内容一</p>' +
+      '<h2 id="sec-2">第二节</h2><p>内容二</p>' +
+      '<h3 id="sec-3">第三小节</h3><p>内容三</p>' +
+    '</div><aside id="mini-toc" aria-label="迷你大纲" class="mini-toc-hidden"></aside>'
+  );
+  const w = dom.window;
+  const d = w.document;
+  const mini = d.getElementById('mini-toc');
+  assert.ok(mini, '应存在 #mini-toc 元素');
+  assert.equal(mini.querySelectorAll('.mini-toc-tick').length, 3);
+  assert.equal(mini.querySelectorAll('.mini-toc-item').length, 3);
+
+  // 侧栏展开时隐藏
+  sendHostMessage(w, { kind: 'sidebarState', payload: { visible: true, miniTocEnabled: true } });
+  assert.ok(mini.classList.contains('mini-toc-hidden'), '侧栏展开时迷你大纲应隐藏');
+
+  // 侧栏收起且开启时显示
+  sendHostMessage(w, { kind: 'sidebarState', payload: { visible: false, miniTocEnabled: true } });
+  assert.ok(!mini.classList.contains('mini-toc-hidden'), '侧栏收起时迷你大纲应显示');
+
+  // 点击第 2 项触发滚动
+  let scrolledTarget = null;
+  const h2 = d.getElementById('sec-2');
+  h2.scrollIntoView = () => { scrolledTarget = 'sec-2'; };
+  mini.querySelectorAll('.mini-toc-item')[1].click();
+  assert.equal(scrolledTarget, 'sec-2', '点击迷你大纲项应滚动到目标标题');
+
+  // 导出 HTML 中绝不能残留 #mini-toc
+  const exported = w.__mdviewer.exportHtml();
+  assert.doesNotMatch(exported, /id="mini-toc"/);
+});
+
+test('外部热重载 highlightChangedLines 精准高亮匹配块且支持跳转', () => {
+  const dom = makePage(
+    'read',
+    '<div class="markdown-body">' +
+      '<h1 id="t" data-source-line="0">标题</h1>' +
+      '<p data-source-line="2">第一段未修改</p>' +
+      '<p data-source-line="5">第二段由 AI 更新</p>' +
+    '</div>'
+  );
+  const w = dom.window;
+  const d = w.document;
+  sendHostMessage(w, { kind: 'highlightChangedLines', payload: [{ StartLine: 5, EndLine: 6 }] });
+
+  const ps = d.querySelectorAll('.markdown-body p');
+  assert.equal(ps[0].classList.contains('md-changed-block'), false);
+  assert.equal(ps[1].classList.contains('md-changed-block'), true);
+
+  let scrolled = false;
+  ps[1].scrollIntoView = () => { scrolled = true; };
+  sendHostMessage(w, { kind: 'scrollToChangedBlock', payload: '1' });
+  assert.equal(scrolled, true);
+});
+
+test('分屏编辑粘贴含语义 HTML 时转发 pasteRichHtml 给宿主转 Markdown', () => {
+  const dom = makePage(
+    'mode-split',
+    '<div class="markdown-body"></div><textarea id="source"></textarea>'
+  );
+  const w = dom.window;
+  const box = w.document.getElementById('source');
+  const pasteEv = new w.Event('paste', { bubbles: true, cancelable: true });
+  pasteEv.clipboardData = {
+    items: [],
+    getData: (type) => type === 'text/html' ? '<h2>标题</h2><p><strong>加粗</strong></p>' : '标题\n加粗'
+  };
+  box.dispatchEvent(pasteEv);
+
+  assert.equal(pasteEv.defaultPrevented, true);
+  const sent = messages(w, 'pasteRichHtml');
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].payload.html, /<strong>加粗<\/strong>/);
+});
+
+test('分屏块级 Diff Patch 修改中间段落时保留首尾未改 Mermaid DOM 引用不重算', () => {
+  let mermaidRunCount = 0;
+  const dom = makePage(
+    'mode-split',
+    '<div class="markdown-body">' +
+      '<pre data-source-line="0"><code class="language-mermaid">graph TD; A--&gt;B;</code></pre>' +
+      '<p data-source-line="4">原始段落</p>' +
+      '<pre data-source-line="6"><code class="language-mermaid">graph LR; C--&gt;D;</code></pre>' +
+    '</div><textarea id="source"></textarea>',
+    '',
+    (w) => {
+      w.mermaid = {
+        initialize: () => {},
+        run: ({ nodes }) => {
+          mermaidRunCount += nodes.length;
+          for (const n of nodes) {
+            n.setAttribute('data-processed', 'true');
+            n.innerHTML = '<svg class="mock-svg"></svg>';
+          }
+          return Promise.resolve();
+        }
+      };
+    }
+  );
+  const w = dom.window;
+  const d = w.document;
+  const beforeMermaids = d.querySelectorAll('.markdown-body .mermaid');
+  assert.equal(beforeMermaids.length, 2, '初始应渲染 2 个 Mermaid 容器');
+  const firstRef = beforeMermaids[0];
+  const secondRef = beforeMermaids[1];
+  const initialRuns = mermaidRunCount;
+
+  // 仅修改中间段落且让下方 Mermaid 的 data-source-line 偏移（6 -> 9）
+  sendHostMessage(w, {
+    kind: 'previewHtml',
+    payload:
+      '<pre data-source-line="0"><code class="language-mermaid">graph TD; A--&gt;B;</code></pre>' +
+      '<p data-source-line="4">修改后的段落内容</p>' +
+      '<p data-source-line="6">新增一行</p>' +
+      '<pre data-source-line="9"><code class="language-mermaid">graph LR; C--&gt;D;</code></pre>'
+  });
+
+  const afterMermaids = d.querySelectorAll('.markdown-body .mermaid');
+  assert.equal(afterMermaids.length, 2);
+  assert.strictEqual(afterMermaids[0], firstRef, '首个未改 Mermaid DOM 引用必须严格复用');
+  assert.strictEqual(afterMermaids[1], secondRef, '尾部未改 Mermaid DOM 引用必须严格复用');
+  assert.equal(afterMermaids[1].getAttribute('data-source-line'), '9', '复用节点的行号应同步更新');
+  assert.equal(mermaidRunCount, initialRuns, '未改动图表不应触发 mermaid.run 重算');
+  assert.match(d.querySelector('.markdown-body').textContent, /修改后的段落内容/);
+});
+
+test('分屏编辑 / 斜杠菜单触发过滤插入与 Enter 智能续行及 2 空格 Tab 缩进', () => {
+  const dom = makePage(
+    'mode-split',
+    '<div class="markdown-body"></div><textarea id="source"></textarea>'
+  );
+  const w = dom.window;
+  const d = w.document;
+  const box = d.getElementById('source');
+
+  // 1. 输入 /tab 触发斜杠菜单并过滤出表格，回车插入
+  box.value = '/tab';
+  box.setSelectionRange(4, 4);
+  box.dispatchEvent(new w.Event('input', { bubbles: true }));
+
+  const menu = d.getElementById('slash-menu');
+  assert.ok(menu && menu.style.display !== 'none', '输入 /tab 应弹出斜杠菜单');
+  assert.match(menu.textContent, /表格/);
+
+  const enterEv = new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+  box.dispatchEvent(enterEv);
+  assert.equal(enterEv.defaultPrevented, true);
+  assert.match(box.value, /\| 列 1 \| 列 2 \| 列 3 \|/);
+  assert.equal(menu.style.display, 'none', '插入后斜杠菜单应关闭');
+
+  // 2. 有序列表智能续行（1. 条目 -> 2. ）
+  box.value = '1. 第一项';
+  box.setSelectionRange(box.value.length, box.value.length);
+  const listEnter = new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+  box.dispatchEvent(listEnter);
+  assert.equal(listEnter.defaultPrevented, true);
+  assert.equal(box.value, '1. 第一项\n2. ');
+
+  // 3. 空列表项再次回车自动清除前缀
+  const emptyEnter = new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+  box.dispatchEvent(emptyEnter);
+  assert.equal(emptyEnter.defaultPrevented, true);
+  assert.equal(box.value, '1. 第一项\n');
+
+  // 4. 多行 Tab 2 空格缩进 + Shift+Tab 反缩进
+  box.value = 'lineA\nlineB';
+  box.setSelectionRange(0, box.value.length);
+  box.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+  assert.equal(box.value, '  lineA\n  lineB');
+
+  box.setSelectionRange(0, box.value.length);
+  box.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+  assert.equal(box.value, 'lineA\nlineB');
+});
+
+test('点击正文 Front Matter 标签转发 filterTag 且超长文档启用 content-visibility 并在查找时暂停', () => {
+  let blocks = '<div class="frontmatter"><div class="fm-tags"><span class="fm-tag">架构</span></div></div>';
+  for (let i = 0; i < 160; i++) blocks += `<p>段落 ${i}</p>`;
+
+  const dom = makePage('read', `<div class="markdown-body">${blocks}</div>`);
+  const w = dom.window;
+  const d = w.document;
+
+  assert.equal(d.body.classList.contains('long-doc'), true, '超过 150 块应开启 long-doc 优化类');
+  sendHostMessage(w, { kind: 'findActive', payload: '1' });
+  assert.equal(d.body.classList.contains('find-active'), true, '查找开启时应挂 find-active 暂停 content-visibility');
+  sendHostMessage(w, { kind: 'findActive', payload: '0' });
+  assert.equal(d.body.classList.contains('find-active'), false);
+
+  d.querySelector('.fm-tag').click();
+  const sent = messages(w, 'filterTag');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].payload, '架构');
+});
+
+test('点击正文 mousedown 不抛 ReferenceError 且分屏 restore / 多次 Patch / /math / 静默 setSourceText 均正常', () => {
+  // 1. 阅读态 mousedown 不抛 bubble/annotPop 未定义异常
+  const readDom = makePage('read', '<div class="markdown-body"><p>hello</p></div>');
+  const rw = readDom.window;
+  let readErr = null;
+  rw.addEventListener('error', (ev) => { readErr = ev.error || ev.message; });
+  rw.document.dispatchEvent(new rw.MouseEvent('mousedown', { bubbles: true }));
+  assert.equal(readErr, null, 'document mousedown 不得抛出 ReferenceError');
+
+  // 2. 分屏 restore 不抛 syncScrollFromPage 未定义异常
+  const splitDom = makePage(
+    'mode-split',
+    '<div class="markdown-body"><ul class="contains-task-list"><li><span class="task-box todo" data-task-index="0">☐</span> 任务</li></ul></div><textarea id="source">- [ ] 任务</textarea>'
+  );
+  const sw = splitDom.window;
+  const sd = sw.document;
+  sw.scrollTo = () => {};
+  let splitErr = null;
+  sw.addEventListener('error', (ev) => { splitErr = ev.error || ev.message; });
+  sendHostMessage(sw, { kind: 'restore', payload: { y: 100, ratio: 0.2 } });
+  assert.equal(splitErr, null, '分屏 restore 不得抛出 syncScrollFromPage 未定义错误');
+
+  // 3. 分屏多次 previewHtml Patch 后点击任务复选框只发送 1 次 toggleTask
+  for (let i = 0; i < 4; i++) {
+    sendHostMessage(sw, {
+      kind: 'previewHtml',
+      payload: `<p>段落 ${i}</p><ul class="contains-task-list"><li><span class="task-box todo" data-task-index="0">☐</span> 任务 ${i}</li></ul>`
+    });
+  }
+  sd.querySelector('.task-box').click();
+  assert.equal(messages(sw, 'toggleTask').length, 1, '多次分屏 Patch 后任务勾选不得重复触发');
+
+  // 4. /math 斜杠命令插入标准双美元 $$ 公式块
+  const box = sd.getElementById('source');
+  box.value = '/math';
+  box.setSelectionRange(5, 5);
+  box.dispatchEvent(new sw.Event('input', { bubbles: true }));
+  box.dispatchEvent(new sw.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  assert.match(box.value, /^\$\$\nE = mc\^2\n\$\$\n$/, '/math 必须插入双美元 $$ 公式块');
+
+  // 5. setSourceText 传 silent:true 时只静默更新编辑区不回发 sourceChanged
+  const beforeChanged = messages(sw, 'sourceChanged').length;
+  sendHostMessage(sw, { kind: 'setSourceText', payload: { text: '# 磁盘最新内容', silent: true } });
+  assert.equal(box.value, '# 磁盘最新内容');
+  assert.equal(messages(sw, 'sourceChanged').length, beforeChanged, '静默回填源码不得触发 sourceChanged 重新标脏');
+});
+
+
+
+
 
 

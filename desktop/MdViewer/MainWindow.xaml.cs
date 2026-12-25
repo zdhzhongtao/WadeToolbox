@@ -549,6 +549,8 @@ namespace MdViewer
                             PostToPage("focusReading", "1");
                         if (_autoScrollSpeed > 0)
                             PostToPage("autoScroll", _autoScrollSpeed.ToString(CultureInfo.InvariantCulture));
+                        PostSidebarStateToPage();
+                        PostPendingChangedLinesToPage();
                         if (!string.IsNullOrEmpty(_pendingWikiAnchor))
                         {
                             PostToPage("scrollTo", _pendingWikiAnchor);
@@ -613,6 +615,13 @@ namespace MdViewer
                         string ext = image.TryGetProperty("ext", out var ex) ? ex.GetString() : null;
                         HandlePasteImage(base64, ext);
                     }
+                    else if (kind == "pasteRichHtml")
+                    {
+                        var richPayload = json.RootElement.GetProperty("payload");
+                        string html = richPayload.TryGetProperty("html", out var hProp) ? hProp.GetString() : null;
+                        string plain = richPayload.TryGetProperty("plain", out var pProp) ? pProp.GetString() : null;
+                        HandlePasteRichHtml(html, plain);
+                    }
                     else if (kind == "sourceChanged")
                     {
                         QueueSourceRefresh();
@@ -638,6 +647,19 @@ namespace MdViewer
                             ? back.GetString()
                             : null;
                         OpenBacklink(backlink);
+                    }
+                    else if (kind == "filterTag")
+                    {
+                        string tag = json.RootElement.TryGetProperty("payload", out var ft) ? ft.GetString() : null;
+                        FilterByTagFromPage(tag);
+                    }
+                    else if (kind == "insertStaticToc")
+                    {
+                        InsertStaticToc();
+                    }
+                    else if (kind == "insertImageDialog")
+                    {
+                        InsertImage_Click(this, new RoutedEventArgs());
                     }
                     else if (kind == "splitRatio")
                     {
@@ -1048,7 +1070,7 @@ namespace MdViewer
             }
 
             bool keepEditMode = _currentMode != ModeRead && _editRenderAllowed;
-            bool needSourceLines = keepEditMode && _currentMode == ModeSplit;
+            bool needSourceLines = true;
             int tocLevel = App.Settings.TocMaxLevel;
 
             if (forceReload) DocumentCache.Invalidate(full);
@@ -1061,7 +1083,7 @@ namespace MdViewer
                 // 1) 启动并行预解析/预构建缓存（仅首次冷启动消费一次）；
                 // 2) 进程内 LRU 文档缓存（按文件 mtime + 字节数校验，未改动时切标签 0ms 读盘与解析）；
                 // 3) 未命中时在单次后台任务里完成读盘 + Markdig 解析。
-                Task<PreloadedMarkdown> preloadedTask = !needSourceLines && !forceReload
+                Task<PreloadedMarkdown> preloadedTask = _currentMode == ModeRead && !forceReload
                     ? App.ConsumePreloadedDocTask(full)
                     : null;
                 if (preloadedTask != null)
@@ -1140,6 +1162,9 @@ namespace MdViewer
             _session.IsUntitled = false;
             _currentPath = full;
             _currentText = text;
+            _lastKnownDiskText = text;
+            HideImportBanner();
+            HideExternalConflictBanner();
             _currentKind = KindMarkdown;
             _doc = prepared;
             _epub = null;
@@ -1208,7 +1233,7 @@ namespace MdViewer
                 return;
             }
 
-            _doc = prepared ?? MarkdownRenderer.Render(_currentText, _currentMode == ModeSplit, App.Settings.TocMaxLevel);
+            _doc = prepared ?? MarkdownRenderer.Render(_currentText, true, App.Settings.TocMaxLevel);
 
             if (_doc.Error != null)
                 Log.Error("Markdown 渲染降级：" + _doc.Error, null);
@@ -1737,6 +1762,7 @@ namespace MdViewer
             PostRestoreToPage();
             _liveRatio = _restoreRatio;
             UpdateProgressIndicator(_liveRatio);
+            UpdateBreadcrumb();
         }
 
         /// <summary>把某个文档的阅读比例存进 settings（同步，不碰页面）。</summary>
@@ -1825,7 +1851,10 @@ namespace MdViewer
             StopWatching();
             StopSpeak(true);        // 回到欢迎页就没正文可读了，别让声音继续
             UpdateWelcomeRecent();
-            ApplyTocVisibility();   // 没打开文件时左侧不摆一个空目录栏
+            ApplyTocVisibility();
+            HideImportBanner();
+            HideExternalConflictBanner();
+            UpdateBreadcrumb();
             UpdateNavButtons();
         }
 
@@ -1844,6 +1873,7 @@ namespace MdViewer
             TocPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
             if (TocSplitter != null) TocSplitter.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
             TocColumn.Width = show ? new GridLength(Math.Min(420, Math.Max(140, App.Settings.TocWidth))) : new GridLength(0);
+            PostSidebarStateToPage();
         }
 
         private void UpdateStatus()
@@ -1867,6 +1897,7 @@ namespace MdViewer
                 StatusRight.Text = stats.Summary;
             }
             UpdateProgressIndicator(_liveRatio);
+            UpdateBreadcrumb();
         }
 
         private static int CountChinese(string text)
@@ -1893,7 +1924,9 @@ namespace MdViewer
         {
             if (TitleGroup != null)
             {
-                bool showTitle = ActualWidth >= 1020;
+                bool compact = App.Settings != null && App.Settings.CompactTitleBar;
+                bool hasTabs = _tabs.Count > 0 || _session.IsUntitled;
+                bool showTitle = !(compact && hasTabs) && ActualWidth >= (compact ? 640 : 1020);
                 TitleGroup.Visibility = showTitle ? Visibility.Visible : Visibility.Collapsed;
                 if (showTitle && TitleText != null)
                     TitleText.MaxWidth = Math.Max(140, Math.Min(420, ActualWidth - 640));
@@ -1916,7 +1949,14 @@ namespace MdViewer
 
             if (TocMenuItem != null) TocMenuItem.IsChecked = TocToggle.IsChecked == true;
             if (WideMenuItem != null) WideMenuItem.IsChecked = App.Settings.WideMode;
+            if (CompactTitleBarMenuItem != null) CompactTitleBarMenuItem.IsChecked = App.Settings.CompactTitleBar;
+            if (MiniTocMenuItem != null) MiniTocMenuItem.IsChecked = App.Settings.MiniTocEnabled;
+            if (BreadcrumbMenuItem != null) BreadcrumbMenuItem.IsChecked = App.Settings.ShowBreadcrumb;
+            if (QuietStatusBarMenuItem != null) QuietStatusBarMenuItem.IsChecked = App.Settings.QuietStatusBar;
+            ApplyCompactTitleBarLayout();
             ApplyTocVisibility();
+            UpdateBreadcrumb();
+            UpdateQuietStatusBar();
             UpdateNavButtons();
             UpdateWatchHint();
             UpdateResponsiveChrome();
@@ -2123,7 +2163,14 @@ namespace MdViewer
                 CancelBacklinks();
                 CancelFolderSearch();
                 StopFolderWatcher();
+                if (_workspaceIndexCts != null)
+                {
+                    try { _workspaceIndexCts.Cancel(); } catch (Exception) { }
+                    try { _workspaceIndexCts.Dispose(); } catch (Exception) { }
+                    _workspaceIndexCts = null;
+                }
                 _reloadTimer.Stop();
+                if (_conflictCheckTimer != null) _conflictCheckTimer.Stop();
                 _reloadHintTimer.Stop();
                 _findTimer.Stop();
                 _sourceTimer.Stop();

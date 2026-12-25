@@ -160,7 +160,7 @@ namespace MdViewer.Tests
         [Fact]
         public void 即时渲染脚本支持Typora式直接编辑()
         {
-            string js = Assets.AppJs;
+            string js = Assets.AppEditorJs;
 
             Assert.Contains("initVditor", js);                // Vditor 接管编辑面
             Assert.Contains("mode: 'ir'", js);                // 即时渲染模式
@@ -176,7 +176,7 @@ namespace MdViewer.Tests
         [Fact]
         public void Vditor渲染后补挂目录锚点表格排序与标注()
         {
-            string js = Assets.AppJs;
+            string js = Assets.AppJs + "\n" + Assets.AppEditorJs;
 
             Assert.Contains("enhanceVditorBody", js);          // Vditor 渲染完成后的补挂入口
             Assert.Contains("anchorHeadings = null", js);      // 目录锚点缓存刷新

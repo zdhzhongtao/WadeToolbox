@@ -263,6 +263,20 @@
                                            Style="{StaticResource MutedText}" TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
+
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="安静界面（Quiet 模式）" Style="{StaticResource SectionText}" Margin="0,0,0,12" />
+                                <CheckBox x:Name="CompactTitleBarBox" Content="紧凑一体顶栏（菜单收进左上角按钮，标签并入标题栏单行）"
+                                          Margin="0,0,0,10" Click="QuietOption_Changed" />
+                                <CheckBox x:Name="MiniTocBox" Content="侧栏收起时在正文右侧显示悬浮迷你大纲"
+                                          Margin="0,0,0,10" Click="QuietOption_Changed" />
+                                <CheckBox x:Name="ShowBreadcrumbBox" Content="正文顶部显示柔和的书库相对路径面包屑"
+                                          Margin="0,0,0,10" Click="QuietOption_Changed" />
+                                <CheckBox x:Name="QuietStatusBarBox" Content="状态栏图标平时降噪，鼠标移入时恢复清晰"
+                                          Click="QuietOption_Changed" />
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
 
                     <!-- 2. 阅读与大纲 -->
@@ -327,6 +341,20 @@
                                              LostFocus="EditorBox_LostFocus" />
                                 </DockPanel>
                                 <TextBlock Text="留空时自动查找 VS Code / Typora / Notepad++ / Sublime / 记事本。"
+                                           Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,14" />
+
+                                <CheckBox x:Name="SmartHtmlPasteBox" Content="编辑态粘贴网页 / Word / 飞书富文本时自动转为 Markdown（Ctrl+Shift+V 可粘贴纯文本）"
+                                          Margin="0,0,0,14" Click="Option_Changed" />
+
+                                <TextBlock Text="markitdown CLI 路径（可选，仅用于离线导入 .pdf）" Style="{StaticResource LabelText}" Margin="0,0,0,6" />
+                                <DockPanel Margin="0,0,0,4">
+                                    <Button x:Name="BrowseMarkItDownButton" DockPanel.Dock="Right" Content="浏览…"
+                                            Style="{StaticResource GhostButton}" Padding="10,4" Margin="6,0,0,0"
+                                            Click="BrowseMarkItDown_Click" />
+                                    <TextBox x:Name="MarkItDownPathBox" Padding="7,5" FontSize="12.5"
+                                             LostFocus="MarkItDownPathBox_LostFocus" />
+                                </DockPanel>
+                                <TextBlock Text="留空时自动在系统 PATH 查找 markitdown；Office/HTML/CSV/JSON 已内置零依赖转换，无需安装。"
                                            Style="{StaticResource MutedText}" TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>

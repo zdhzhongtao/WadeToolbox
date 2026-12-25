@@ -70,7 +70,7 @@ namespace MdViewer
                 PaletteInput.CaretIndex = PaletteInput.Text.Length;
             }), DispatcherPriority.Input);
 
-            // 若当前有书库文件夹，后台刷新文件索引（缓存 20 秒，避免大目录每次重复扫描）
+            // 若当前有书库文件夹，走增量索引（首次为空时触发后台刷新，支持全量文件不再硬限 500）
             List<string> roots = EffectiveFolderRoots().Where(Directory.Exists).ToList();
             if (roots.Count > 0)
             {
@@ -80,7 +80,7 @@ namespace MdViewer
                     if (!string.Equals(roots[i], _workspaceFileCacheRoots[i], StringComparison.OrdinalIgnoreCase))
                         sameRoots = false;
                 }
-                bool stale = !sameRoots || (DateTime.UtcNow - _workspaceCacheStamp).TotalSeconds > 20;
+                bool stale = !sameRoots || _workspaceIndex.DocumentCount == 0 || (DateTime.UtcNow - _workspaceCacheStamp).TotalSeconds > 20;
                 if (stale) _ = RefreshWorkspaceFileCacheAsync(roots);
             }
         }
@@ -89,7 +89,11 @@ namespace MdViewer
         {
             try
             {
-                var files = await Task.Run(() => ScanWorkspaceFiles(roots, 500));
+                await _workspaceIndex.BuildOrRefreshAsync(roots);
+                List<IndexedDocument> indexed = _workspaceIndex.ListFiles(null, 2000);
+                var files = new List<string>(indexed.Count);
+                foreach (var doc in indexed) files.Add(doc.Path);
+
                 _workspaceFileCache = files;
                 _workspaceFileCacheRoots = new List<string>(roots);
                 _workspaceCacheStamp = DateTime.UtcNow;
@@ -102,50 +106,8 @@ namespace MdViewer
             }
             catch (Exception ex)
             {
-                Log.Error("扫描工作区文件索引失败", ex);
+                Log.Error("刷新工作区文件索引失败", ex);
             }
-        }
-
-        private static List<string> ScanWorkspaceFiles(IReadOnlyList<string> roots, int maxFiles)
-        {
-            var list = new List<string>();
-            var stack = new Stack<string>();
-            for (int i = roots.Count - 1; i >= 0; i--) stack.Push(roots[i]);
-
-            while (stack.Count > 0 && list.Count < maxFiles)
-            {
-                string dir = stack.Pop();
-                string[] subDirs;
-                try { subDirs = Directory.GetDirectories(dir); }
-                catch (Exception) { continue; }
-
-                foreach (string sub in subDirs)
-                {
-                    try
-                    {
-                        var info = new DirectoryInfo(sub);
-                        if ((info.Attributes & FileAttributes.Hidden) != 0) continue;
-                        if (info.Name.StartsWith(".", StringComparison.Ordinal)) continue;
-                        if (string.Equals(info.Name, "node_modules", StringComparison.OrdinalIgnoreCase)) continue;
-                        if (string.Equals(info.Name, "bin", StringComparison.OrdinalIgnoreCase)) continue;
-                        if (string.Equals(info.Name, "obj", StringComparison.OrdinalIgnoreCase)) continue;
-                        stack.Push(sub);
-                    }
-                    catch (Exception) { }
-                }
-
-                string[] files;
-                try { files = Directory.GetFiles(dir); }
-                catch (Exception) { continue; }
-
-                foreach (string file in files)
-                {
-                    if (list.Count >= maxFiles) break;
-                    string ext = Path.GetExtension(file).ToLowerInvariant();
-                    if (Array.IndexOf(BrowsableExtensions, ext) >= 0) list.Add(file);
-                }
-            }
-            return list;
         }
 
         private void PaletteInput_TextChanged(object sender, TextChangedEventArgs e)
@@ -174,11 +136,25 @@ namespace MdViewer
                 candidates = BuildHeadingPaletteItems();
                 if (PaletteHint != null) PaletteHint.Text = "大纲跳转 · 输入标题关键字直达章节";
             }
+            else if (trimmed.StartsWith("#", StringComparison.Ordinal))
+            {
+                keyword = trimmed.Substring(1).Trim();
+                candidates = BuildTagPaletteItems(keyword);
+                if (PaletteHint != null) PaletteHint.Text = "标签筛选 · 选择标签查看归类文档，或直接打开匹配文档";
+            }
+            else if (trimmed.StartsWith("!", StringComparison.Ordinal))
+            {
+                keyword = trimmed.Substring(1).Trim();
+                if (keyword.StartsWith("todo", StringComparison.OrdinalIgnoreCase))
+                    keyword = keyword.Substring(4).Trim();
+                candidates = BuildTaskPaletteItems();
+                if (PaletteHint != null) PaletteHint.Text = "跨书库待办 · 回车打开原文档并跳至任务行";
+            }
             else
             {
                 keyword = trimmed.Trim();
                 candidates = BuildFilePaletteItems();
-                if (PaletteHint != null) PaletteHint.Text = "文档快切 · 输入 > 切到命令面板，输入 @ 跳转标题";
+                if (PaletteHint != null) PaletteHint.Text = "文档快切 · > 命令 · @ 大纲 · # 标签 · ! 待办";
             }
 
             var filtered = new List<PaletteItem>();
@@ -286,21 +262,44 @@ namespace MdViewer
                 });
             }
 
-            // 3. 当前书库文件夹（多个书库合并展示）
-            foreach (string file in _workspaceFileCache)
+            // 3. 当前书库文件夹（直接读增量索引，支持数千级文档不再硬限 500）
+            IReadOnlyList<IndexedDocument> indexedDocs = _workspaceIndex.DocumentCount > 0
+                ? _workspaceIndex.ListFiles(null, 2000)
+                : null;
+            if (indexedDocs != null && indexedDocs.Count > 0)
             {
-                if (string.IsNullOrWhiteSpace(file) || !seen.Add(file)) continue;
-                string p = file;
-                string rel = WorkspaceRelativePath(p);
-                items.Add(new PaletteItem
+                foreach (var doc in indexedDocs)
                 {
-                    Kind = "file",
-                    Title = Path.GetFileName(p),
-                    Subtitle = rel,
-                    Badge = "书库",
-                    Payload = p,
-                    Execute = () => OpenFile(p, true)
-                });
+                    if (doc == null || string.IsNullOrWhiteSpace(doc.Path) || !seen.Add(doc.Path)) continue;
+                    string p = doc.Path;
+                    items.Add(new PaletteItem
+                    {
+                        Kind = "file",
+                        Title = doc.FileName,
+                        Subtitle = doc.RelativePath,
+                        Badge = "书库",
+                        Payload = p,
+                        Execute = () => OpenFile(p, true)
+                    });
+                }
+            }
+            else
+            {
+                foreach (string file in _workspaceFileCache)
+                {
+                    if (string.IsNullOrWhiteSpace(file) || !seen.Add(file)) continue;
+                    string p = file;
+                    string rel = WorkspaceRelativePath(p);
+                    items.Add(new PaletteItem
+                    {
+                        Kind = "file",
+                        Title = Path.GetFileName(p),
+                        Subtitle = rel,
+                        Badge = "书库",
+                        Payload = p,
+                        Execute = () => OpenFile(p, true)
+                    });
+                }
             }
 
             return items;
@@ -337,12 +336,73 @@ namespace MdViewer
             return items;
         }
 
+        private List<PaletteItem> BuildTagPaletteItems(string keyword)
+        {
+            var items = new List<PaletteItem>();
+            var tags = _workspaceIndex.GetAllTags();
+            foreach (var t in tags)
+            {
+                string tagName = t.Tag;
+                items.Add(new PaletteItem
+                {
+                    Kind = "tag",
+                    Title = "#" + tagName,
+                    Subtitle = "在侧栏标签视图中查看该标签下的全部文档",
+                    Badge = t.Count + " 篇",
+                    Payload = tagName,
+                    Execute = () => FilterByTagFromPage(tagName)
+                });
+            }
+
+            if (!string.IsNullOrWhiteSpace(keyword))
+            {
+                var exactDocs = _workspaceIndex.GetDocumentsByTag(keyword);
+                foreach (var doc in exactDocs)
+                {
+                    string path = doc.Path;
+                    items.Add(new PaletteItem
+                    {
+                        Kind = "file",
+                        Title = string.IsNullOrWhiteSpace(doc.Title) ? doc.FileName : doc.Title,
+                        Subtitle = "#" + keyword + " · " + doc.RelativePath,
+                        Badge = "文档",
+                        Payload = path,
+                        Execute = () => OpenFile(path, true)
+                    });
+                }
+            }
+            return items;
+        }
+
+        private List<PaletteItem> BuildTaskPaletteItems()
+        {
+            var items = new List<PaletteItem>();
+            var tasks = _workspaceIndex.GetAllTasks(new WorkspaceTaskFilter { Status = "open", Limit = 200 });
+            foreach (var t in tasks)
+            {
+                string path = t.Path;
+                int line = t.Line;
+                items.Add(new PaletteItem
+                {
+                    Kind = "task",
+                    Title = t.Text,
+                    Subtitle = t.RelativePath + ":" + t.Line,
+                    Badge = "待办",
+                    Payload = path,
+                    Execute = () => _ = OpenTaskLocationAsync(path, line)
+                });
+            }
+            return items;
+        }
+
         private List<PaletteItem> BuildCommandPaletteItems()
         {
             var list = new List<PaletteItem>
             {
                 Cmd("新建空白 Markdown 文档", "文件", "Ctrl+N", () => _ = NewDocumentAsync()),
                 Cmd("打开文件…", "文件", "Ctrl+O", () => Open_Click(null, new RoutedEventArgs())),
+                Cmd("导入外部文档为 Markdown…", "文件", "", () => ImportDocument_Click(null, new RoutedEventArgs())),
+                Cmd("批量导入文件夹为 Markdown…", "文件", "", () => BatchImportFolder_Click(null, new RoutedEventArgs())),
                 Cmd("跳转到行…", "编辑", "Ctrl+G", () => HandleShortcut("gotoLine")),
                 Cmd("插入静态目录", "编辑", "", InsertStaticToc),
                 Cmd("打开文件夹（书库）…", "文件", "", () => PickFolder()),
@@ -359,6 +419,10 @@ namespace MdViewer
                 Cmd("打开「Aa 阅读外观」面板（排版/主题/行高）", "视图", "", () => OpenAppearancePopup()),
                 Cmd("显示 / 隐藏左侧栏", "视图", "Ctrl+T", () => HandleShortcut("toc")),
                 Cmd("切换宽屏模式", "视图", "Ctrl+Shift+W", () => HandleShortcut("wide")),
+                Cmd(App.Settings.CompactTitleBar ? "关闭紧凑一体顶栏" : "开启紧凑一体顶栏", "视图", "", ToggleCompactTitleBar),
+                Cmd(App.Settings.MiniTocEnabled ? "关闭右侧悬浮迷你大纲" : "开启右侧悬浮迷你大纲", "视图", "", ToggleMiniToc),
+                Cmd(App.Settings.ShowBreadcrumb ? "隐藏顶部路径面包屑" : "显示顶部路径面包屑", "视图", "", ToggleBreadcrumb),
+                Cmd(App.Settings.QuietStatusBar ? "关闭静默状态栏降噪" : "开启静默状态栏降噪", "视图", "", ToggleQuietStatusBar),
                 Cmd("切换无干扰全屏模式", "视图", "F11", () => HandleShortcut("zen")),
                 Cmd("专注段落模式（淡化非当前段落）", "视图", "", ToggleFocusReading),
                 Cmd("幻灯片演示", "视图", "Shift+F5", ToggleSlideshow),
@@ -377,6 +441,8 @@ namespace MdViewer
                 Cmd("页内查找", "搜索", "Ctrl+F", () => ShowFindBar(false)),
                 Cmd("查找与替换", "搜索", "Ctrl+H", () => ShowFindBar(true)),
                 Cmd("复制为富文本（贴 Word / 飞书 / 微信）", "编辑", "Ctrl+Shift+C", () => _ = CopyRichTextAsync()),
+                Cmd("复制为 AI 上下文（带 Token 估算）", "编辑", "", () => _ = CopyForLlmAsync(selectionOnly: false)),
+                Cmd("粘贴为纯文本（绕过富文本转换）", "编辑", "Ctrl+Shift+V", PastePlainText),
                 Cmd("用外部程序编辑当前文件", "编辑", "Ctrl+Shift+E", () => OpenInExternalEditor()),
                 Cmd("重新读取当前文件", "文件", "F5", () => _ = ReloadCurrentAsync(false)),
 
@@ -785,6 +851,7 @@ namespace MdViewer
                     await Task.Run(() => AtomicFile.WriteAllText(_currentPath, updated, keepBackup: false));
                     DocumentCache.Invalidate(_currentPath);
                     _currentText = updated;
+                    UpsertWorkspaceIndexFile(_currentPath);
                 }
                 finally
                 {
@@ -837,9 +904,15 @@ namespace MdViewer
                 if (hasSelection && !isEditable)
                 {
                     items.Add(MakeWebMenuItem(env, "复制为富文本", () => _ = CopyRichTextAsync()));
+                    items.Add(MakeWebMenuItem(env, "复制选区给 AI", () => _ = CopyForLlmAsync(selectionOnly: true)));
                     items.Add(MakeWebMenuItem(env, "高亮选中文字", () =>
                         _ = _web.ExecuteScriptAsync("(function(){var b=document.querySelector('.bubble .swatch[data-color=\"yellow\"]');if(b)b.click();})()")));
                     items.Add(MakeWebMenuItem(env, "从此处朗读", () => ToggleSpeak()));
+                    items.Add(env.CreateContextMenuItem(string.Empty, null, CoreWebView2ContextMenuItemKind.Separator));
+                }
+                else if (!isEditable && _session.HasDocument)
+                {
+                    items.Add(MakeWebMenuItem(env, "复制全文给 AI", () => _ = CopyForLlmAsync(selectionOnly: false)));
                     items.Add(env.CreateContextMenuItem(string.Empty, null, CoreWebView2ContextMenuItemKind.Separator));
                 }
 

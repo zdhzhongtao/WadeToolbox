@@ -21,6 +21,10 @@ namespace MdViewer
         private MenuItem DiscardMenuItem;
         private MenuItem TocMenuItem;
         private MenuItem WideMenuItem;
+        private MenuItem CompactTitleBarMenuItem;
+        private MenuItem MiniTocMenuItem;
+        private MenuItem BreadcrumbMenuItem;
+        private MenuItem QuietStatusBarMenuItem;
         private MenuItem FocusReadingMenuItem;
         private MenuItem AutoScrollOffMenuItem;
         private MenuItem AutoScroll1MenuItem;
@@ -62,155 +66,277 @@ namespace MdViewer
             _mainMenuBuilt = true;
             try
             {
-                if (FileMenu != null)
-                {
-                    var items = FileMenu.Items;
-                    items.Add(NewMenuLeaf("新建文档", "Ctrl+N", MenuNewDoc_Click));
-                    TemplateMenu = NewMenuGroup("从模板新建");
-                    items.Add(TemplateMenu);
-                    items.Add(NewMenuLeaf("打开…", "Ctrl+O", MenuOpen_Click));
-                    items.Add(NewMenuLeaf("打开文件夹（书库）…", null, MenuOpenFolder_Click));
-                    items.Add(NewMenuLeaf("快速切换文档…", "Ctrl+K", MenuQuickSwitch_Click));
-                    items.Add(NewMenuLeaf("最近打开", "Ctrl+E", MenuRecent_Click));
-                    items.Add(new Separator());
-                    SaveMenuItem = NewMenuLeaf("保存", "Ctrl+S", MenuSave_Click);
-                    items.Add(SaveMenuItem);
-                    SaveAsMenuItem = NewMenuLeaf("另存为…", null, MenuSaveAs_Click);
-                    items.Add(SaveAsMenuItem);
-                    items.Add(new Separator());
-                    BackMenuItem = NewMenuLeaf("上一份", "Alt+←", MenuBack_Click);
-                    items.Add(BackMenuItem);
-                    ForwardMenuItem = NewMenuLeaf("下一份", "Alt+→", MenuForward_Click);
-                    items.Add(ForwardMenuItem);
-                    items.Add(new Separator());
-                    items.Add(NewMenuLeaf("重新打开关闭的标签", "Ctrl+Shift+T", MenuReopenTab_Click));
-                    items.Add(NewMenuLeaf("关闭当前标签", "Ctrl+W", MenuCloseTab_Click));
-                    items.Add(NewMenuLeaf("退出", "Alt+F4", MenuExit_Click));
-                }
-
-                if (EditMenu != null)
-                {
-                    var items = EditMenu.Items;
-                    InsertImageMenuItem = NewMenuLeaf("插入图片", null, MenuInsertImage_Click);
-                    items.Add(InsertImageMenuItem);
-                    InsertTocMenuItem = NewMenuLeaf("插入静态目录", null, MenuInsertToc_Click);
-                    InsertTocMenuItem.IsEnabled = false;
-                    items.Add(InsertTocMenuItem);
-                    items.Add(NewMenuLeaf("跳转到行…", "Ctrl+G", MenuGotoLine_Click));
-                    DiscardMenuItem = NewMenuLeaf("放弃未保存改动", null, MenuDiscard_Click);
-                    DiscardMenuItem.IsEnabled = false;
-                    items.Add(DiscardMenuItem);
-                    items.Add(new Separator());
-                    var rich = NewMenuLeaf("复制为富文本", "Ctrl+Shift+C", MenuCopyRich_Click);
-                    rich.ToolTip = "复制为富文本，可直接粘贴到 Word / 飞书 / 邮件";
-                    items.Add(rich);
-                    items.Add(NewMenuLeaf("用外部程序编辑", "Ctrl+Shift+E", MenuExternal_Click));
-                    items.Add(NewMenuLeaf("查找", "Ctrl+F", MenuFind_Click));
-                    items.Add(NewMenuLeaf("查找与替换…", "Ctrl+H", MenuFindReplace_Click));
-                }
-
-                if (ViewMenu != null)
-                {
-                    var items = ViewMenu.Items;
-                    items.Add(NewMenuLeaf("阅读外观 Aa…", null, MenuAppearance_Click));
-                    items.Add(new Separator());
-                    TocMenuItem = NewMenuCheckable("侧栏", "Ctrl+T", MenuToc_Click);
-                    items.Add(TocMenuItem);
-                    WideMenuItem = NewMenuCheckable("宽屏", "Ctrl+Shift+W", MenuWide_Click);
-                    items.Add(WideMenuItem);
-                    items.Add(NewMenuLeaf("无干扰", "F11", MenuZen_Click));
-                    FocusReadingMenuItem = NewMenuCheckable("专注段落", null, MenuFocusReading_Click);
-                    items.Add(FocusReadingMenuItem);
-                    items.Add(NewMenuLeaf("幻灯片演示", "Shift+F5", MenuSlideshow_Click));
-
-                    var autoScroll = NewMenuGroup("自动滚动");
-                    AutoScrollOffMenuItem = NewMenuCheckable("关闭", null, MenuAutoScroll_Click);
-                    AutoScrollOffMenuItem.Tag = "0";
-                    AutoScrollOffMenuItem.IsChecked = true;
-                    autoScroll.Items.Add(AutoScrollOffMenuItem);
-                    AutoScroll1MenuItem = NewMenuCheckable("1x 慢速", null, MenuAutoScroll_Click);
-                    AutoScroll1MenuItem.Tag = "1";
-                    autoScroll.Items.Add(AutoScroll1MenuItem);
-                    AutoScroll2MenuItem = NewMenuCheckable("2x 中速", null, MenuAutoScroll_Click);
-                    AutoScroll2MenuItem.Tag = "2";
-                    autoScroll.Items.Add(AutoScroll2MenuItem);
-                    AutoScroll3MenuItem = NewMenuCheckable("3x 快速", null, MenuAutoScroll_Click);
-                    AutoScroll3MenuItem.Tag = "3";
-                    autoScroll.Items.Add(AutoScroll3MenuItem);
-                    items.Add(autoScroll);
-
-                    PinMenuItem = NewMenuCheckable("窗口置顶", "Alt+P", MenuPin_Click);
-                    items.Add(PinMenuItem);
-                    items.Add(new Separator());
-                    items.Add(NewMenuLeaf("字号增大", "Ctrl+加号", MenuFontUp_Click));
-                    items.Add(NewMenuLeaf("字号减小", "Ctrl+减号", MenuFontDown_Click));
-                    items.Add(NewMenuLeaf("字号重置", "Ctrl+0", MenuFontReset_Click));
-                    items.Add(new Separator());
-                    items.Add(NewMenuLeaf("重新读取", "F5", MenuReload_Click));
-                }
-
-                if (ModeMenuItem != null)
-                {
-                    ReadModeMenuItem = NewMenuCheckable("阅读", null, MenuModeRead_Click);
-                    ModeMenuItem.Items.Add(ReadModeMenuItem);
-                    SplitModeMenuItem = NewMenuCheckable("分屏", null, MenuModeSplit_Click);
-                    ModeMenuItem.Items.Add(SplitModeMenuItem);
-                    IrModeMenuItem = NewMenuCheckable("即时渲染", null, MenuModeIr_Click);
-                    ModeMenuItem.Items.Add(IrModeMenuItem);
-                }
-
-                if (ExportMenu != null)
-                {
-                    var items = ExportMenu.Items;
-                    items.Add(NewMenuLeaf("导出 PDF", "Ctrl+P", MenuExportPdf_Click));
-                    items.Add(NewMenuLeaf("导出长图（PNG）", "Ctrl+Shift+S", MenuExportPng_Click));
-                    items.Add(NewMenuLeaf("导出 HTML", null, MenuExportHtml_Click));
-                    items.Add(NewMenuLeaf("导出 Word 文档（.docx）", null, MenuExportWord_Click));
-                    items.Add(new Separator());
-                    items.Add(NewMenuLeaf("导出笔记为 Markdown", null, MenuExportNotes_Click));
-                }
-
-                if (ToolsMenuItem != null)
-                {
-                    var items = ToolsMenuItem.Items;
-                    items.Add(NewMenuLeaf("命令面板…", "Ctrl+Shift+P", MenuCommandPalette_Click));
-                    items.Add(new Separator());
-                    SpeakMenuItem = NewMenuLeaf("朗读", "Ctrl+Shift+R", MenuSpeak_Click);
-                    items.Add(SpeakMenuItem);
-                    items.Add(NewMenuLeaf("书签", "Ctrl+Shift+B", MenuBookmark_Click));
-                    items.Add(new Separator());
-                    items.Add(NewMenuLeaf("打开 Web 工具箱", null, MenuToolbox_Click));
-                    AssocMenuItem = NewMenuLeaf("关联 .md 文件", null, MenuAssoc_Click);
-                    items.Add(AssocMenuItem);
-                    items.Add(new Separator());
-                    items.Add(NewMenuLeaf("设置…", "Ctrl+,", MenuSettings_Click));
-                }
-
-                if (HelpMenu != null)
-                {
-                    var items = HelpMenu.Items;
-                    items.Add(NewMenuLeaf("快捷键速查", "Ctrl+/", MenuShortcuts_Click));
-                    items.Add(NewMenuLeaf("使用文档（HTML）", null, MenuHelpDoc_Click));
-                    items.Add(NewMenuLeaf("关于 Markdown 阅读器", null, MenuAbout_Click));
-                }
+                if (FileMenu != null) PopulateFileMenu(FileMenu.Items, bindFields: true);
+                if (EditMenu != null) PopulateEditMenu(EditMenu.Items, bindFields: true);
+                if (ViewMenu != null) PopulateViewMenu(ViewMenu.Items, bindFields: true);
+                if (ModeMenuItem != null) PopulateModeMenu(ModeMenuItem.Items, bindFields: true);
+                if (ExportMenu != null) PopulateExportMenu(ExportMenu.Items);
+                if (ToolsMenuItem != null) PopulateToolsMenu(ToolsMenuItem.Items, bindFields: true);
+                if (HelpMenu != null) PopulateHelpMenu(HelpMenu.Items);
 
                 BuildTemplateMenu();
-                // 同步此刻的勾选 / 可用状态（构建发生在首帧之后，可能已切过文档/主题）。
-                if (TocMenuItem != null) TocMenuItem.IsChecked = TocToggle != null && TocToggle.IsChecked == true;
-                if (WideMenuItem != null) WideMenuItem.IsChecked = App.Settings != null && App.Settings.WideMode;
-                if (FocusReadingMenuItem != null) FocusReadingMenuItem.IsChecked = _focusReading;
-                if (PinMenuItem != null) PinMenuItem.IsChecked = Topmost;
-                UpdateAutoScrollMenu();
-                UpdateModeMenuChecks();
-                UpdateNavButtons();
-                UpdateSpeakButton();
-                UpdateEditChrome();
+                SyncMenuStates();
                 StartupPerf.Mark("MenuBuilt");
             }
             catch (Exception ex)
             {
                 Log.Error("按需构建主菜单失败", ex);
             }
+        }
+
+        private void SyncMenuStates()
+        {
+            if (TocMenuItem != null) TocMenuItem.IsChecked = TocToggle != null && TocToggle.IsChecked == true;
+            if (WideMenuItem != null) WideMenuItem.IsChecked = App.Settings != null && App.Settings.WideMode;
+            if (CompactTitleBarMenuItem != null) CompactTitleBarMenuItem.IsChecked = App.Settings != null && App.Settings.CompactTitleBar;
+            if (MiniTocMenuItem != null) MiniTocMenuItem.IsChecked = App.Settings == null || App.Settings.MiniTocEnabled;
+            if (BreadcrumbMenuItem != null) BreadcrumbMenuItem.IsChecked = App.Settings != null && App.Settings.ShowBreadcrumb;
+            if (QuietStatusBarMenuItem != null) QuietStatusBarMenuItem.IsChecked = App.Settings == null || App.Settings.QuietStatusBar;
+            if (FocusReadingMenuItem != null) FocusReadingMenuItem.IsChecked = _focusReading;
+            if (PinMenuItem != null) PinMenuItem.IsChecked = Topmost;
+            UpdateAutoScrollMenu();
+            UpdateModeMenuChecks();
+            UpdateNavButtons();
+            UpdateSpeakButton();
+            UpdateEditChrome();
+        }
+
+        private void PopulateFileMenu(ItemCollection items, bool bindFields)
+        {
+            items.Add(NewMenuLeaf("新建文档", "Ctrl+N", MenuNewDoc_Click));
+            var tpl = NewMenuGroup("从模板新建");
+            foreach (var template in MdViewer.Core.DocumentTemplates.All)
+            {
+                var tItem = new MenuItem { Header = template.Name, ToolTip = template.Description, Tag = template };
+                tItem.Click += TemplateMenuItem_Click;
+                tpl.Items.Add(tItem);
+            }
+            if (bindFields) TemplateMenu = tpl;
+            items.Add(tpl);
+            items.Add(NewMenuLeaf("打开…", "Ctrl+O", MenuOpen_Click));
+            items.Add(NewMenuLeaf("导入外部文档为 Markdown…", null, ImportDocument_Click));
+            items.Add(NewMenuLeaf("批量导入文件夹为 Markdown…", null, BatchImportFolder_Click));
+            items.Add(NewMenuLeaf("打开文件夹（书库）…", null, MenuOpenFolder_Click));
+            items.Add(NewMenuLeaf("快速切换文档…", "Ctrl+K", MenuQuickSwitch_Click));
+            items.Add(NewMenuLeaf("最近打开", "Ctrl+E", MenuRecent_Click));
+            items.Add(new Separator());
+            bool open = _session.HasDocument && _currentKind != KindEpub;
+            bool canSave = open && (_editDirty || _session.IsUntitled);
+            var save = NewMenuLeaf("保存", "Ctrl+S", MenuSave_Click);
+            save.IsEnabled = canSave;
+            if (bindFields) SaveMenuItem = save;
+            items.Add(save);
+            var saveAs = NewMenuLeaf("另存为…", null, MenuSaveAs_Click);
+            saveAs.IsEnabled = open;
+            if (bindFields) SaveAsMenuItem = saveAs;
+            items.Add(saveAs);
+            items.Add(new Separator());
+            var back = NewMenuLeaf("上一份", "Alt+←", MenuBack_Click);
+            back.IsEnabled = _historyIndex > 0;
+            if (bindFields) BackMenuItem = back;
+            items.Add(back);
+            var fwd = NewMenuLeaf("下一份", "Alt+→", MenuForward_Click);
+            fwd.IsEnabled = _historyIndex >= 0 && _historyIndex < _history.Count - 1;
+            if (bindFields) ForwardMenuItem = fwd;
+            items.Add(fwd);
+            items.Add(new Separator());
+            items.Add(NewMenuLeaf("重新打开关闭的标签", "Ctrl+Shift+T", MenuReopenTab_Click));
+            items.Add(NewMenuLeaf("关闭当前标签", "Ctrl+W", MenuCloseTab_Click));
+            items.Add(NewMenuLeaf("退出", "Alt+F4", MenuExit_Click));
+        }
+
+        private void PopulateEditMenu(ItemCollection items, bool bindFields)
+        {
+            bool editing = _currentMode == ModeSplit || _currentMode == ModeIr;
+            bool open = _session.HasDocument && _currentKind != KindEpub;
+            bool canDiscard = open && (_editDirty || _session.IsUntitled);
+
+            var insImg = NewMenuLeaf("插入图片", null, MenuInsertImage_Click);
+            insImg.IsEnabled = editing && open;
+            if (bindFields) InsertImageMenuItem = insImg;
+            items.Add(insImg);
+
+            var insToc = NewMenuLeaf("插入静态目录", null, MenuInsertToc_Click);
+            insToc.IsEnabled = editing && open;
+            if (bindFields) InsertTocMenuItem = insToc;
+            items.Add(insToc);
+
+            items.Add(NewMenuLeaf("跳转到行…", "Ctrl+G", MenuGotoLine_Click));
+
+            var discard = NewMenuLeaf(_session.IsUntitled ? "放弃并关闭草稿" : "放弃未保存改动", null, MenuDiscard_Click);
+            discard.IsEnabled = canDiscard;
+            if (bindFields) DiscardMenuItem = discard;
+            items.Add(discard);
+
+            items.Add(new Separator());
+            var rich = NewMenuLeaf("复制为富文本", "Ctrl+Shift+C", MenuCopyRich_Click);
+            rich.ToolTip = "复制为富文本，可直接粘贴到 Word / 飞书 / 邮件";
+            items.Add(rich);
+            var llmCopy = NewMenuLeaf("复制为 AI 上下文", null, MenuCopyLlm_Click);
+            llmCopy.ToolTip = "格式化 Markdown 并附带路径元信息与 Token 估算，方便贴给大模型";
+            items.Add(llmCopy);
+            items.Add(NewMenuLeaf("粘贴为纯文本", "Ctrl+Shift+V", MenuPastePlain_Click));
+            items.Add(NewMenuLeaf("用外部程序编辑", "Ctrl+Shift+E", MenuExternal_Click));
+            items.Add(NewMenuLeaf("查找", "Ctrl+F", MenuFind_Click));
+            items.Add(NewMenuLeaf("查找与替换…", "Ctrl+H", MenuFindReplace_Click));
+        }
+
+        private void PopulateViewMenu(ItemCollection items, bool bindFields)
+        {
+            items.Add(NewMenuLeaf("阅读外观 Aa…", null, MenuAppearance_Click));
+            items.Add(new Separator());
+
+            var toc = NewMenuCheckable("侧栏", "Ctrl+T", MenuToc_Click);
+            toc.IsChecked = TocToggle != null && TocToggle.IsChecked == true;
+            if (bindFields) TocMenuItem = toc;
+            items.Add(toc);
+
+            var wide = NewMenuCheckable("宽屏", "Ctrl+Shift+W", MenuWide_Click);
+            wide.IsChecked = App.Settings != null && App.Settings.WideMode;
+            if (bindFields) WideMenuItem = wide;
+            items.Add(wide);
+
+            var compact = NewMenuCheckable("紧凑一体顶栏", null, MenuCompactTitleBar_Click);
+            compact.IsChecked = App.Settings != null && App.Settings.CompactTitleBar;
+            if (bindFields) CompactTitleBarMenuItem = compact;
+            items.Add(compact);
+
+            var miniToc = NewMenuCheckable("右侧悬浮迷你大纲", null, MenuMiniToc_Click);
+            miniToc.IsChecked = App.Settings == null || App.Settings.MiniTocEnabled;
+            if (bindFields) MiniTocMenuItem = miniToc;
+            items.Add(miniToc);
+
+            var crumb = NewMenuCheckable("顶部路径面包屑", null, MenuBreadcrumb_Click);
+            crumb.IsChecked = App.Settings != null && App.Settings.ShowBreadcrumb;
+            if (bindFields) BreadcrumbMenuItem = crumb;
+            items.Add(crumb);
+
+            var quietBar = NewMenuCheckable("静默状态栏图标", null, MenuQuietStatusBar_Click);
+            quietBar.IsChecked = App.Settings == null || App.Settings.QuietStatusBar;
+            if (bindFields) QuietStatusBarMenuItem = quietBar;
+            items.Add(quietBar);
+
+            items.Add(new Separator());
+            items.Add(NewMenuLeaf("无干扰", "F11", MenuZen_Click));
+            var focus = NewMenuCheckable("专注段落", null, MenuFocusReading_Click);
+            focus.IsChecked = _focusReading;
+            if (bindFields) FocusReadingMenuItem = focus;
+            items.Add(focus);
+            items.Add(NewMenuLeaf("幻灯片演示", "Shift+F5", MenuSlideshow_Click));
+
+            var autoScroll = NewMenuGroup("自动滚动");
+            var as0 = NewMenuCheckable("关闭", null, MenuAutoScroll_Click);
+            as0.Tag = "0"; as0.IsChecked = _autoScrollSpeed == 0;
+            if (bindFields) AutoScrollOffMenuItem = as0;
+            autoScroll.Items.Add(as0);
+            var as1 = NewMenuCheckable("1x 慢速", null, MenuAutoScroll_Click);
+            as1.Tag = "1"; as1.IsChecked = _autoScrollSpeed == 1;
+            if (bindFields) AutoScroll1MenuItem = as1;
+            autoScroll.Items.Add(as1);
+            var as2 = NewMenuCheckable("2x 中速", null, MenuAutoScroll_Click);
+            as2.Tag = "2"; as2.IsChecked = _autoScrollSpeed == 2;
+            if (bindFields) AutoScroll2MenuItem = as2;
+            autoScroll.Items.Add(as2);
+            var as3 = NewMenuCheckable("3x 快速", null, MenuAutoScroll_Click);
+            as3.Tag = "3"; as3.IsChecked = _autoScrollSpeed == 3;
+            if (bindFields) AutoScroll3MenuItem = as3;
+            autoScroll.Items.Add(as3);
+            items.Add(autoScroll);
+
+            var pin = NewMenuCheckable("窗口置顶", "Alt+P", MenuPin_Click);
+            pin.IsChecked = Topmost;
+            if (bindFields) PinMenuItem = pin;
+            items.Add(pin);
+            items.Add(new Separator());
+            items.Add(NewMenuLeaf("字号增大", "Ctrl+加号", MenuFontUp_Click));
+            items.Add(NewMenuLeaf("字号减小", "Ctrl+减号", MenuFontDown_Click));
+            items.Add(NewMenuLeaf("字号重置", "Ctrl+0", MenuFontReset_Click));
+            items.Add(new Separator());
+            items.Add(NewMenuLeaf("重新读取", "F5", MenuReload_Click));
+        }
+
+        private void PopulateModeMenu(ItemCollection items, bool bindFields)
+        {
+            var r = NewMenuCheckable("阅读", null, MenuModeRead_Click);
+            r.IsChecked = _currentMode == ModeRead;
+            if (bindFields) ReadModeMenuItem = r;
+            items.Add(r);
+
+            var s = NewMenuCheckable("分屏", null, MenuModeSplit_Click);
+            s.IsChecked = _currentMode == ModeSplit;
+            if (bindFields) SplitModeMenuItem = s;
+            items.Add(s);
+
+            var ir = NewMenuCheckable("即时渲染", null, MenuModeIr_Click);
+            ir.IsChecked = _currentMode == ModeIr;
+            if (bindFields) IrModeMenuItem = ir;
+            items.Add(ir);
+        }
+
+        private void PopulateExportMenu(ItemCollection items)
+        {
+            items.Add(NewMenuLeaf("导出 PDF", "Ctrl+P", MenuExportPdf_Click));
+            items.Add(NewMenuLeaf("导出长图（PNG）", "Ctrl+Shift+S", MenuExportPng_Click));
+            items.Add(NewMenuLeaf("导出 HTML", null, MenuExportHtml_Click));
+            items.Add(NewMenuLeaf("导出 Word 文档（.docx）", null, MenuExportWord_Click));
+            items.Add(new Separator());
+            items.Add(NewMenuLeaf("导出笔记为 Markdown", null, MenuExportNotes_Click));
+        }
+
+        private void PopulateToolsMenu(ItemCollection items, bool bindFields)
+        {
+            items.Add(NewMenuLeaf("命令面板…", "Ctrl+Shift+P", MenuCommandPalette_Click));
+            items.Add(new Separator());
+            string speakHeader = _speakState == "playing" ? "暂停朗读"
+                : _speakState == "paused" ? "继续朗读" : "朗读";
+            var speak = NewMenuLeaf(speakHeader, "Ctrl+Shift+R", MenuSpeak_Click);
+            if (bindFields) SpeakMenuItem = speak;
+            items.Add(speak);
+            items.Add(NewMenuLeaf("书签", "Ctrl+Shift+B", MenuBookmark_Click));
+            items.Add(new Separator());
+            items.Add(NewMenuLeaf("打开 Web 工具箱", null, MenuToolbox_Click));
+            var assoc = NewMenuLeaf(
+                !bindFields && FileAssoc.IsAssociated(Environment.ProcessPath ?? string.Empty) ? "取消关联 .md" : "关联 .md 文件",
+                null, MenuAssoc_Click);
+            if (bindFields) AssocMenuItem = assoc;
+            items.Add(assoc);
+            items.Add(new Separator());
+            items.Add(NewMenuLeaf("设置…", "Ctrl+,", MenuSettings_Click));
+        }
+
+        private void PopulateHelpMenu(ItemCollection items)
+        {
+            items.Add(NewMenuLeaf("快捷键速查", "Ctrl+/", MenuShortcuts_Click));
+            items.Add(NewMenuLeaf("使用文档（HTML）", null, MenuHelpDoc_Click));
+            items.Add(NewMenuLeaf("关于 Markdown 阅读器", null, MenuAbout_Click));
+        }
+
+        private void CompactMenuButton_Click(object sender, RoutedEventArgs e)
+        {
+            OpenCompactMenu();
+        }
+
+        private void OpenCompactMenu()
+        {
+            if (CompactMenuButton == null) return;
+            EnsureMainMenuBuilt();
+
+            var menu = new ContextMenu
+            {
+                PlacementTarget = CompactMenuButton,
+                Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom
+            };
+
+            var file = NewMenuGroup("文件"); PopulateFileMenu(file.Items, bindFields: false); menu.Items.Add(file);
+            var edit = NewMenuGroup("编辑"); PopulateEditMenu(edit.Items, bindFields: false); menu.Items.Add(edit);
+            var view = NewMenuGroup("视图"); PopulateViewMenu(view.Items, bindFields: false); menu.Items.Add(view);
+            var mode = NewMenuGroup("模式"); PopulateModeMenu(mode.Items, bindFields: false); menu.Items.Add(mode);
+            var exp = NewMenuGroup("导出"); PopulateExportMenu(exp.Items); menu.Items.Add(exp);
+            var tools = NewMenuGroup("工具"); PopulateToolsMenu(tools.Items, bindFields: false); menu.Items.Add(tools);
+            var help = NewMenuGroup("帮助"); PopulateHelpMenu(help.Items); menu.Items.Add(help);
+
+            CompactMenuButton.ContextMenu = menu;
+            menu.IsOpen = true;
         }
 
         private void MainMenu_SubmenuOpened(object sender, RoutedEventArgs e)
@@ -238,6 +364,8 @@ namespace MdViewer
         private void MenuGotoLine_Click(object sender, RoutedEventArgs e) => HandleShortcut("gotoLine");
         private void MenuDiscard_Click(object sender, RoutedEventArgs e) => _ = DiscardCurrentChangesAsync();
         private void MenuCopyRich_Click(object sender, RoutedEventArgs e) => _ = CopyRichTextAsync();
+        private void MenuCopyLlm_Click(object sender, RoutedEventArgs e) => _ = CopyForLlmAsync(selectionOnly: false);
+        private void MenuPastePlain_Click(object sender, RoutedEventArgs e) => PastePlainText();
         private void MenuExternal_Click(object sender, RoutedEventArgs e) => OpenInExternalEditor();
         private void MenuFind_Click(object sender, RoutedEventArgs e) => ShowFindBar();
         private void MenuFindReplace_Click(object sender, RoutedEventArgs e) => ShowFindBar(true);
@@ -246,6 +374,10 @@ namespace MdViewer
         private void MenuAppearance_Click(object sender, RoutedEventArgs e) => OpenAppearancePopup();
         private void MenuToc_Click(object sender, RoutedEventArgs e) => HandleShortcut("toc");
         private void MenuWide_Click(object sender, RoutedEventArgs e) => HandleShortcut("wide");
+        private void MenuCompactTitleBar_Click(object sender, RoutedEventArgs e) => ToggleCompactTitleBar();
+        private void MenuMiniToc_Click(object sender, RoutedEventArgs e) => ToggleMiniToc();
+        private void MenuBreadcrumb_Click(object sender, RoutedEventArgs e) => ToggleBreadcrumb();
+        private void MenuQuietStatusBar_Click(object sender, RoutedEventArgs e) => ToggleQuietStatusBar();
         private void MenuZen_Click(object sender, RoutedEventArgs e) => HandleShortcut("zen");
         private void MenuFocusReading_Click(object sender, RoutedEventArgs e) => ToggleFocusReading();
         private void MenuSlideshow_Click(object sender, RoutedEventArgs e) => ToggleSlideshow();

@@ -1431,10 +1431,15 @@ body.mode-ir #source.ir-fallback-source {
 }
 pre.plain-fallback { white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* 导出 HTML 时由 app.js 挂上（隐藏只在阅读器里有意义的外壳） */
+/* 导出 HTML / 截图时由 app.js 挂上（隐藏只在阅读器里有意义的外壳） */
 body.for-export #readbar,
 body.for-export #back-top,
 body.for-export #goto-panel,
+body.for-export #mini-toc,
+body.capturing #mini-toc,
+body.slideshow-open #mini-toc,
+body.mode-split #mini-toc,
+body.mode-ir #mini-toc,
 body.for-export .heading-anchor,
 body.for-export .annot-pop,
 body.for-export .code-toolbar,
@@ -1444,6 +1449,159 @@ body.for-export .fold-btn,
 body.for-export .code-lang,
 body.for-export .bubble { display: none !important; }
 body.for-export .code-block > pre { padding: 14px 16px; }
+
+/* ───────────── 右侧悬浮迷你大纲（侧栏收起时显示） ───────────── */
+#mini-toc {
+    position: fixed;
+    right: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 42;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    padding: 8px 4px;
+    user-select: none;
+    max-height: 70vh;
+}
+#mini-toc.mini-toc-hidden { display: none !important; }
+#mini-toc .mini-toc-ticks {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 7px;
+    padding: 4px 2px;
+}
+#mini-toc .mini-toc-tick {
+    display: block;
+    height: 2px;
+    border-radius: 2px;
+    background: var(--fg-muted, #94A3B8);
+    opacity: 0.48;
+    cursor: pointer;
+    transition: width 140ms ease, opacity 140ms ease, background-color 140ms ease;
+}
+#mini-toc .mini-toc-tick.l1 { width: 18px; }
+#mini-toc .mini-toc-tick.l2 { width: 13px; }
+#mini-toc .mini-toc-tick.l3 { width: 9px; }
+#mini-toc .mini-toc-tick.active {
+    background: var(--accent, #2563EB);
+    opacity: 1;
+    height: 2.5px;
+}
+#mini-toc .mini-toc-panel {
+    position: absolute;
+    right: 0;
+    top: 50%;
+    transform: translateY(-50%) translateX(8px);
+    width: 248px;
+    max-height: 68vh;
+    overflow-y: auto;
+    padding: 8px 6px;
+    border-radius: 10px;
+    background: var(--card, var(--bg));
+    border: 1px solid var(--line, rgba(128, 128, 128, 0.25));
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 160ms ease, transform 160ms ease;
+}
+#mini-toc:hover .mini-toc-panel,
+#mini-toc:focus-within .mini-toc-panel {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateY(-50%) translateX(0);
+}
+#mini-toc .mini-toc-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    border: 0;
+    background: transparent;
+    color: var(--fg-soft, var(--fg));
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 1.45;
+    padding: 4px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#mini-toc .mini-toc-item.l1 { font-weight: 600; color: var(--fg); padding-left: 8px; }
+#mini-toc .mini-toc-item.l2 { padding-left: 18px; }
+#mini-toc .mini-toc-item.l3 { padding-left: 28px; font-size: 11.5px; }
+#mini-toc .mini-toc-item:hover { background: var(--code-bg, rgba(128, 128, 128, 0.12)); color: var(--fg); }
+#mini-toc .mini-toc-item.active { color: var(--accent, #2563EB); font-weight: 600; }
+
+/* ───────────── P1-3 外部热重载变更段落柔和闪亮 ───────────── */
+.md-changed-block {
+    position: relative;
+    border-inline-start: 3px solid var(--accent, #2563EB);
+    padding-inline-start: 10px;
+    background: var(--accent-soft, rgba(37, 99, 235, 0.10));
+    border-radius: 4px;
+    transition: background-color 0.8s ease, border-color 0.8s ease, padding 0.4s ease;
+}
+.md-changed-block.md-changed-fading {
+    background: transparent;
+    border-inline-start-color: transparent;
+}
+
+/* ───────────── P2-1 超长文档章节级 content-visibility 优化 ───────────── */
+body.long-doc:not(.for-export):not(.capturing):not(.find-active) .markdown-body > :nth-child(n+26) {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 120px;
+}
+
+/* ───────────── P2-3 Front Matter 标签可点击 & 分屏 / 斜杠菜单 ───────────── */
+.fm-tag {
+    cursor: pointer;
+    transition: border-color 120ms ease, background-color 120ms ease;
+}
+.fm-tag:hover {
+    border-color: var(--accent, #2563EB);
+    color: var(--accent, #2563EB);
+}
+.slash-menu {
+    position: fixed;
+    z-index: 90;
+    width: 224px;
+    max-height: 280px;
+    overflow-y: auto;
+    padding: 5px;
+    border-radius: 9px;
+    background: var(--card, var(--bg));
+    border: 1px solid var(--line, rgba(128, 128, 128, 0.25));
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.16);
+}
+.slash-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: 6px 9px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--fg);
+    font-family: inherit;
+    font-size: 12.5px;
+    cursor: pointer;
+    text-align: left;
+}
+.slash-item:hover,
+.slash-item.active {
+    background: var(--accent-soft, rgba(37, 99, 235, 0.12));
+    color: var(--accent, #2563EB);
+}
+.slash-id {
+    font-size: 11px;
+    opacity: 0.65;
+    font-family: var(--font-code, Consolas, monospace);
+}
+body.for-export #slash-menu { display: none !important; }
 
 /* ───────────── Vditor IR（Typora 式直接编辑） ─────────────
  * IR 模式正文由 Vditor 接管：直接编辑渲染后的文字，不再切换成源码输入框。
@@ -1597,7 +1755,7 @@ body.mode-ir .vditor-reset ::selection { background: var(--accent-soft, rgba(37,
         max-width: none !important;
     }
 
-    #readbar, #back-top, #goto-panel, #slideshow, #wiki-backlinks, .heading-anchor, .annot-pop,
+    #readbar, #back-top, #goto-panel, #mini-toc, #slash-menu, #slideshow, #wiki-backlinks, .heading-anchor, .annot-pop,
     .code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .bubble,
     .lightbox, .lightbox-hint, .source-pane, #split-grip, .ir-tip,
     #source.ir-source, #source.ir-fallback-source,
@@ -1607,7 +1765,8 @@ body.mode-ir .vditor-reset ::selection { background: var(--accent-soft, rgba(37,
 
     th.sortable::after { content: none !important; }
     .code-block,
-    .table-wrap {
+    .table-wrap,
+    body.long-doc .markdown-body > * {
         content-visibility: visible !important;
         contain-intrinsic-size: none !important;
     }

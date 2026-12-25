@@ -198,7 +198,24 @@ namespace MdViewer
 
             TabBarHost.Children.Clear();
             bool hasUntitled = _session.IsUntitled;
-            TabBar.Visibility = (_tabs.Count == 0 && !hasUntitled) ? Visibility.Collapsed : Visibility.Visible;
+            bool compact = App.Settings != null && App.Settings.CompactTitleBar;
+            bool hasAnyTab = _tabs.Count > 0 || hasUntitled;
+            if (compact)
+            {
+                TabBar.Visibility = Visibility.Collapsed;
+                if (CompactTabHost != null) CompactTabHost.Visibility = hasAnyTab ? Visibility.Visible : Visibility.Collapsed;
+                if (Toolbar != null)
+                    Toolbar.SetResourceReference(Border.BackgroundProperty, hasAnyTab ? "ThemeNavBg" : "ThemeCardBg");
+                if (ToolbarCenterCol != null)
+                    ToolbarCenterCol.Width = hasAnyTab ? new GridLength(0) : GridLength.Auto;
+                if (ToolbarRightCol != null)
+                    ToolbarRightCol.Width = hasAnyTab ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
+                UpdateResponsiveChrome();
+            }
+            else
+            {
+                TabBar.Visibility = (!IsZenMode && hasAnyTab) ? Visibility.Visible : Visibility.Collapsed;
+            }
 
             bool prevActive = false;
             Border activeBorder = null;
@@ -443,13 +460,14 @@ namespace MdViewer
             panel.Children.Add(close);
 
             // VS Code 风格满高紧贴式标签：无外围空隙、无双竖线，活动标签纯色底覆盖底线与正文无缝相连
+            bool compact = App.Settings != null && App.Settings.CompactTitleBar;
             var border = new Border
             {
-                Height = 33,
+                Height = compact ? 35 : 33,
                 Padding = new Thickness(12, 0, 8, 0),
                 Margin = new Thickness(0),
                 CornerRadius = new CornerRadius(0),
-                VerticalAlignment = VerticalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Bottom,
                 Cursor = Cursors.Hand,
                 BorderThickness = active ? new Thickness(isFirst ? 0 : 1, 0, 1, 0) : new Thickness(0),
                 Child = panel,

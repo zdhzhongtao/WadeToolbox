@@ -113,6 +113,12 @@ namespace MdViewer.UiTests
                         && window.FindName("ModeStatusButton") != null
                         && field("FolderSearchBox") != null
                         && field("FolderSearchList") != null
+                        && field("FolderModeBar") != null
+                        && field("FolderModeTree") != null
+                        && field("FolderModeTags") != null
+                        && field("FolderModeTasks") != null
+                        && field("FolderTagsView") != null
+                        && field("FolderTasksView") != null
                         && window.FindName("WindowOuterBorder") != null
                         && field("InsertTocMenuItem") != null
                         && field("FocusReadingMenuItem") != null
@@ -124,8 +130,28 @@ namespace MdViewer.UiTests
                         && field("AutoScroll1MenuItem") != null
                         && field("AutoScroll2MenuItem") != null
                         && field("AutoScroll3MenuItem") != null
+                        && field("CompactTitleBarMenuItem") != null
+                        && field("MiniTocMenuItem") != null
+                        && field("BreadcrumbMenuItem") != null
+                        && field("QuietStatusBarMenuItem") != null
+                        && window.FindName("CompactMenuButton") != null
+                        && window.FindName("CompactTabHost") != null
+                        && window.FindName("BreadcrumbBar") != null
+                        && window.FindName("ImportBanner") != null
+                        && window.FindName("ExternalConflictBanner") != null
+                        && window.FindName("StatusIconsPanel") != null
                         && field("TemplateMenu") is System.Windows.Controls.MenuItem templateMenu
                         && templateMenu.Items.Count >= 5;
+
+                    var settingsWin = new MdViewer.SettingsWindow();
+                    loaded = loaded
+                        && settingsWin.FindName("CompactTitleBarBox") != null
+                        && settingsWin.FindName("MiniTocBox") != null
+                        && settingsWin.FindName("ShowBreadcrumbBox") != null
+                        && settingsWin.FindName("QuietStatusBarBox") != null
+                        && settingsWin.FindName("SmartHtmlPasteBox") != null
+                        && settingsWin.FindName("MarkItDownPathBox") != null;
+                    settingsWin.Close();
 
                     MethodInfo showFind = typeof(MdViewer.MainWindow).GetMethod(
                         "ShowFindBar", BindingFlags.NonPublic | BindingFlags.Instance);

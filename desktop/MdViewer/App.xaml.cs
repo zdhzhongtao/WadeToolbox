@@ -510,7 +510,7 @@ namespace MdViewer
                         StartupPerf.Mark("PreloadReadStart");
                         if (!File.Exists(full)) return null;
                         string text = TextLoader.ReadAllText(full);
-                        RenderedMarkdown rendered = MarkdownRenderer.Render(text, false, tocMaxLevel);
+                        RenderedMarkdown rendered = MarkdownRenderer.Render(text, true, tocMaxLevel);
                         StartupPerf.Mark("DocPreloaded");
 
                         var result = new PreloadedMarkdown

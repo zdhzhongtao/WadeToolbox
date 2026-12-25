@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\MdViewer.Core\MdViewer.Core.csproj" />
+    <ProjectReference Include="..\MdViewer.Cli\MdViewer.Cli.csproj" />
   </ItemGroup>
 
   <ItemGroup>

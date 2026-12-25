@@ -266,13 +266,14 @@ namespace MdViewer
             RefreshTabBar();
         }
 
-        /// <summary>编辑中（或有未保存改动时）不许自动刷新，否则光标会被重渲染吞掉。</summary>
+        /// <summary>编辑中保持 FileSystemWatcher 开启以检测外部修改冲突，仅停止自动热重载定时器。</summary>
         private void SyncWatchForEdit()
         {
             if (_currentMode != ModeRead || _editDirty)
             {
-                StopWatching();
                 _reloadTimer.Stop();
+                if (_watcher == null && !string.IsNullOrEmpty(_currentPath) && App.Settings.AutoReload)
+                    StartWatching();
             }
             else
             {
@@ -283,7 +284,6 @@ namespace MdViewer
         private void QueueSourceRefresh()
         {
             _editDirty = true;
-            StopWatching();
             _reloadTimer.Stop();
             UpdateEditChrome();
 
@@ -324,7 +324,7 @@ namespace MdViewer
         /// 防抖到期：只把正文换掉，不 Navigate、不重建页面。
         /// Markdig 渲染放到后台线程；回来后校验版本，迟到的结果不覆盖新一轮。
         /// </summary>
-        private async Task RefreshPreviewAsync()
+        private async Task RefreshPreviewAsync(string overrideText = null)
         {
             if (_currentMode == ModeRead || _currentKind != KindMarkdown || !_session.HasDocument) return;
 
@@ -333,12 +333,12 @@ namespace MdViewer
             string mode = _currentMode;
             bool untitled = _session.IsUntitled;
 
-            string text = await ReadSourceTextAsync();
+            string text = overrideText ?? await ReadSourceTextAsync();
             if (text == null || version != _previewVersion || mode != _currentMode) return;
             if (!untitled && !NoteStore.SamePath(path, _currentPath)) return;
 
             bool needLines = mode == ModeSplit;
-            RenderedMarkdown doc = await Task.Run(() => MarkdownRenderer.Render(text, needLines));
+            RenderedMarkdown doc = await Task.Run(() => MarkdownRenderer.Render(text, needLines, App.Settings.TocMaxLevel));
             if (version != _previewVersion || mode != _currentMode) return;
             if (!untitled && !NoteStore.SamePath(path, _currentPath)) return;
 
@@ -475,6 +475,7 @@ namespace MdViewer
                     target = dialog.FileName;
                 }
 
+                _suppressSelfSaveWatch = true;
                 StopWatching();
                 _reloadTimer.Stop();
                 _sourceTimer.Stop();
@@ -489,8 +490,12 @@ namespace MdViewer
                     }
 
                     AtomicFile.WriteAllText(target, text, false);
+                    _lastKnownDiskText = text;
+                    HideImportBanner();
+                    HideExternalConflictBanner();
                     DocumentCache.Invalidate(target);
                     WikiLinks.InvalidateCache(target);
+                    UpsertWorkspaceIndexFile(target);
                     if (!string.IsNullOrEmpty(oldPath))
                     {
                         DocumentCache.Invalidate(oldPath);
@@ -542,6 +547,7 @@ namespace MdViewer
                 finally
                 {
                     SyncWatchForEdit();
+                    _ = Task.Delay(700).ContinueWith(_ => _suppressSelfSaveWatch = false);
                 }
             }
             finally

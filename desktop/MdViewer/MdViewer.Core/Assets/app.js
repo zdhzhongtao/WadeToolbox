@@ -116,528 +116,113 @@
         return loadedVendorScripts[relPath];
     }
 
-    // ───────────────────────── 编辑共用 ─────────────────────────
 
-    // 光标处插字符串：优先用 execCommand('insertText') 保留原生 Ctrl+Z 撤销栈。
-    function insertAtCursor(text, box) {
-        var value = String(text == null ? '' : text);
-        if (!box && vditor && vditorReady && typeof vditor.insertValue === 'function') {
-            try {
-                if (typeof vditor.focus === 'function') vditor.focus();
-                vditor.insertValue(value);
-                syncVditorSource();
-                return;
-            } catch (e) {
-                // Vditor 未聚焦或抛错时降级追加到末尾并重新同步
-                try {
-                    var cur = vditor.getValue();
-                    vditor.setValue((cur || '') + '\n' + value);
-                    syncVditorSource();
-                    return;
-                } catch (e2) { }
-            }
-        }
-        var target = box || sourceBox;
-        if (!target) return;
-        target.focus();
-        var inserted = false;
-        try {
-            if (typeof document.execCommand === 'function') {
-                inserted = document.execCommand('insertText', false, value);
-            }
-        } catch (e) { inserted = false; }
-        if (!inserted) {
-            var start = target.selectionStart;
-            var end = target.selectionEnd;
-            if (start === null || end === null) start = end = target.value.length;
-            target.value = target.value.substring(0, start) + value + target.value.substring(end);
-            var caret = start + value.length;
-            try { target.setSelectionRange(caret, caret); } catch (e) { }
-            target.dispatchEvent(new Event('input', { bubbles: true }));
-        }
-    }
-
-    // 整篇替换源码：查找替换和「一键规范化」共用。IR 走 Vditor，分屏走 textarea。
-    function setSourceText(text) {
-        var value = String(text == null ? '' : text);
-        if (vditor && vditorReady && typeof vditor.setValue === 'function') {
-            try {
-                vditor.setValue(value);
-                syncVditorSource();
-                return;
-            } catch (e) { }
-        }
-        if (sourceBox) {
-            sourceBox.value = value;
-            try { sourceBox.setSelectionRange(value.length, value.length); } catch (e) { }
-            sourceBox.dispatchEvent(new Event('input', { bubbles: true }));
-        }
-    }
-
-    // 多行 Tab / Shift+Tab 缩进与反缩进
-    function handleTextareaTab(target, shiftKey) {
-        var val = target.value;
-        var start = target.selectionStart || 0;
-        var end = target.selectionEnd || 0;
-        if (start === end && !shiftKey) {
-            insertAtCursor('    ', target);
-            return;
-        }
-        var lineStart = val.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
-        var lineEnd = val.indexOf('\n', end);
-        if (lineEnd < 0) lineEnd = val.length;
-        var block = val.substring(lineStart, lineEnd);
-        var lines = block.split('\n');
-        var nextLines = [];
-        for (var i = 0; i < lines.length; i++) {
-            if (shiftKey) {
-                nextLines.push(lines[i].replace(/^(?:    |\t| {1,3})/, ''));
-            } else {
-                nextLines.push('    ' + lines[i]);
-            }
-        }
-        var replaced = nextLines.join('\n');
-        target.setSelectionRange(lineStart, lineEnd);
-        insertAtCursor(replaced, target);
-        try { target.setSelectionRange(lineStart, lineStart + replaced.length); } catch (e) { }
-    }
-
-    // 宿主常规保存把草稿图片搬迁到 <文档>.assets/ 后，把映射表同步回编辑区，避免下次保存覆盖坏链接
-    function replaceAssetLinksInEditor(map) {
-        if (!map || typeof map !== 'object') return;
-        var keys = Object.keys(map);
-        if (keys.length === 0) return;
-
-        function applyMap(text) {
-            var out = String(text || '');
-            for (var i = 0; i < keys.length; i++) {
-                var k = keys[i];
-                var v = map[k];
-                if (!k || !v) continue;
-                out = out.split(k).join(v);
-            }
-            return out;
-        }
-
-        if (sourceBox) {
-            var prevStart = sourceBox.selectionStart;
-            var prevEnd = sourceBox.selectionEnd;
-            var updated = applyMap(sourceBox.value);
-            if (updated !== sourceBox.value) {
-                sourceBox.value = updated;
-                try { sourceBox.setSelectionRange(prevStart, prevEnd); } catch (e) { }
-            }
-        }
-        if (vditor && vditorReady && typeof vditor.getValue === 'function' && typeof vditor.setValue === 'function') {
-            try {
-                var cur = vditor.getValue();
-                var next = applyMap(cur);
-                if (next !== cur) {
-                    lastVditorSource = next;
-                    if (sourceBox) sourceBox.value = next;
-                    vditor.setValue(next, true);
-                }
-            } catch (e) { }
-        }
-    }
-
-    function imageExtOf(file) {
-        var type = ((file && file.type) || '').toLowerCase();
-        if (type === 'image/png') return 'png';
-        if (type === 'image/jpeg' || type === 'image/jpg') return 'jpg';
-        if (type === 'image/gif') return 'gif';
-        if (type === 'image/bmp') return 'bmp';
-        if (type === 'image/webp') return 'webp';
-
-        // 有些截图工具不填 MIME，只能看名字；svg 一直拒绝（脚本注入风险）
-        var name = ((file && file.name) || '').toLowerCase();
-        var match = /\.([a-z0-9]+)$/.exec(name);
-        if (!match) return null;
-        var ext = match[1];
-        if (ext === 'jpg' || ext === 'jpeg' || ext === 'png' || ext === 'gif' ||
-            ext === 'bmp' || ext === 'webp') return ext === 'jpeg' ? 'jpg' : ext;
-        return null;
-    }
-
-    // 图片一律交给宿主落盘，页面不碰本地路径；回执是宿主发回来的 insertText
-    function sendImageFile(file) {
-        var ext = imageExtOf(file);
-        if (!ext) {
-            post('notice', '只支持 png、jpg、jpeg、gif、bmp、webp 图片');
-            return;
-        }
-        var reader = new FileReader();
-        reader.onload = function () {
-            var raw = String(reader.result || '');
-            var comma = raw.indexOf(',');
-            if (comma < 0) { post('notice', '这张图片读不出来，换一张试试'); return; }
-            post('pasteImage', { base64: raw.substring(comma + 1), ext: ext });
-        };
-        reader.onerror = function () { post('notice', '这张图片读不出来，换一张试试'); };
-        reader.readAsDataURL(file);
-    }
-
-    function onSourcePaste(e) {
-        var items = e.clipboardData && e.clipboardData.items;
-        if (!items) return;
-        var images = [];
-        for (var i = 0; i < items.length; i++) {
-            var item = items[i];
-            if (!item || item.kind !== 'file') continue;
-            var file = item.getAsFile ? item.getAsFile() : null;
-            if (!file) continue;
-            if (!imageExtOf(file)) continue;
-            images.push(file);
-        }
-        if (images.length === 0) return;
-        e.preventDefault();   // 只拦图片，普通文字粘贴照旧；支持一次粘多张
-        for (var j = 0; j < images.length; j++) sendImageFile(images[j]);
-    }
-
-    function onSourceDrop(e) {
-        var files = e.dataTransfer && e.dataTransfer.files;
-        if (!files || !files.length) return;
-        var images = [];
-        var rejected = 0;
-        for (var i = 0; i < files.length; i++) {
-            if (imageExtOf(files[i])) images.push(files[i]);
-            else rejected++;
-        }
-        if (images.length > 0) {
-            e.preventDefault();
-            for (var j = 0; j < images.length; j++) sendImageFile(images[j]);
-        } else if (rejected > 0) {
-            e.preventDefault();
-            post('notice', '只支持拖入 png、jpg、jpeg、gif、bmp、webp 图片');
-        }
-    }
-
-    // ───────────────────────── 分屏行级双向滚动同步 ─────────────────────────
-    // 优先用 Markdig 注入的 data-source-line 块级锚点插值对齐；没有行号时退回百分比映射。
-    var scrollSyncing = false;
-    var scrollSyncTimer = null;
-
-    function sourceLineMetrics() {
-        var text = sourceBox ? sourceBox.value : '';
-        var totalLines = 1;
-        for (var i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) totalLines++;
-        var maxSource = Math.max(0, sourceBox.scrollHeight - sourceBox.clientHeight);
-        var ratio = maxSource > 0 ? sourceBox.scrollTop / maxSource : 0;
-        var topLine = ratio * Math.max(1, totalLines - 1);
-        return { totalLines: totalLines, maxSource: maxSource, ratio: ratio, topLine: topLine };
-    }
-
-    function previewLineAnchors() {
-        var nodes = root.querySelectorAll('[data-source-line]');
-        var list = [];
-        for (var i = 0; i < nodes.length; i++) {
-            var line = parseInt(nodes[i].getAttribute('data-source-line'), 10);
-            if (!isFinite(line)) continue;
-            var top = nodes[i].getBoundingClientRect().top + window.scrollY;
-            list.push({ line: line, top: top });
-        }
-        return list;
-    }
-
-    function syncScrollFromSource() {
-        if (!splitMode || scrollSyncing) return;
-        var m = sourceLineMetrics();
-        if (m.maxSource <= 0) return;
-        var maxPage = Math.max(0, (document.documentElement.scrollHeight || 0) - window.innerHeight);
-        if (maxPage <= 0) return;
-
-        var targetY = m.ratio * maxPage;
-        var anchors = previewLineAnchors();
-        if (anchors.length >= 2) {
-            var prev = anchors[0];
-            var next = anchors[anchors.length - 1];
-            for (var i = 0; i < anchors.length; i++) {
-                if (anchors[i].line <= m.topLine) prev = anchors[i];
-                if (anchors[i].line >= m.topLine) { next = anchors[i]; break; }
-            }
-            if (next.line > prev.line) {
-                var frac = (m.topLine - prev.line) / (next.line - prev.line);
-                targetY = prev.top + frac * (next.top - prev.top);
-            } else {
-                targetY = prev.top;
-            }
-            targetY = Math.max(0, Math.min(maxPage, targetY));
-        }
-
-        scrollSyncing = true;
-        window.scrollTo(0, targetY);
-        clearTimeout(scrollSyncTimer);
-        scrollSyncTimer = setTimeout(function () { scrollSyncing = false; }, 90);
-    }
-
-    function syncScrollFromPage() {
-        if (!splitMode || scrollSyncing) return;
-        var maxPage = Math.max(0, (document.documentElement.scrollHeight || 0) - window.innerHeight);
-        if (maxPage <= 0) return;
-        var m = sourceLineMetrics();
-        if (m.maxSource <= 0) return;
-
-        var targetTop = (window.scrollY / maxPage) * m.maxSource;
-        var anchors = previewLineAnchors();
-        if (anchors.length >= 2) {
-            var curY = window.scrollY + 24;
-            var prev = anchors[0];
-            var next = anchors[anchors.length - 1];
-            for (var i = 0; i < anchors.length; i++) {
-                if (anchors[i].top <= curY) prev = anchors[i];
-                if (anchors[i].top >= curY) { next = anchors[i]; break; }
-            }
-            var estLine = prev.line;
-            if (next.top > prev.top && next.line > prev.line) {
-                var frac = (curY - prev.top) / (next.top - prev.top);
-                estLine = prev.line + frac * (next.line - prev.line);
-            }
-            targetTop = (estLine / Math.max(1, m.totalLines - 1)) * m.maxSource;
-            targetTop = Math.max(0, Math.min(m.maxSource, targetTop));
-        }
-
-        scrollSyncing = true;
-        sourceBox.scrollTop = targetTop;
-        clearTimeout(scrollSyncTimer);
-        scrollSyncTimer = setTimeout(function () { scrollSyncing = false; }, 90);
-    }
-
-    // 宿主 400ms 防抖后把新正文发回来；只换 markdown-body，不重载整页，光标才不会被吞
-    function applyPreviewHtml(html) {
-        if (!editing) return;
-        var markup = String(html == null ? '' : html);
-
-        // Vditor / IR 自己渲染正文，宿主的回传只用于更新目录 / 状态
-        if (vditor || irMode) return;
-
-        root.innerHTML = markup;
-        anchorSections = null;
-        anchorHeadings = null;
-
-        // 动态按需加载：起初是纯文本的文档在分屏里新敲入公式 / 图表 / 代码块也能渲染
-        var needMath = !window.katex && !!root.querySelector('.math');
-        var needMermaid = !window.mermaid && !!root.querySelector('pre > code.language-mermaid, pre > code.lang-mermaid');
-        var needHljs = !window.hljs && !!root.querySelector('pre > code[class*="language-"]');
-
-        if (needMath) {
-            loadVendorCss(['vditor', 'dist', 'js', 'katex', 'katex.min.css'].join('/'));
-            loadVendorScript(['vditor', 'dist', 'js', 'katex', 'katex' + '.min.js'].join('/')).then(function () { renderMath(); });
-        } else {
-            renderMath();
-        }
-
-        if (needHljs) {
-            loadVendorScript(['vditor', 'dist', 'js', 'highlight.js', 'highlight' + '.min.js'].join('/')).then(function () { setupCodeBlocks(); });
-        } else {
-            setupCodeBlocks();
-        }
-
-        if (needMermaid) {
-            loadVendorScript(['mermaid', 'mermaid' + '.min.js'].join('/')).then(function () { renderMermaid(); });
-        } else {
-            renderMermaid();
-        }
-
-        wrapTables();
-        markFailedImages();
-        setupLightbox();
-    }
-
-    function bindSourceInput(force) {
-        if (sourceInputBound || !sourceBox) return;
-        if (!splitMode && !force) return;
-        sourceInputBound = true;
-
-        sourceBox.addEventListener('input', function () {
-            post('sourceChanged', sourceBox.value);
-        });
-        if (splitMode) {
-            sourceBox.addEventListener('scroll', syncScrollFromSource, { passive: true });
-        }
-        sourceBox.addEventListener('paste', onSourcePaste);
-        sourceBox.addEventListener('drop', onSourceDrop);
-        sourceBox.addEventListener('dragover', function (e) {
-            var files = e.dataTransfer && e.dataTransfer.files;
-            if (files && files.length) e.preventDefault();
-        });
-        sourceBox.addEventListener('keydown', function (e) {
-            if (e.key === 'Tab') { e.preventDefault(); handleTextareaTab(sourceBox, e.shiftKey); }
-        });
-
-        var grip = document.getElementById('split-grip');
-        if (grip) {
-            var lastRatio = 0.5;
-            grip.addEventListener('mousedown', function (e) {
-                e.preventDefault();
-                function move(ev) {
-                    lastRatio = Math.max(0.2, Math.min(0.8, ev.clientX / Math.max(1, window.innerWidth)));
-                    document.body.style.setProperty('--split-ratio', (lastRatio * 100).toFixed(2) + '%');
-                }
-                function up() {
-                    window.removeEventListener('mousemove', move);
-                    window.removeEventListener('mouseup', up);
-                    // 统一发 0.2~0.8 浮点，和宿主 Settings.SplitRatio 单位一致
-                    post('splitRatio', lastRatio.toFixed(4));
-                }
-                window.addEventListener('mousemove', move);
-                window.addEventListener('mouseup', up);
-            });
-        }
-    }
-
-    // ───────────────────────── IR（只有 Vditor 一套） ─────────────────────────
-    // Vditor 脚本加载失败时，把隐藏的 source 文本框显示出来并绑定输入监听，确保可编辑可保存。
-    function showIrFallback() {
-        if (!sourceBox) return;
-        sourceBox.classList.remove('ir-source');
-        sourceBox.classList.add('ir-fallback-source');
-        var tip = document.querySelector('.ir-tip');
-        if (tip) tip.textContent = '编辑器加载失败，已显示 Markdown 源码；Ctrl+S 仍然可以保存。';
-        document.body.classList.add('ir-failed');
-        bindSourceInput(true);
-        notifyReady();
-    }
-
-    // ───────────────────────── Vditor IR（Typora 式直接编辑） ─────────────────────────
-    var vditor = null;
-    var vditorReady = false;
-    var vditorFallbackTimer = null;
-    var lastVditorSource = null;
-    var vditorSyncTimer = null;
-    var vditorObserver = null;
-    var annotationsForVditor = [];
-
-    // 幂等同步：input 回调、失焦、以及保存前 getSource() 统一走这里。
-    // 不再在编辑态插入/清除标注 DOM，彻底避免光标跳动和 IME 冲突。
-    function syncVditorSource() {
-        if (!vditor || !vditorReady || typeof vditor.getValue !== 'function') return;
-        var value;
-        try { value = vditor.getValue(); } catch (e) { return; }
-        if (value === null || value === undefined || value === lastVditorSource) return;
-        lastVditorSource = value;
-        sourceBox.value = value;
-        post('sourceChanged', value);
-    }
-
-    function bindVditorSourceObserver() {
-        var holder = document.getElementById('vditor');
-        if (!holder) return;
-        // 仅监听真正编辑（characterData / 键盘 / 剪切 / 粘贴 / 失焦），不再因纯点击展开节点全量序列化大文档
-        holder.addEventListener('keyup', scheduleVditorSync, true);
-        holder.addEventListener('cut', scheduleVditorSync, true);
-        holder.addEventListener('paste', scheduleVditorSync, true);
-        holder.addEventListener('blur', syncVditorSource, true);
-        if (typeof MutationObserver !== 'undefined') {
-            vditorObserver = new MutationObserver(function (mutations) {
-                for (var i = 0; i < mutations.length; i++) {
-                    if (mutations[i].type === 'characterData') {
-                        scheduleVditorSync();
-                        return;
-                    }
-                }
-            });
-            vditorObserver.observe(holder, { characterData: true, subtree: true });
-        }
-    }
-
-    function scheduleVditorSync() {
-        clearTimeout(vditorSyncTimer);
-        vditorSyncTimer = setTimeout(syncVditorSource, 120);
-    }
-
-    // Vditor 异步渲染完正文后刷新目录锚点缓存（不再往 contenteditable 注入表格排序或 mark 标注，防止误改源码/打断输入）。
-    function enhanceVditorBody() {
-        if (!vditor || !vditorReady) return;
-        anchorSections = null;
-        anchorHeadings = null;
-    }
-
-    function vditorIsDark() {
+    function isDark() {
         return document.documentElement.getAttribute('data-mode') === 'dark';
     }
 
-    function initVditor() {
-        if (!irMode || typeof window.Vditor === 'undefined') return false;
-        var holder = document.getElementById('vditor');
-        if (!holder) return false;
-        var base = vendorBaseUrl();
-        if (!base) return false;
-        // Vditor 4 的 cdn 指包根目录，它自己会按 dist/js/... 拼出 lute 与图表脚本路径
-        var cdn = base + '/vditor';
-        // 关键：把文档所在虚拟域（https://mdN.local/）传给 linkBase，相对路径图片与粘贴图片才能正确加载并通过 CSP
-        var docOrigin = (document.body.getAttribute('data-doc-origin') || '').trim();
-        var dark = vditorIsDark();
+    function hasVditor() {
+        return !!(M.editor && M.editor.hasVditor && M.editor.hasVditor());
+    }
 
-        try {
-            var mdPreviewOpts = { sanitize: true };
-            if (docOrigin) mdPreviewOpts.linkBase = docOrigin;
+    function updateLongDocOptimization() {
+        if (!document.body || !root) return;
+        var isLong = !exporting && !editing && root.children && root.children.length > 150;
+        document.body.classList.toggle('long-doc', !!isLong);
+    }
 
-            vditor = new window.Vditor(holder, {
-                mode: 'ir',
-                cdn: cdn,
-                value: sourceBox.value,
-                theme: dark ? 'dark' : 'classic',
-                lang: 'zh_CN',
-                cache: { enable: false },
-                toolbarConfig: { hide: true },
-                preview: {
-                    theme: { current: dark ? 'dark' : 'light' },
-                    math: { engine: 'KaTeX' },
-                    hljs: { enable: true, style: dark ? 'github-dark' : 'github' },
-                    markdown: mdPreviewOpts
-                },
-                image: { isPreview: true },
-                upload: {
-                    handler: function (files) {
-                        for (var i = 0; i < files.length; i++) sendImageFile(files[i]);
-                    }
-                },
-                input: syncVditorSource,
-                after: function () {
-                    vditorReady = true;
-                    clearTimeout(vditorFallbackTimer);
-                    try { lastVditorSource = vditor.getValue(); } catch (e) { lastVditorSource = sourceBox.value; }
-                    bindVditorSourceObserver();
-                    enhanceVditorBody();
-                    notifyReady();
-                }
-            });
-            // Vditor 的 Lute 是异步加载的；如果 8 秒还没就绪，不再让用户面对空白页。
-            vditorFallbackTimer = setTimeout(function () {
-                if (!vditorReady) showIrFallback();
-            }, 8000);
-        } catch (e) {
-            vditor = null;
-            return false;
+    var extrasLoadPromise = null;
+    var pendingExtrasQueue = [];
+
+    function loadExtrasScript() {
+        if (M.extras) return Promise.resolve(true);
+        if (extrasLoadPromise) return extrasLoadPromise;
+        var assetsBase = (document.body && document.body.getAttribute('data-assets-base') || '').replace(/\/+$/, '');
+        if (!assetsBase) return Promise.resolve(false);
+        var ver = (document.body && document.body.getAttribute('data-assets-version') || '').trim();
+        var query = ver ? ('?v=' + encodeURIComponent(ver)) : '';
+        extrasLoadPromise = new Promise(function (resolve) {
+            var s = document.createElement('script');
+            s.src = assetsBase + '/app-extras.js' + query;
+            s.onload = function () { resolve(true); };
+            s.onerror = function () { resolve(false); };
+            document.head.appendChild(s);
+        });
+        return extrasLoadPromise;
+    }
+
+    function applyExtrasCommand(kind, payload) {
+        if (!M.extras) return;
+        if (kind === 'focusReading') M.extras.setFocusReading(payload);
+        else if (kind === 'autoScroll') M.extras.setAutoScroll(payload);
+        else if (kind === 'slideshow') {
+            if (String(payload || '') === 'stop') M.extras.closeSlideshow();
+            else M.extras.startSlideshow();
         }
-        return true;
+        else if (kind === 'gotoLine') M.extras.openGotoPanel(payload);
+        else if (kind === 'annotations') M.extras.applyAnnotations(payload || []);
+        else if (kind === 'speak') M.extras.handleSpeak(payload);
     }
 
-    function applyVditorTheme() {
-        if (!vditor || !vditorReady) return;
-        var dark = vditorIsDark();
-        try {
-            if (typeof vditor.setTheme === 'function') {
-                // 必须同时传第 2、3 参数，否则 Vditor 的 #vditorHljsStyle 代码高亮配色停在初始明暗态
-                vditor.setTheme(dark ? 'dark' : 'classic', dark ? 'dark' : 'light', dark ? 'github-dark' : 'github');
-            } else if (vditor.vditor && vditor.vditor.element) {
-                vditor.vditor.element.classList.toggle('vditor--dark', dark);
-            }
-        } catch (e) { }
+    function dispatchExtras(kind, payload) {
+        if (M.extras) {
+            applyExtrasCommand(kind, payload);
+            return;
+        }
+        pendingExtrasQueue.push({ kind: kind, payload: payload });
+        loadExtrasScript();
     }
 
-    function initIr() {
-        if (!irMode) return;
-        if (!initVditor()) showIrFallback();
-    }
+    var M = window.__mdvInternal = {
+        post: post,
+        escapeHtml: escapeHtml,
+        root: root,
+        exporting: exporting,
+        sourceBox: sourceBox,
+        splitMode: splitMode,
+        irMode: irMode,
+        editing: editing,
+        vendorBaseUrl: vendorBaseUrl,
+        loadVendorCss: loadVendorCss,
+        loadVendorScript: loadVendorScript,
+        isDark: isDark,
+        invalidateAnchors: function () { anchorSections = null; anchorHeadings = null; },
+        getLightboxApi: function () { return lightboxApi; },
+        renderMath: function (s) { return renderMath(s); },
+        renderMermaid: function (s) { return renderMermaid(s); },
+        setupCodeBlocks: function (s) { return setupCodeBlocks(s); },
+        setupHeadingAnchors: function (s) { return setupHeadingAnchors(s); },
+        setupTaskCheckboxes: function (s) { return setupTaskCheckboxes(s); },
+        wrapTables: function (s) { return wrapTables(s); },
+        markFailedImages: function (s) { return markFailedImages(s); },
+        setupLightbox: function (s) { return setupLightbox(s); },
+        fallbackCopy: function (t, cb) { return fallbackCopy(t, cb); },
+        notifyReady: function () { return notifyReady(); },
+        editor: null,
+        extras: null,
+        onExtrasLoaded: function () {
+            if (pendingExtrasQueue.length === 0) return;
+            var q = pendingExtrasQueue.slice();
+            pendingExtrasQueue = [];
+            for (var i = 0; i < q.length; i++) applyExtrasCommand(q[i].kind, q[i].payload);
+        }
+    };
 
     // ───────────────────────── 数学公式 ─────────────────────────
 
     // Markdig 的数学扩展输出 <span class="math">\(…\)</span> 和 <div class="math">\[…\]</div>，
     // 内容里已经带了定界符，KaTeX 认这个格式（delimiters 参数）。
-    function renderMath() {
+    function queryScoped(scope, selector) {
+        var container = scope || root;
+        if (!container) return [];
+        var list = Array.prototype.slice.call(container.querySelectorAll(selector));
+        if (scope && scope !== root && scope.matches && scope.matches(selector)) list.unshift(scope);
+        return list;
+    }
+
+    function renderMath(scope) {
         if (!window.katex) return;
-        var nodes = root.querySelectorAll('.math');
+        var nodes = queryScoped(scope, '.math');
         for (var i = 0; i < nodes.length; i++) {
             var el = nodes[i];
             var tex = stripMathDelimiters((el.textContent || '').trim());
@@ -678,8 +263,8 @@
 
     // ───────────────────────── Mermaid ─────────────────────────
 
-    function renderMermaid() {
-        var blocks = root.querySelectorAll('pre > code.language-mermaid, pre > code.lang-mermaid');
+    function renderMermaid(scope) {
+        var blocks = queryScoped(scope, 'pre > code.language-mermaid, pre > code.lang-mermaid');
         if (blocks.length === 0) return null;
         var containers = [];
         for (var i = 0; i < blocks.length; i++) {
@@ -687,6 +272,10 @@
             var pre = code.parentNode;
             var div = document.createElement('div');
             div.className = 'mermaid';
+            var rawHash = pre.getAttribute('data-raw-hash');
+            if (rawHash) div.setAttribute('data-raw-hash', rawHash);
+            var srcLine = pre.getAttribute('data-source-line');
+            if (srcLine !== null) div.setAttribute('data-source-line', srcLine);
             div.setAttribute('data-src', code.textContent || '');
             div.textContent = code.textContent || '';
             pre.parentNode.replaceChild(div, pre);
@@ -731,7 +320,7 @@
                     startOnLoad: false,
                     securityLevel: 'strict',
                     theme: 'base',
-                    darkMode: vditorIsDark(),
+                    darkMode: isDark(),
                     useMaxWidth: false,
                     fontFamily: getComputedStyle(document.body).fontFamily,
                     themeVariables: mermaidTheme()
@@ -769,7 +358,7 @@
             return value || fallback;
         }
         return {
-            darkMode: vditorIsDark(),
+            darkMode: isDark(),
             background: v('--bg', '#ffffff'),
             primaryColor: v('--card', '#f6f8fa'),
             primaryTextColor: v('--fg', '#1f2328'),
@@ -831,8 +420,8 @@
         return true;
     }
 
-    function setupCodeBlocks() {
-        var blocks = root.querySelectorAll('pre');
+    function setupCodeBlocks(scope) {
+        var blocks = queryScoped(scope, 'pre');
         var syncHighlightBudget = 4;
         var deferredHighlights = [];
 
@@ -868,6 +457,10 @@
 
             var wrapper = document.createElement('div');
             wrapper.className = 'code-block';
+            var rawHash = pre.getAttribute('data-raw-hash');
+            if (rawHash) { wrapper.setAttribute('data-raw-hash', rawHash); pre.removeAttribute('data-raw-hash'); }
+            var srcLine = pre.getAttribute('data-source-line');
+            if (srcLine !== null) wrapper.setAttribute('data-source-line', srcLine);
             pre.parentNode.insertBefore(wrapper, pre);
             wrapper.appendChild(pre);
 
@@ -997,9 +590,9 @@
     }
 
     // 标题悬停 # 锚点复制（阅读态，点击由 root 统一事件委托处理，避免每标题一个闭包）
-    function setupHeadingAnchors() {
+    function setupHeadingAnchors(scope) {
         if (exporting || irMode) return;
-        var headings = root.querySelectorAll('h1[id], h2[id], h3[id], h4[id], h5[id], h6[id]');
+        var headings = queryScoped(scope, 'h1[id], h2[id], h3[id], h4[id], h5[id], h6[id]');
         for (var i = 0; i < headings.length; i++) {
             var h = headings[i];
             if (h.querySelector('.heading-anchor')) continue;
@@ -1015,9 +608,11 @@
         }
     }
 
-    // 阅读态点击 GFM 任务框直接勾选并回写源文件
+    // 阅读态点击 GFM 任务框直接勾选并回写源文件（容器级事件委托，只绑定一次）
+    var taskCheckboxesBound = false;
     function setupTaskCheckboxes() {
-        if (exporting || irMode || (document.body && document.body.classList.contains('epub-body'))) return;
+        if (taskCheckboxesBound || exporting || irMode || (document.body && document.body.classList.contains('epub-body'))) return;
+        taskCheckboxesBound = true;
         root.addEventListener('click', function (e) {
             var target = e.target && e.target.closest ? e.target.closest('.task-box[data-task-index]') : null;
             if (!target) return;
@@ -1102,8 +697,8 @@
 
     // 表格外面套一层壳方便统计列数 / 加紧凑样式；滚动交给整页，
     // 不再给行数多的表单独加滚动区（见 style.css 里表格段的说明）。
-    function wrapTables() {
-        var tables = root.querySelectorAll('table');
+    function wrapTables(scope) {
+        var tables = queryScoped(scope, 'table');
         for (var i = 0; i < tables.length; i++) {
             var table = tables[i];
             var wrap = (table.parentNode && table.parentNode.classList &&
@@ -1112,6 +707,10 @@
             if (!wrap) {
                 wrap = document.createElement('div');
                 wrap.className = 'table-wrap';
+                var rawHash = table.getAttribute('data-raw-hash');
+                if (rawHash) { wrap.setAttribute('data-raw-hash', rawHash); table.removeAttribute('data-raw-hash'); }
+                var srcLine = table.getAttribute('data-source-line');
+                if (srcLine !== null) wrap.setAttribute('data-source-line', srcLine);
                 table.parentNode.insertBefore(wrap, table);
                 wrap.appendChild(table);
             }
@@ -1208,7 +807,7 @@
         }
 
         // 排序把行搬走了，标注的字符偏移随之变化；重新量一遍交给宿主存回去
-        var moved = measureAnnotations();
+        var moved = (M.extras && M.extras.measureAnnotations) ? M.extras.measureAnnotations() : [];
         if (moved.length > 0) post('annotationsMoved', moved);
     }
 
@@ -1265,8 +864,8 @@
         img.alt = (img.getAttribute('alt') || '图片') + '（加载失败）';
     }
 
-    function markFailedImages() {
-        var images = root.querySelectorAll('img');
+    function markFailedImages(scope) {
+        var images = queryScoped(scope, 'img');
         for (var i = 0; i < images.length; i++) {
             var img = images[i];
             if (!exporting && i >= 2) {
@@ -1459,9 +1058,9 @@
         return lightboxApi;
     }
 
-    function setupLightbox() {
+    function setupLightbox(scope) {
         ensureLightboxSingleton();
-        var images = root.querySelectorAll('img');
+        var images = queryScoped(scope, 'img');
         for (var i = 0; i < images.length; i++) {
             var img = images[i];
             if (img.getAttribute('data-lb') === '1') continue;
@@ -1470,649 +1069,6 @@
             img.setAttribute('data-lb', '1');
             img.classList.add('zoomable');
         }
-    }
-
-    // ───────────────────────── 标注 / 书签 ─────────────────────────
-
-    // 文本偏移 → DOM Range 的映射：跳过脚本、样式、工具栏按钮、KaTeX MathML 与 SVG 文本节点。
-    function textNodes() {
-        var list = [];
-        var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-            acceptNode: function (node) {
-                var parent = node.parentNode;
-                if (!parent) return NodeFilter.FILTER_REJECT;
-                var tag = parent.nodeName;
-                if (tag === 'SCRIPT' || tag === 'STYLE') return NodeFilter.FILTER_REJECT;
-                if (parent.closest && parent.closest('.code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .heading-anchor, .annot-pop, #back-top, .katex-mathml, svg')) {
-                    return NodeFilter.FILTER_REJECT;
-                }
-                return NodeFilter.FILTER_ACCEPT;
-            }
-        });
-        var node;
-        while ((node = walker.nextNode())) list.push(node);
-        return list;
-    }
-
-    // 把 [start,end) 换算成一批 {node, from, to}
-    function segments(nodes, start, end) {
-        var result = [];
-        var pos = 0;
-        for (var i = 0; i < nodes.length; i++) {
-            var len = nodes[i].nodeValue.length;
-            var nodeStart = pos;
-            var nodeEnd = pos + len;
-            pos = nodeEnd;
-            if (nodeEnd <= start) continue;
-            if (nodeStart >= end) break;
-            var from = Math.max(start, nodeStart) - nodeStart;
-            var to = Math.min(end, nodeEnd) - nodeStart;
-            if (to > from) result.push({ node: nodes[i], from: from, to: to });
-        }
-        return result;
-    }
-
-    function wrapSegments(list, id, kind, note, color) {
-        var colorName = color || 'yellow';
-        for (var i = 0; i < list.length; i++) {
-            var seg = list[i];
-            var node = seg.node;
-            if (!node.parentNode) continue;
-            try {
-                var target = node;
-                if (seg.to < target.nodeValue.length) target.splitText(seg.to);
-                if (seg.from > 0) target = target.splitText(seg.from);
-
-                var mark = document.createElement('mark');
-                mark.className = 'annot annot-c-' + colorName + (kind === 'note' ? ' annot-note' : '');
-                mark.setAttribute('data-annot', id);
-                mark.setAttribute('data-color', colorName);
-                if (note) mark.setAttribute('title', note);
-                target.parentNode.insertBefore(mark, target);
-                mark.appendChild(target);
-            } catch (e) {
-                // 单个节点包不上就算了，别影响其它段
-            }
-        }
-    }
-
-    function clearAnnotations() {
-        var marks = root.querySelectorAll('mark.annot');
-        if (marks.length === 0) return;
-        var dirtyParents = [];
-        for (var i = 0; i < marks.length; i++) {
-            var mark = marks[i];
-            var parent = mark.parentNode;
-            if (!parent) continue;
-            while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
-            parent.removeChild(mark);
-            if (dirtyParents.indexOf(parent) < 0) dirtyParents.push(parent);
-        }
-        for (var p = 0; p < dirtyParents.length; p++) {
-            dirtyParents[p].normalize();
-        }
-    }
-
-    var annotations = [];
-
-    // 把一条标注的 [start,end) 重新对齐到当前 DOM。
-    // 文档改过之后偏移会漂移：先用记录位置附近的同文匹配，而不是全文第一次出现。
-    function nearestIndex(text, quote, hint) {
-        if (!quote) return -1;
-        var best = -1;
-        var bestDistance = Infinity;
-        var at = 0;
-        while (true) {
-            at = text.indexOf(quote, at);
-            if (at < 0) break;
-            var distance = Math.abs(at - hint);
-            if (distance < bestDistance) {
-                bestDistance = distance;
-                best = at;
-            }
-            at += Math.max(1, quote.length);
-        }
-        return best;
-    }
-
-    function wholeText(nodes) {
-        var text = '';
-        for (var i = 0; i < nodes.length; i++) text += nodes[i].nodeValue;
-        return text;
-    }
-
-    function applyAnnotations(items) {
-        clearAnnotations();
-        annotations = items || [];
-        annotationsForVditor = annotations;   // Vditor 重渲染后要靠它重新套用
-        if (annotations.length === 0) return;
-
-        var nodes = textNodes();
-        if (nodes.length === 0) return;
-        var whole = wholeText(nodes);
-
-        var ranges = [];
-        for (var i = 0; i < annotations.length; i++) {
-            var item = annotations[i];
-            var start = item.start | 0;
-            var end = item.end | 0;
-            if (end <= start) continue;
-
-            if (item.quote) {
-                var got = whole.substring(start, end);
-                if (got !== item.quote) {
-                    var at = nearestIndex(whole, item.quote, start);
-                    if (at < 0) continue;       // 原文找不到了就跳过，别错位到别处
-                    start = at;
-                    end = at + item.quote.length;
-                }
-            }
-
-            if (start < 0 || end > whole.length || end <= start) continue;
-            ranges.push({
-                start: start,
-                end: end,
-                id: item.id || String(ranges.length),
-                kind: item.kind,
-                note: item.note,
-                color: item.color || 'yellow'
-            });
-        }
-
-        // 重叠的标注只保留前一条：包成嵌套 mark 会让 measureAnnotations 读错。
-        // 宁可少画一条，也不画到别的词上。
-        ranges.sort(function (a, b) { return a.start - b.start || b.end - a.end; });
-        var accepted = [];
-        var lastEnd = 0;
-        for (var r = 0; r < ranges.length; r++) {
-            if (ranges[r].start < lastEnd) continue;
-            accepted.push(ranges[r]);
-            lastEnd = ranges[r].end;
-        }
-
-        // 从后往前包：splitText 只影响后面的节点，前面区间的偏移仍然有效。
-        for (var k = accepted.length - 1; k >= 0; k--) {
-            var range = accepted[k];
-            wrapSegments(segments(nodes, range.start, range.end), range.id, range.kind, range.note, range.color);
-        }
-    }
-
-    // 加一次标注后 DOM 变了，偏移会失效。重新从 DOM 里量一遍所有 mark 的位置。
-    function measureAnnotations() {
-        var marks = root.querySelectorAll('mark.annot');
-        if (marks.length === 0) return [];
-
-        var nodes = textNodes();
-        var result = [];
-        var map = {};
-        var pos = 0;
-
-        for (var i = 0; i < nodes.length; i++) {
-            var node = nodes[i];
-            var len = node.nodeValue.length;
-            var mark = node.parentNode && node.parentNode.closest ? node.parentNode.closest('mark.annot') : null;
-            if (mark) {
-                var id = mark.getAttribute('data-annot');
-                if (!map[id]) {
-                    map[id] = { id: id, start: pos, end: pos, quote: '', kind: 'highlight', note: mark.getAttribute('title') || '' };
-                    result.push(map[id]);
-                }
-                map[id].end = pos + len;
-                map[id].quote += node.nodeValue;
-            }
-            pos += len;
-        }
-        return result;
-    }
-
-    // 选中文字后浮出来的小工具条：高亮 / 批注 / 朗读
-    var bubble = null;
-
-    // 精确按 Range 边界换算字符区间（正确处理跨文本节点与 Element 节点上的 startOffset / endOffset，例如三击选段）
-    //
-    // 注意 compareBoundaryPoints 的常量语义（按 this range 相对 nodeRange 的位置返回 -1/0/1）：
-    //   START_TO_START → this.start vs node.start
-    //   START_TO_END   → this.end   vs node.start
-    //   END_TO_END     → this.end   vs node.end
-    //   END_TO_START   → this.start vs node.end
-    // 跨多个文本节点选区（跨加粗 / 链接 / 段落）和边界落在元素上的选区（三击选段）
-    // 都要靠这四个比较逐个文本节点求交集，只按容器相等判断会漏算成空选区。
-    function selectionInfo() {
-        if (irMode) return null;
-        var sel = window.getSelection();
-        if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
-
-        var range = sel.getRangeAt(0);
-        if (!root.contains(range.commonAncestorContainer)) return null;
-
-        var nodes = textNodes();
-        if (nodes.length === 0) return null;
-
-        var start = -1;
-        var end = -1;
-        var pos = 0;
-        var nodeRange = document.createRange();
-
-        for (var i = 0; i < nodes.length; i++) {
-            var n = nodes[i];
-            var len = n.nodeValue.length;
-            var nStart = pos;
-            var nEnd = pos + len;
-            pos = nEnd;
-            if (len === 0) continue;
-
-            if (start < 0) {
-                if (n === range.startContainer) {
-                    start = nStart + range.startOffset;
-                } else {
-                    nodeRange.selectNodeContents(n);
-                    // 节点与选区有交集，且选区起点不在节点内部：起点就从节点开头算起
-                    if (range.compareBoundaryPoints(Range.END_TO_START, nodeRange) < 0 &&
-                        range.compareBoundaryPoints(Range.START_TO_END, nodeRange) > 0) {
-                        start = nStart;
-                    }
-                }
-            }
-
-            if (n === range.endContainer) {
-                end = nStart + range.endOffset;
-                break;
-            }
-
-            nodeRange.selectNodeContents(n);
-            if (range.compareBoundaryPoints(Range.START_TO_END, nodeRange) <= 0) {
-                // 选区终点在节点开头或之前（node.start >= range.end）
-                if (end < 0) end = nStart;
-                break;
-            }
-            if (range.compareBoundaryPoints(Range.END_TO_END, nodeRange) >= 0) {
-                // 整个节点都在选区内（node.end <= range.end）
-                end = nEnd;
-            }
-        }
-        if (start < 0 || end < 0 || end <= start) return null;
-
-        var whole = wholeText(nodes);
-        var text = whole.substring(start, end);
-        if (!text || !text.trim()) return null;
-        if (text.length > 4000) return null;
-
-        return { text: text, start: start, end: end, rect: range.getBoundingClientRect() };
-    }
-    function hideBubble() {
-        if (bubble) bubble.classList.remove('on');
-    }
-
-    var annotPop = null;
-    var activeAnnotId = null;
-
-    function hideAnnotPop() {
-        if (annotPop) annotPop.classList.remove('on');
-        activeAnnotId = null;
-    }
-
-    function findAnnotationById(id) {
-        if (!id || !annotations) return null;
-        for (var i = 0; i < annotations.length; i++) {
-            if (annotations[i] && annotations[i].id === id) return annotations[i];
-        }
-        return null;
-    }
-
-    function ensureAnnotPop() {
-        if (annotPop) return annotPop;
-        annotPop = document.createElement('div');
-        annotPop.className = 'annot-pop';
-        annotPop.setAttribute('role', 'dialog');
-        annotPop.setAttribute('aria-label', '标注操作');
-        document.body.appendChild(annotPop);
-        annotPop.addEventListener('mousedown', function (e) { e.stopPropagation(); });
-        annotPop.addEventListener('click', function (e) {
-            var btn = e.target && e.target.closest ? e.target.closest('button') : null;
-            if (!btn || !activeAnnotId) return;
-            var act = btn.getAttribute('data-act');
-            var color = btn.getAttribute('data-color');
-            var cur = findAnnotationById(activeAnnotId);
-            if (act === 'color' && color) {
-                post('editAnnot', { act: 'color', id: activeAnnotId, color: color });
-                hideAnnotPop();
-            } else if (act === 'edit') {
-                post('editAnnot', { act: 'edit', id: activeAnnotId });
-                hideAnnotPop();
-            } else if (act === 'copy') {
-                var txt = cur ? (cur.note ? cur.quote + '\n批注：' + cur.note : cur.quote) : '';
-                if (txt) {
-                    var done = function () { post('toast', '已复制标注引文'); };
-                    if (navigator.clipboard && navigator.clipboard.writeText) {
-                        navigator.clipboard.writeText(txt).then(done, function () { fallbackCopy(txt, done); });
-                    } else {
-                        fallbackCopy(txt, done);
-                    }
-                }
-                hideAnnotPop();
-            } else if (act === 'delete') {
-                post('editAnnot', { act: 'delete', id: activeAnnotId });
-                hideAnnotPop();
-            }
-        });
-        return annotPop;
-    }
-
-    function showAnnotPop(markEl) {
-        var id = markEl.getAttribute('data-annot');
-        if (!id) return;
-        var item = findAnnotationById(id) || {
-            id: id,
-            quote: markEl.textContent || '',
-            note: markEl.getAttribute('title') || '',
-            color: markEl.getAttribute('data-color') || 'yellow'
-        };
-        activeAnnotId = id;
-        var pop = ensureAnnotPop();
-        var curColor = item.color || 'yellow';
-        var colors = ['yellow', 'green', 'blue', 'pink', 'underline'];
-        var swatches = '';
-        for (var i = 0; i < colors.length; i++) {
-            var c = colors[i];
-            var activeCls = c === curColor ? ' active' : '';
-            var label = c === 'underline' ? 'U' : '';
-            swatches += '<button type="button" class="swatch' + activeCls + '" data-act="color" data-color="' + c + '" title="切换高亮色">' + label + '</button>';
-        }
-        var noteHtml = item.note ? '<div class="annot-pop-note">' + escapeHtml(item.note) + '</div>' : '';
-        pop.innerHTML = noteHtml +
-            '<div class="annot-pop-bar">' + swatches +
-            '<span class="bubble-sep"></span>' +
-            '<button type="button" class="annot-pop-btn" data-act="edit">' + (item.note ? '编辑批注' : '添加批注') + '</button>' +
-            '<button type="button" class="annot-pop-btn" data-act="copy">复制</button>' +
-            '<button type="button" class="annot-pop-btn danger" data-act="delete">删除</button>' +
-            '</div>';
-
-        pop.classList.add('on');
-        var rect = markEl.getBoundingClientRect();
-        var top = rect.bottom + 8;
-        if (top + pop.offsetHeight > window.innerHeight - 10) top = rect.top - pop.offsetHeight - 8;
-        top = Math.max(8, Math.min(top, window.innerHeight - pop.offsetHeight - 8));
-        var left = rect.left + rect.width / 2 - pop.offsetWidth / 2;
-        left = Math.max(8, Math.min(left, window.innerWidth - pop.offsetWidth - 8));
-        pop.style.top = top + 'px';
-        pop.style.left = left + 'px';
-    }
-
-    function ensureBubble() {
-        if (bubble) return bubble;
-        bubble = document.createElement('div');
-        bubble.className = 'bubble';
-        bubble.setAttribute('role', 'toolbar');
-        bubble.setAttribute('aria-label', '划词操作');
-        bubble.innerHTML =
-            '<button type="button" class="swatch" data-act="highlight" data-color="yellow" title="黄色高亮"></button>' +
-            '<button type="button" class="swatch" data-act="highlight" data-color="green" title="绿色高亮"></button>' +
-            '<button type="button" class="swatch" data-act="highlight" data-color="blue" title="蓝色高亮"></button>' +
-            '<button type="button" class="swatch" data-act="highlight" data-color="pink" title="粉色高亮"></button>' +
-            '<button type="button" class="swatch" data-act="highlight" data-color="underline" title="下划线标注">U</button>' +
-            '<span class="bubble-sep"></span>' +
-            '<button type="button" data-act="note">批注</button>' +
-            '<button type="button" data-act="copy">复制</button>' +
-            '<button type="button" data-act="speak">朗读</button>';
-        document.body.appendChild(bubble);
-
-        bubble.addEventListener('mousedown', function (e) { e.preventDefault(); });
-        bubble.addEventListener('click', function (e) {
-            var btn = e.target && e.target.closest ? e.target.closest('button') : e.target;
-            var act = btn && btn.getAttribute && btn.getAttribute('data-act');
-            if (!act) return;
-            var color = (btn && btn.getAttribute && btn.getAttribute('data-color')) || 'yellow';
-            var info = selectionInfo();
-            if (!info) { hideBubble(); return; }
-            if (act === 'speak') {
-                speakText(info.text);
-            } else if (act === 'copy') {
-                var done = function () { post('toast', '已复制选中文本'); };
-                if (navigator.clipboard && navigator.clipboard.writeText) {
-                    navigator.clipboard.writeText(info.text).then(done, function () { fallbackCopy(info.text, done); });
-                } else {
-                    fallbackCopy(info.text, done);
-                }
-            } else {
-                post('annotate', { act: act, color: color, text: info.text, start: info.start, end: info.end });
-            }
-            hideBubble();
-            var sel = window.getSelection();
-            if (sel) sel.removeAllRanges();
-        });
-        return bubble;
-    }
-
-    function showBubble(rect) {
-        var el = ensureBubble();
-        el.classList.add('on');
-        var top = rect.top - el.offsetHeight - 8;
-        if (top < 8) top = rect.bottom + 8;
-        // 选区跨整屏时钳制到视口内，避免气泡掉到屏幕外
-        top = Math.max(8, Math.min(top, window.innerHeight - el.offsetHeight - 8));
-        var left = rect.left + rect.width / 2 - el.offsetWidth / 2;
-        left = Math.max(8, Math.min(left, window.innerWidth - el.offsetWidth - 8));
-        el.style.top = top + 'px';
-        el.style.left = left + 'px';
-    }
-
-    // ───────────────────────── 朗读 ─────────────────────────
-
-    // pause()/resume() 在 WebView2（Chromium + Windows SAPI）上不可靠：界面已经显示
-    // 「已暂停」，声音还在往下读。所以暂停的做法是取消当前 utterance，自己记住读到
-    // 第几段第几个字，继续时从那里重新开口 —— 代价只是那一句会重读一遍，换来的是
-    // 「按下去就一定停」。
-    var speech = {
-        parts: [],
-        index: 0,        // 正在读第几段
-        offset: 0,       // 这一段已经读到第几个字
-        rate: 1,
-        active: false,   // 会话还在（朗读中或暂停中）
-        paused: false,
-        current: null,   // 高亮着的那个元素
-        seq: 0,          // 每次取消自增，用来丢弃旧 utterance 的回调
-        guard: null,     // 看门狗定时器
-        delayTimer: null // delayedSpeak 定时器（防 30ms 内 Stop 竞态）
-    };
-
-    // 只取「属于这个块自己」的文本：跳过子块、KaTeX MathML 与 Vditor IR 标记。
-    function directText(el) {
-        var out = '';
-        for (var node = el.firstChild; node; node = node.nextSibling) {
-            if (node.nodeType === 3) {
-                out += node.nodeValue;
-            } else if (node.nodeType === 1) {
-                var tag = node.tagName;
-                if (tag === 'UL' || tag === 'OL' || tag === 'LI' || tag === 'P' || tag === 'PRE' ||
-                    tag === 'TABLE' || tag === 'BLOCKQUOTE' || tag === 'DIV' || tag === 'SECTION' || tag === 'SVG') continue;
-                if (node.classList && (node.classList.contains('katex-mathml') ||
-                    node.classList.contains('vditor-ir__marker') ||
-                    node.classList.contains('code-toolbar'))) continue;
-                out += directText(node);
-            }
-        }
-        return out.replace(/\s+/g, ' ').trim();
-    }
-
-    function collectReadableBlocks() {
-        var blocks = [];
-        var nodes = root.querySelectorAll('h1,h2,h3,h4,h5,h6,p,li,th,td');
-        for (var i = 0; i < nodes.length; i++) {
-            var el = nodes[i];
-            if (el.parentNode && el.parentNode.closest && el.parentNode.closest('pre, .mermaid')) continue;
-
-            var text = directText(el);
-            if (!text) continue;
-            // 保留单字汉字标题/单元格，只跳过单个标点或数字页码
-            if (text.length < 2 && !/[\u4e00-\u9fa5]/.test(text)) continue;
-            blocks.push({ el: el, text: text });
-        }
-        return blocks;
-    }
-
-    function clearHighlight() {
-        if (speech.current && speech.current.classList) speech.current.classList.remove('tts-active');
-        speech.current = null;
-    }
-
-    function stopGuard() {
-        if (speech.guard) {
-            clearInterval(speech.guard);
-            speech.guard = null;
-        }
-    }
-
-    // 只清内部状态、不回报：切换文档或从头再读时用，免得状态栏闪一下「朗读结束」
-    function resetSpeech() {
-        stopGuard();
-        if (speech.delayTimer) {
-            clearTimeout(speech.delayTimer);
-            speech.delayTimer = null;
-        }
-        speech.seq++;
-        if (window.speechSynthesis) {
-            try { window.speechSynthesis.cancel(); } catch (e) { }
-        }
-        clearHighlight();
-        speech.active = false;
-        speech.paused = false;
-        speech.index = 0;
-        speech.offset = 0;
-        speech.parts = [];
-    }
-
-    function stopSpeak() {
-        resetSpeech();
-        post('speakState', 'stopped');
-    }
-
-    // onend 偶尔不回调（语音包坏了、引擎静默丢掉 utterance），没有兜底的话按钮会
-    // 永远停在「朗读中」。每秒问一次引擎还在不在说话，连续 5 秒没动静就当读完了。
-    function startGuard() {
-        stopGuard();
-        var idle = 0;
-        speech.guard = setInterval(function () {
-            if (!speech.active || speech.paused) { idle = 0; return; }
-            if (window.speechSynthesis.speaking || window.speechSynthesis.pending) { idle = 0; return; }
-            if (++idle >= 5) stopSpeak();
-        }, 1000);
-    }
-
-    function speakFrom(index, offset) {
-        if (!window.speechSynthesis) {
-            post('speakState', 'unsupported');
-            return;
-        }
-        if (!speech.parts.length) speech.parts = collectReadableBlocks();
-
-        // 这一段已经读到尾了（或者本来就是空的），顺延到下一段
-        while (index < speech.parts.length && offset >= speech.parts[index].text.length) {
-            index++;
-            offset = 0;
-        }
-        if (index >= speech.parts.length) { stopSpeak(); return; }
-
-        var part = speech.parts[index];
-        var rest = part.text.slice(offset);
-
-        clearHighlight();
-        if (part.el && part.el.classList) {
-            speech.current = part.el;
-            part.el.classList.add('tts-active');
-
-            // 滚到正在读的段落，但不要打断用户自己翻页 —— 只在它离开视口时才动
-            var rect = part.el.getBoundingClientRect();
-            if (rect.top < 0 || rect.bottom > window.innerHeight) {
-                part.el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-            }
-        }
-
-        var seq = speech.seq;
-        var utter = new SpeechSynthesisUtterance(rest);
-        utter.lang = /[\u4e00-\u9fa5]/.test(rest) ? 'zh-CN' : 'en-US';
-        utter.rate = speech.rate;
-
-        // 读到哪个字了，暂停后就从这个位置接着读。有些语音不给 boundary 事件，
-        // 那就退回「整段重读」，总比从头读全文强。
-        utter.onboundary = function (e) {
-            if (seq !== speech.seq || speech.paused) return;
-            if (e && typeof e.charIndex === 'number' && e.charIndex >= 0) {
-                speech.offset = offset + e.charIndex;
-            }
-        };
-        utter.onend = function () {
-            if (seq !== speech.seq) return;                            // 被暂停或停止取消掉的旧语句
-            if (!speech.active || speech.paused) return;
-            speakFrom(index + 1, 0);
-        };
-        utter.onerror = function (e) {
-            if (seq !== speech.seq) return;
-            if (!speech.active || speech.paused) return;
-            var why = e && e.error;
-            if (why === 'canceled' || why === 'interrupted') return;    // 自己取消的，不算错
-            speakFrom(index + 1, 0);                                   // 这句读不出来，跳过去别卡住
-        };
-
-        speech.index = index;
-        speech.offset = offset;
-        speech.active = true;
-        speech.paused = false;
-        try { window.speechSynthesis.speak(utter); } catch (e) { stopSpeak(); return; }
-        startGuard();
-        post('speakState', 'playing');
-    }
-
-    // 划词朗读：只读选中的那段，读完就结束
-    function speakText(text) {
-        if (!window.speechSynthesis) { post('speakState', 'unsupported'); return; }
-        if (!text) return;
-        resetSpeech();
-        speech.parts = [{ el: null, text: text }];
-        speakFrom(0, 0);
-    }
-
-    function handleSpeak(payload) {
-        var action = payload && payload.action ? payload.action : 'play';
-        if (payload && typeof payload.rate === 'number' && payload.rate >= 0.5 && payload.rate <= 2) {
-            speech.rate = payload.rate;
-        }
-
-        if (!window.speechSynthesis) { post('speakState', 'unsupported'); return; }
-
-        if (action === 'stop') { stopSpeak(); return; }
-
-        if (action === 'pause') {
-            if (!speech.active) { post('speakState', 'stopped'); return; }
-            // 先立暂停标记再取消：cancel 之后 offset 就不会再被 boundary 更新了
-            speech.paused = true;
-            speech.seq++;
-            stopGuard();
-            try { window.speechSynthesis.cancel(); } catch (e) { }
-            post('speakState', 'paused');
-            return;
-        }
-
-        if (action === 'resume') {
-            if (!speech.active) { delayedSpeak(0, 0); return; }
-            speech.paused = false;
-            delayedSpeak(speech.index, speech.offset);
-            return;
-        }
-
-        // play：从头读，段落列表重新收集（改过字号、切过主题后位置会变）
-        resetSpeech();
-        delayedSpeak(0, 0);
-    }
-
-    // cancel() 之后马上 speak()，Chromium 有概率把新语句吞掉；隔一个 tick 再开口。
-    function delayedSpeak(index, offset) {
-        if (speech.delayTimer) clearTimeout(speech.delayTimer);
-        var seq = speech.seq;
-        speech.delayTimer = setTimeout(function () {
-            speech.delayTimer = null;
-            if (seq !== speech.seq || speech.paused) return;
-            speakFrom(index, offset);
-        }, 30);
     }
 
     // ───────────────────────── 进度条 + 章节回报 ─────────────────────────
@@ -2197,13 +1153,14 @@
             if (backTopBtn) {
                 backTopBtn.classList.toggle('on', (window.scrollY || 0) > Math.max(480, window.innerHeight * 1.4));
             }
-            hideBubble();   // 选区气泡是 fixed 定位，滚动后必须收掉
-            hideAnnotPop();
+            if (M.extras) M.extras.hideBubble();   // 选区气泡是 fixed 定位，滚动后必须收掉
+            if (M.extras) M.extras.hideAnnotPop();
 
             var anchor = currentAnchor();
             if (anchor !== lastAnchor) {
                 lastAnchor = anchor;
                 post('heading', anchor);
+                highlightMiniToc(anchor);
             }
 
             // 宿主关窗时要用「最后一次读到的位置」同步落盘：前缘节流 + 尾缘补发
@@ -2220,7 +1177,7 @@
                     }, 720);
                 }
             }
-            if (splitMode) syncScrollFromPage();
+            if (splitMode && M.editor) M.editor.syncScrollFromPage();
             ticking = false;
         });
     }
@@ -2252,7 +1209,7 @@
             document.body.setAttribute('data-theme', String(id));
             document.body.setAttribute('data-mode', mode);
         }
-        applyVditorTheme();
+        if (M.editor) M.editor.applyVditorTheme();
 
         // 图表是按主题配色画出来的 SVG，换主题要按 data-src 重画一遍。
         // 注意不能只找 `pre > code`：第一次渲染后代码块已经被换成 div.mermaid 了。
@@ -2316,7 +1273,7 @@
             else if (ratio > 0) top = ratio * max;
             expectedTop = Math.min(top, max);
             window.scrollTo(0, expectedTop);
-            if (editing) syncScrollFromPage();
+            if (splitMode && M.editor && M.editor.syncScrollFromPage) M.editor.syncScrollFromPage();
         };
 
         apply();
@@ -2377,12 +1334,7 @@
         document.body.classList.toggle('zen', enabled);
     }
 
-    // ───────────────────────── 专注段落 ─────────────────────────
-
-    function setFocusReading(on) {
-        var enabled = on === true || on === 1 || on === '1' || on === 'true';
-        document.body.classList.toggle('focus-reading', enabled && !splitMode && !irMode);
-    }
+    // ───────────────────────── 单壳页复用（热切文档不重新 Navigate） ─────────────────────────
 
     // 反向链接固定追加在正文末尾；重渲染/换文档时由新页面自然替换。
     function applyBacklinks(html) {
@@ -2396,328 +1348,15 @@
         if (section) root.appendChild(section);
     }
 
-    // ───────────────────────── 自动滚动 ─────────────────────────
-
-    var autoScrollSpeed = 0;
-    var autoScrollRaf = 0;
-    var autoScrollLast = 0;
-
-    function stopAutoScroll(notify) {
-        autoScrollSpeed = 0;
-        if (autoScrollRaf) {
-            try { cancelAnimationFrame(autoScrollRaf); } catch (e) { }
-        }
-        autoScrollRaf = 0;
-        autoScrollLast = 0;
-        document.body.classList.remove('auto-scrolling');
-        if (notify) post('autoScrollEnded', 'stopped');
-    }
-
-    function autoScrollTick(ts) {
-        if (!autoScrollSpeed) return;
-        if (!autoScrollLast) autoScrollLast = ts;
-        var dt = Math.min(80, Math.max(0, ts - autoScrollLast));
-        autoScrollLast = ts;
-
-        var maxY = Math.max(0, (document.documentElement.scrollHeight || 0) - window.innerHeight);
-        var next = (window.scrollY || 0) + autoScrollSpeed * 28 * dt / 1000;
-        if (next >= maxY - 1) {
-            window.scrollTo(0, maxY);
-            stopAutoScroll(true);
-            return;
-        }
-        window.scrollTo(0, next);
-        autoScrollRaf = requestAnimationFrame(autoScrollTick);
-    }
-
-    function setAutoScroll(speed) {
-        var value = parseInt(speed, 10);
-        if (!isFinite(value) || value < 0 || value > 3) value = 0;
-
-        if (autoScrollRaf) {
-            try { cancelAnimationFrame(autoScrollRaf); } catch (e) { }
-        }
-        autoScrollRaf = 0;
-        autoScrollLast = 0;
-        autoScrollSpeed = value;
-        document.body.classList.toggle('auto-scrolling', value > 0);
-        if (value > 0) autoScrollRaf = requestAnimationFrame(autoScrollTick);
-        post('autoScrollState', String(value));
-    }
-
-    // 用户自己滚动/按键时立即让位，不要和读者的手抢滚动条。
-    window.addEventListener('wheel', function () {
-        if (autoScrollSpeed > 0) stopAutoScroll(true);
-    }, { passive: true });
-    window.addEventListener('touchstart', function () {
-        if (autoScrollSpeed > 0) stopAutoScroll(true);
-    }, { passive: true });
-    window.addEventListener('keydown', function (e) {
-        if (autoScrollSpeed > 0 && e.key !== 'F11') stopAutoScroll(true);
-    }, true);
-
-    // ───────────────────────── 幻灯片演示 ─────────────────────────
-
-    var slideshowEl = null;
-    var slideshowStage = null;
-    var slideshowCounter = null;
-    var slideshowGroups = [];
-    var slideIndex = 0;
-    var slideshowOpen = false;
-
-    function splitSlideNodes() {
-        var children = Array.prototype.slice.call(root.children);
-        var explicit = false;
-        for (var i = 0; i < children.length; i++) {
-            if (children[i].tagName === 'HR') { explicit = true; break; }
-        }
-
-        var groups = [];
-        var current = [];
-        function flush() {
-            if (current.length > 0) {
-                var hasContent = false;
-                for (var k = 0; k < current.length; k++) {
-                    var el = current[k];
-                    if (el.tagName === 'HR') continue;
-                    if ((el.textContent || '').trim().length > 0 ||
-                        (el.querySelector && el.querySelector('img, table, pre, svg'))) {
-                        hasContent = true;
-                        break;
-                    }
-                }
-                if (hasContent) groups.push(current);
-            }
-            current = [];
-        }
-
-        for (var n = 0; n < children.length; n++) {
-            var node = children[n];
-            if (explicit && node.tagName === 'HR') { flush(); continue; }
-            if (!explicit && /^H[12]$/.test(node.tagName) && current.length > 0) flush();
-            current.push(node);
-        }
-        flush();
-        return groups;
-    }
-
-    function renderSlide() {
-        if (!slideshowStage) return;
-        slideshowStage.innerHTML = '';
-        var group = slideshowGroups[slideIndex] || [];
-        for (var i = 0; i < group.length; i++) {
-            slideshowStage.appendChild(group[i].cloneNode(true));
-        }
-        if (slideshowCounter) {
-            slideshowCounter.textContent = (slideIndex + 1) + ' / ' + slideshowGroups.length;
-        }
-    }
-
-    function nextSlide() {
-        if (!slideshowOpen || slideIndex >= slideshowGroups.length - 1) return;
-        slideIndex++;
-        renderSlide();
-    }
-
-    function prevSlide() {
-        if (!slideshowOpen || slideIndex <= 0) return;
-        slideIndex--;
-        renderSlide();
-    }
-
-    function closeSlideshow(silent) {
-        if (!slideshowOpen) return;
-        slideshowOpen = false;
-        document.body.classList.remove('slideshow-open');
-        if (slideshowEl && slideshowEl.parentNode) slideshowEl.parentNode.removeChild(slideshowEl);
-        slideshowEl = null;
-        slideshowStage = null;
-        slideshowCounter = null;
-        slideshowGroups = [];
-        if (!silent) post('slideshowClosed', '');
-    }
-
-    function startSlideshow() {
-        if (slideshowOpen) return;
-        var groups = splitSlideNodes();
-        if (groups.length === 0) {
-            post('notice', '当前文档没有可放映的内容');
-            post('slideshowClosed', '');
-            return;
-        }
-
-        slideshowGroups = groups;
-        slideIndex = 0;
-        slideshowEl = document.createElement('div');
-        slideshowEl.id = 'slideshow';
-        slideshowEl.className = 'mdv-no-export';
-        slideshowEl.innerHTML =
-            '<div class="slideshow-stage"></div>' +
-            '<div class="slideshow-bar">' +
-            '<button type="button" class="slideshow-prev" aria-label="上一页">‹</button>' +
-            '<span class="slideshow-count"></span>' +
-            '<button type="button" class="slideshow-next" aria-label="下一页">›</button>' +
-            '<button type="button" class="slideshow-close">退出 Esc</button>' +
-            '</div>';
-        slideshowStage = slideshowEl.querySelector('.slideshow-stage');
-        slideshowCounter = slideshowEl.querySelector('.slideshow-count');
-        slideshowEl.querySelector('.slideshow-prev').addEventListener('click', prevSlide);
-        slideshowEl.querySelector('.slideshow-next').addEventListener('click', nextSlide);
-        slideshowEl.querySelector('.slideshow-close').addEventListener('click', closeSlideshow);
-        document.body.appendChild(slideshowEl);
-        slideshowOpen = true;
-        document.body.classList.add('slideshow-open');
-        renderSlide();
-        post('slideshowState', 'open');
-    }
-
-    function handleSlideshowKey(e) {
-        if (!slideshowOpen) return false;
-        var key = e.key;
-        if (key === 'Escape') { closeSlideshow(); e.preventDefault(); return true; }
-        if (key === 'ArrowRight' || key === ' ' || key === 'PageDown') { nextSlide(); e.preventDefault(); return true; }
-        if (key === 'ArrowLeft' || key === 'PageUp') { prevSlide(); e.preventDefault(); return true; }
-        if (key === 'Home') { slideIndex = 0; renderSlide(); e.preventDefault(); return true; }
-        if (key === 'End') { slideIndex = slideshowGroups.length - 1; renderSlide(); e.preventDefault(); return true; }
-        return true; // 放映期间吞掉其它快捷键，避免误触
-    }
-
-    // ───────────────────────── 跳转到行（Ctrl+G） ─────────────────────────
-
-    var gotoPanel = null;
-    var gotoInput = null;
-    var gotoTotalLines = 0;
-
-    function makeGotoPanel() {
-        if (exporting || gotoPanel) return;
-        gotoPanel = document.createElement('div');
-        gotoPanel.id = 'goto-panel';
-        gotoPanel.hidden = true;
-        gotoPanel.innerHTML =
-            '<label for="goto-input">跳转到行</label>' +
-            '<input id="goto-input" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="行号">' +
-            '<button type="button" class="primary" id="goto-go">跳转</button>' +
-            '<button type="button" id="goto-cancel">取消</button>';
-        gotoInput = gotoPanel.querySelector('#goto-input');
-        gotoPanel.querySelector('#goto-go').addEventListener('click', function () {
-            jumpToLine(gotoInput.value);
-        });
-        gotoPanel.querySelector('#goto-cancel').addEventListener('click', closeGotoPanel);
-        gotoInput.addEventListener('keydown', function (e) {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                e.stopPropagation();
-                jumpToLine(gotoInput.value);
-            } else if (e.key === 'Escape') {
-                e.preventDefault();
-                e.stopPropagation();
-                closeGotoPanel();
-            }
-        });
-        document.addEventListener('mousedown', function (e) {
-            if (gotoPanel && !gotoPanel.hidden && !gotoPanel.contains(e.target)) closeGotoPanel();
-        });
-        document.body.appendChild(gotoPanel);
-    }
-
-    function openGotoPanel(payload) {
-        if (exporting) return;
-        makeGotoPanel();
-        if (!gotoPanel) return;
-
-        var total = payload && typeof payload === 'object'
-            ? parseInt(payload.totalLines, 10)
-            : NaN;
-        gotoTotalLines = isFinite(total) && total > 0 ? total : 0;
-
-        var line = 1;
-        if (sourceBox) {
-            var pos = sourceBox.selectionStart || 0;
-            line = 1;
-            for (var i = 0; i < pos && i < sourceBox.value.length; i++) {
-                if (sourceBox.value.charCodeAt(i) === 10) line++;
-            }
-        }
-        gotoPanel.hidden = false;
-        gotoInput.value = String(line);
-        setTimeout(function () {
-            try { gotoInput.focus(); gotoInput.select(); } catch (e) { }
-        }, 0);
-    }
-
-    function closeGotoPanel() {
-        if (gotoPanel) gotoPanel.hidden = true;
-    }
-
-    // 阅读态：找源码行号不大于目标行的最后一个块，滚过去并闪一下。
-    function scrollPreviewToLine(oneBasedLine) {
-        var targetLine = Math.max(0, oneBasedLine - 1);
-        var nodes = root.querySelectorAll('[data-source-line]');
-        var best = null;
-        var bestLine = -1;
-        for (var i = 0; i < nodes.length; i++) {
-            var line = parseInt(nodes[i].getAttribute('data-source-line'), 10);
-            if (!isFinite(line) || line > targetLine) continue;
-            if (line >= bestLine) { best = nodes[i]; bestLine = line; }
-        }
-        if (!best) return false;
-
-        var top = best.getBoundingClientRect().top + (window.scrollY || 0) - 24;
-        window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
-        best.classList.remove('mdv-goto-flash');
-        void best.offsetWidth;
-        best.classList.add('mdv-goto-flash');
-        setTimeout(function () { best.classList.remove('mdv-goto-flash'); }, 1200);
-        return true;
-    }
-
-    function jumpToLine(raw) {
-        var line = parseInt(String(raw == null ? '' : raw).replace(/[^0-9]/g, ''), 10);
-        if (!isFinite(line) || line < 1) {
-            post('notice', '请输入有效的行号');
-            return;
-        }
-
-        if (splitMode && sourceBox) {
-            var text = sourceBox.value || '';
-            var current = 1;
-            var pos = 0;
-            for (var i = 0; i < text.length && current < line; i++) {
-                if (text.charCodeAt(i) === 10) { current++; pos = i + 1; }
-            }
-            if (current < line) pos = text.length;
-            try {
-                sourceBox.focus();
-                sourceBox.setSelectionRange(pos, pos);
-            } catch (e) { }
-            var lineHeight = parseFloat(window.getComputedStyle(sourceBox).lineHeight) || 21;
-            sourceBox.scrollTop = Math.max(0, (line - 1) * lineHeight - sourceBox.clientHeight / 3);
-            scrollPreviewToLine(line);
-        } else if (!scrollPreviewToLine(line)) {
-            // 阅读态没有 data-source-line：按总行数把目标行折算成滚动比例，仍可大致直达。
-            if (gotoTotalLines > 1) {
-                var ratio = Math.max(0, Math.min(1, (line - 1) / (gotoTotalLines - 1)));
-                var maxY = Math.max(0, (document.documentElement.scrollHeight || 0) - window.innerHeight);
-                window.scrollTo({ top: ratio * maxY, behavior: 'smooth' });
-            } else {
-                post('notice', '当前模式没有行号锚点：请切到分屏编辑后再跳转');
-            }
-        }
-
-        closeGotoPanel();
-    }
-
-    // ───────────────────────── 单壳页复用（热切文档不重新 Navigate） ─────────────────────────
-
     function resetTransientDocState() {
         docGen++;
         cancelRestore();
-        stopAutoScroll(false);
-        closeSlideshow(true);
-        resetSpeech();
-        hideBubble();
-        hideAnnotPop();
-        closeGotoPanel();
+        if (M.extras) M.extras.stopAutoScroll(false);
+        if (M.extras) M.extras.closeSlideshow(true);
+        if (M.extras) M.extras.resetSpeech();
+        if (M.extras) M.extras.hideBubble();
+        if (M.extras) M.extras.hideAnnotPop();
+        if (M.extras) M.extras.closeGotoPanel();
         if (lightboxApi && lightboxApi.isOpen()) lightboxApi.close();
         if (ratioFlushTimer) {
             clearTimeout(ratioFlushTimer);
@@ -2729,8 +1368,7 @@
         lastRatioValue = -1;
         lastRatioPost = 0;
         readySent = false;
-        annotations = [];
-        annotationsForVditor = [];
+        if (M.extras) M.extras.clearAnnotationsState(); if (M.editor) M.editor.setAnnotationsForVditor([]);
         var oldBacklinks = document.getElementById('wiki-backlinks');
         if (oldBacklinks && oldBacklinks.parentNode) oldBacklinks.parentNode.removeChild(oldBacklinks);
     }
@@ -2743,6 +1381,90 @@
         if (barFill) barFill.style.width = '0%';
         if (bar) bar.classList.remove('on');
         if (backTopBtn) backTopBtn.classList.remove('on');
+        refreshMiniToc();
+    }
+
+    // ───────────────────────── 右侧悬浮迷你大纲 ─────────────────────────
+
+    var miniTocSidebarVisible = true;
+    var miniTocEnabled = true;
+
+    function ensureMiniTocEl() {
+        var el = document.getElementById('mini-toc');
+        if (!el && !exporting && !editing && document.body) {
+            el = document.createElement('aside');
+            el.id = 'mini-toc';
+            el.setAttribute('aria-label', '迷你大纲');
+            el.className = 'mini-toc-hidden';
+            document.body.appendChild(el);
+        }
+        return el;
+    }
+
+    function updateMiniTocVisibility() {
+        var el = document.getElementById('mini-toc');
+        if (!el) return;
+        var count = el.getAttribute('data-count') ? parseInt(el.getAttribute('data-count'), 10) : 0;
+        var show = !exporting && !editing && !miniTocSidebarVisible && miniTocEnabled && count >= 2;
+        el.classList.toggle('mini-toc-hidden', !show);
+    }
+
+    function refreshMiniToc() {
+        var el = ensureMiniTocEl();
+        if (!el) return;
+        if (exporting || editing) {
+            el.innerHTML = '';
+            el.setAttribute('data-count', '0');
+            el.classList.add('mini-toc-hidden');
+            return;
+        }
+        var headings = root ? root.querySelectorAll('h1[id], h2[id], h3[id], h4[id]') : [];
+        el.setAttribute('data-count', String(headings.length));
+        if (headings.length < 2) {
+            el.innerHTML = '';
+            el.classList.add('mini-toc-hidden');
+            return;
+        }
+
+        var ticksHtml = ['<div class="mini-toc-ticks">'];
+        var panelHtml = ['<div class="mini-toc-panel" role="navigation" aria-label="快速大纲">'];
+        for (var i = 0; i < headings.length && i < 80; i++) {
+            var h = headings[i];
+            var id = h.id || '';
+            if (!id) continue;
+            var tag = (h.tagName || 'H2').toUpperCase();
+            var cls = tag === 'H1' ? 'l1' : (tag === 'H2' ? 'l2' : 'l3');
+            var label = (h.textContent || '').replace(/^\s*#\s*/, '').replace(/\s*#\s*$/, '').trim();
+            ticksHtml.push('<span class="mini-toc-tick ' + cls + '" data-target="' + escapeHtml(id) + '" title="' + escapeHtml(label) + '"></span>');
+            panelHtml.push('<button type="button" class="mini-toc-item ' + cls + '" data-target="' + escapeHtml(id) + '">' + escapeHtml(label) + '</button>');
+        }
+        ticksHtml.push('</div>');
+        panelHtml.push('</div>');
+        el.innerHTML = ticksHtml.join('') + panelHtml.join('');
+
+        if (!el.getAttribute('data-bound')) {
+            el.setAttribute('data-bound', '1');
+            el.addEventListener('click', function (ev) {
+                var btn = ev.target && ev.target.closest ? ev.target.closest('[data-target]') : null;
+                if (!btn) return;
+                var targetId = btn.getAttribute('data-target');
+                if (targetId) scrollToAnchor(targetId, true);
+            });
+        }
+
+        updateMiniTocVisibility();
+        highlightMiniToc(lastAnchor || currentAnchor());
+    }
+
+    function highlightMiniToc(anchorId) {
+        var el = document.getElementById('mini-toc');
+        if (!el || el.classList.contains('mini-toc-hidden')) return;
+        var norm = anchorId || '';
+        var nodes = el.querySelectorAll('[data-target]');
+        for (var i = 0; i < nodes.length; i++) {
+            var match = norm && nodes[i].getAttribute('data-target') === norm;
+            nodes[i].classList.toggle('active', !!match);
+        }
     }
 
     function swapDocument(payload) {
@@ -2809,6 +1531,8 @@
         wrapTables();
         markFailedImages();
         setupLightbox();
+        updateLongDocOptimization();
+        refreshMiniToc();
         onScroll();
 
         if (pending.length > 0) {
@@ -2878,40 +1602,114 @@
             } else if (msg.kind === 'zen') {
                 setZen(payload);
             } else if (msg.kind === 'focusReading') {
-                setFocusReading(payload);
+                dispatchExtras('focusReading', payload);
             } else if (msg.kind === 'autoScroll') {
-                setAutoScroll(payload);
+                dispatchExtras('autoScroll', payload);
             } else if (msg.kind === 'slideshow') {
-                if (String(payload || '') === 'stop') closeSlideshow();
-                else startSlideshow();
+                dispatchExtras('slideshow', payload);
             } else if (msg.kind === 'setSourceText') {
-                setSourceText(payload);
+                if (M.editor) M.editor.setSourceText(payload);
             } else if (msg.kind === 'gotoLine') {
-                openGotoPanel(payload);
+                dispatchExtras('gotoLine', payload);
             } else if (msg.kind === 'backlinks') {
                 applyBacklinks(payload);
             } else if (msg.kind === 'annotations') {
-                annotationsForVditor = payload || [];
-                // 编辑态（IR）不向 contenteditable 注入 <mark>，防止打断输入与污染源码
-                if (!irMode) applyAnnotations(annotationsForVditor);
+                if (M.editor) M.editor.setAnnotationsForVditor(payload || []); if (!irMode) dispatchExtras('annotations', payload || []);
             } else if (msg.kind === 'speak') {
-                handleSpeak(payload);
+                dispatchExtras('speak', payload);
             } else if (msg.kind === 'scrollY') {
                 window.scrollTo({ top: Number(payload) || 0, behavior: 'auto' });
             } else if (msg.kind === 'insertText') {
-                insertAtCursor(payload);
+                if (M.editor) M.editor.insertAtCursor(payload);
             } else if (msg.kind === 'replaceAssetLinks') {
-                replaceAssetLinksInEditor(payload);
+                if (M.editor) M.editor.replaceAssetLinksInEditor(payload);
             } else if (msg.kind === 'previewHtml') {
-                applyPreviewHtml(payload);
+                if (M.editor) M.editor.applyPreviewHtml(payload);
             } else if (msg.kind === 'splitRatio') {
                 var text = String(payload || '');
                 var ratio = text.indexOf('%') >= 0 ? parseFloat(text) / 100 : Number(text);
                 if (isFinite(ratio) && ratio >= 0.2 && ratio <= 0.8) {
                     document.body.style.setProperty('--split-ratio', (ratio * 100).toFixed(2) + '%');
                 }
+            } else if (msg.kind === 'sidebarState') {
+                var st = payload || {};
+                if (typeof st === 'string') {
+                    try { st = JSON.parse(st) || {}; } catch (err) { st = {}; }
+                }
+                if (typeof st.visible === 'boolean') miniTocSidebarVisible = st.visible;
+                if (typeof st.miniTocEnabled === 'boolean') miniTocEnabled = st.miniTocEnabled;
+                updateMiniTocVisibility();
+                highlightMiniToc(lastAnchor || currentAnchor());
+            } else if (msg.kind === 'highlightChangedLines') {
+                highlightChangedBlocks(payload);
+            } else if (msg.kind === 'scrollToChangedBlock') {
+                scrollToFirstChangedBlock();
+            } else if (msg.kind === 'findActive') {
+                var on = payload === true || payload === 1 || payload === '1' || payload === 'true';
+                if (document.body) document.body.classList.toggle('find-active', on);
             }
         });
+    }
+
+    // ───────────────────────── P1-3 外部修改变更段落高亮 ─────────────────────────
+    var lastChangedTarget = null;
+    var changedClearTimer = null;
+    var changedFadeTimer = null;
+
+    function highlightChangedBlocks(ranges) {
+        if (!root || !Array.isArray(ranges) || ranges.length === 0) return;
+        var blocks = root.querySelectorAll('[data-source-line]');
+        if (!blocks || blocks.length === 0) return;
+
+        var old = root.querySelectorAll('.md-changed-block');
+        for (var c = 0; c < old.length; c++) {
+            old[c].classList.remove('md-changed-block', 'md-changed-fading');
+        }
+        clearTimeout(changedClearTimer);
+        clearTimeout(changedFadeTimer);
+        lastChangedTarget = null;
+
+        var lineStarts = [];
+        for (var i = 0; i < blocks.length; i++) {
+            var ln = parseInt(blocks[i].getAttribute('data-source-line'), 10);
+            lineStarts.push(isFinite(ln) ? ln : -1);
+        }
+
+        var matched = [];
+        for (var b = 0; b < blocks.length; b++) {
+            var start = lineStarts[b];
+            if (start < 0) continue;
+            var end = (b + 1 < lineStarts.length && lineStarts[b + 1] > start) ? (lineStarts[b + 1] - 1) : (start + 10000);
+            for (var r = 0; r < ranges.length; r++) {
+                var rg = ranges[r];
+                var rs = Number(rg.StartLine != null ? rg.StartLine : rg.startLine);
+                var re = Number(rg.EndLine != null ? rg.EndLine : rg.endLine);
+                if (!isFinite(rs) || !isFinite(re)) continue;
+                if (rs <= end && re >= start) {
+                    matched.push(blocks[b]);
+                    break;
+                }
+            }
+        }
+
+        for (var m = 0; m < matched.length; m++) {
+            matched[m].classList.add('md-changed-block');
+        }
+        if (matched.length > 0) lastChangedTarget = matched[0];
+
+        changedClearTimer = setTimeout(function () {
+            for (var k = 0; k < matched.length; k++) matched[k].classList.add('md-changed-fading');
+            changedFadeTimer = setTimeout(function () {
+                for (var k = 0; k < matched.length; k++) matched[k].classList.remove('md-changed-block', 'md-changed-fading');
+            }, 850);
+        }, 3000);
+    }
+
+    function scrollToFirstChangedBlock() {
+        var el = lastChangedTarget || (root && root.querySelector('.md-changed-block'));
+        if (el && typeof el.scrollIntoView === 'function') {
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
     }
 
     // 宿主通过 ExecuteScriptAsync 调这里
@@ -2926,17 +1724,25 @@
         },
         // 编辑态：IR 模式保存/切换前实时从 Vditor 读取最新源码，不丢最后 120ms 防抖内的输入
         getSource: function () {
-            if (vditor && vditorReady && typeof vditor.getValue === 'function') {
-                try {
-                    var fresh = vditor.getValue();
-                    if (fresh !== null && fresh !== undefined) {
-                        lastVditorSource = fresh;
-                        if (sourceBox) sourceBox.value = fresh;
-                        return fresh;
-                    }
-                } catch (e) { }
-            }
+            if (M.editor && M.editor.getSource) return M.editor.getSource();
             return sourceBox ? sourceBox.value : '';
+        },
+        getSelectionContext: function () {
+            var sel = window.getSelection ? window.getSelection() : null;
+            var text = sel ? String(sel.toString() || '').trim() : '';
+            var heading = '';
+            if (sel && sel.rangeCount > 0 && root) {
+                var node = sel.getRangeAt(0).startContainer;
+                var el = node && node.nodeType === 1 ? node : (node ? node.parentNode : null);
+                var headings = root.querySelectorAll('h1, h2, h3, h4');
+                for (var i = headings.length - 1; i >= 0; i--) {
+                    if (el && (headings[i].compareDocumentPosition(el) & 4)) {
+                        heading = (headings[i].textContent || '').replace(/^\s*#\s*/, '').replace(/\s*#\s*$/, '').trim();
+                        break;
+                    }
+                }
+            }
+            return JSON.stringify({ text: text, heading: heading });
         },
         // 复制为富文本（带内联核心排版样式），可直接贴到 Word / 飞书 / 邮件 / 公众号
         copyRichHtml: function () {
@@ -2996,14 +1802,16 @@
             }
 
             var junk = clone.querySelectorAll(
-                'script, link[rel="stylesheet"], .bubble, .annot-pop, #readbar, #back-top, #goto-panel, #slideshow, #wiki-backlinks, .heading-anchor, .code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .lightbox, .source-pane, #split-grip, .ir-tip, #source.ir-source, #source.ir-fallback-source');
+                'script, link[rel="stylesheet"], .bubble, .annot-pop, #readbar, #back-top, #goto-panel, #mini-toc, #slash-menu, #slideshow, #wiki-backlinks, .heading-anchor, .code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .lightbox, .source-pane, #split-grip, .ir-tip, #source.ir-source, #source.ir-fallback-source');
             for (var i = 0; i < junk.length; i++) {
                 if (junk[i].parentNode) junk[i].parentNode.removeChild(junk[i]);
             }
 
-            // 清理朗读态高亮与只在交互环境里有效的鼠标样式/提示
+            // 清理朗读态高亮、外部变更闪亮与只在交互环境里有效的鼠标样式/提示
             var ttsNodes = clone.querySelectorAll('.tts-active');
             for (var t = 0; t < ttsNodes.length; t++) ttsNodes[t].classList.remove('tts-active');
+            var changedNodes = clone.querySelectorAll('.md-changed-block');
+            for (var ch = 0; ch < changedNodes.length; ch++) changedNodes[ch].classList.remove('md-changed-block', 'md-changed-fading');
             var zoomables = clone.querySelectorAll('img.zoomable');
             for (var z = 0; z < zoomables.length; z++) zoomables[z].classList.remove('zoomable');
             var sortables = clone.querySelectorAll('th.sortable');
@@ -3075,8 +1883,8 @@
         var key = e.key;
 
         // IR 编辑里 Ctrl+Enter 留给编辑器；Esc 在灯箱或无干扰开启时仍允许退出
-        if (vditor && key === 'Enter' && ctrl && !alt) return null;
-        if (vditor && key === 'Escape') {
+        if (hasVditor() && key === 'Enter' && ctrl && !alt) return null;
+        if (hasVditor() && key === 'Escape') {
             var lbOpen = lightboxApi && lightboxApi.isOpen();
             var zenOn = document.body && document.body.classList.contains('zen');
             if (!lbOpen && !zenOn) return null;
@@ -3093,6 +1901,7 @@
             if (shift && (key === 's' || key === 'S')) return 'exportPng';
             if (shift && (key === 'm' || key === 'M')) return 'mode';
             if (shift && (key === 'c' || key === 'C')) return 'copyRich';
+            if (shift && editing && (key === 'v' || key === 'V')) return 'pastePlain';
             if (shift && key === 'Tab') return 'prevTab';
 
             if (!shift && key === 'Tab') return 'nextTab';
@@ -3106,7 +1915,7 @@
             if (!shift && (key === 'h' || key === 'H')) return 'findReplace';
             if (!shift && (key === 'g' || key === 'G')) return 'gotoLine';
             if (!shift && (key === 'p' || key === 'P')) return 'exportPdf';
-            if (!shift && !vditor && (key === 'e' || key === 'E')) return 'recent';
+            if (!shift && !hasVditor() && (key === 'e' || key === 'E')) return 'recent';
             if (key === ',' || key === '，') return 'settings';
             if (!shift && (key === 't' || key === 'T')) return 'toc';
             if (key === '=' || key === '+') return 'fontUp';
@@ -3125,7 +1934,7 @@
     }
 
     function forwardShortcut(e) {
-        if (handleSlideshowKey(e)) return;
+        if (M.extras && M.extras.handleSlideshowKey(e)) return;
         var action = shortcutAction(e);
         if (!action) return;
         if (action !== 'escape') e.preventDefault();
@@ -3292,7 +2101,7 @@
             makeBackTop();
         }
         listenHost();
-        bindSourceInput(false);
+        if (M.editor) M.editor.bindSourceInput(false);
 
         var body = document.body;
         var hasVendor = !!vendorBaseUrl();
@@ -3301,6 +2110,7 @@
         var lazyHljs = hasVendor && !window.hljs && body && body.getAttribute('data-need-hljs') === '1';
         var pending = [];
 
+        if (M.editor) M.editor.stampInitialHashes();
         if (!lazyMath) renderMath();
         setupCodeBlocks();
         setupHeadingAnchors();
@@ -3313,7 +2123,9 @@
         wrapTables();
         markFailedImages();
         setupLightbox();
-        initIr();
+        updateLongDocOptimization();
+        refreshMiniToc();
+        if (M.editor) M.editor.initIr();
         perfReport.init = perfNow();
         post('perf', 'init');
 
@@ -3321,15 +2133,16 @@
         if (!exporting) {
             window.addEventListener('mouseup', function (e) {
                 if (irMode) return;
-                if (bubble && bubble.contains(e.target)) return;
-                if (annotPop && annotPop.contains(e.target)) return;
+                if (M.extras && M.extras.bubbleContains(e.target)) return;
+                if (M.extras && M.extras.annotPopContains(e.target)) return;
                 setTimeout(function () {
-                    var info = selectionInfo();
+                    if (!M.extras) { loadExtrasScript(); return; }
+                    var info = M.extras.selectionInfo();
                     if (info) {
-                        hideAnnotPop();
-                        showBubble(info.rect);
+                        M.extras.hideAnnotPop();
+                        M.extras.showBubble(info.rect);
                     } else {
-                        hideBubble();
+                        M.extras.hideBubble();
                     }
                 }, 10);
             });
@@ -3339,6 +2152,15 @@
                     e.preventDefault();
                     e.stopPropagation();
                     post('openWiki', wikiLink.getAttribute('data-wiki') || '');
+                    return;
+                }
+
+                var fmTag = e.target && e.target.closest ? e.target.closest('.fm-tag') : null;
+                if (fmTag) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    var tagText = (fmTag.textContent || '').trim();
+                    if (tagText) post('filterTag', tagText);
                     return;
                 }
 
@@ -3356,29 +2178,29 @@
                 var mark = e.target && e.target.closest ? e.target.closest('mark.annot') : null;
                 if (mark) {
                     e.stopPropagation();
-                    hideBubble();
-                    showAnnotPop(mark);
+                    if (M.extras) M.extras.hideBubble();
+                    if (M.extras) M.extras.showAnnotPop(mark);
                 }
             });
             window.addEventListener('keydown', function (e) {
                 if (e.key === 'Escape') {
-                    hideBubble();
-                    hideAnnotPop();
+                    if (M.extras) M.extras.hideBubble();
+                    if (M.extras) M.extras.hideAnnotPop();
                     if (window.__mdviewerLightboxClose) window.__mdviewerLightboxClose();
                 }
             });
             document.addEventListener('keydown', forwardShortcut, true);
             window.addEventListener('wheel', forwardWheel, { passive: false });
             document.addEventListener('mousedown', function (e) {
-                if (bubble && !bubble.contains(e.target)) hideBubble();
-                if (annotPop && !annotPop.contains(e.target) && !(e.target && e.target.closest && e.target.closest('mark.annot'))) hideAnnotPop();
+                if (!M.extras) return;
+                if (!M.extras.bubbleContains(e.target)) M.extras.hideBubble();
+                if (!M.extras.annotPopContains(e.target) && !(e.target && e.target.closest && e.target.closest('mark.annot'))) {
+                    M.extras.hideAnnotPop();
+                }
             });
             window.addEventListener('pagehide', function () {
-                resetSpeech();
-                if (vditorObserver) {
-                    try { vditorObserver.disconnect(); } catch (e) { }
-                    vditorObserver = null;
-                }
+                if (M.extras) M.extras.resetSpeech();
+                if (M.editor) M.editor.disconnectVditor();
             });
         }
 
@@ -3399,6 +2221,9 @@
 
         // 首帧尽快切显 WebView2，不等待 1MB~2.5MB 的语法高亮或 Mermaid 脚本加载完成
         if (!irMode) scheduleFirstPaint();
+        if (!exporting && !editing && !M.extras) {
+            setTimeout(loadExtrasScript, 60);
+        }
 
         if (lazyMath) {
             pending.push(

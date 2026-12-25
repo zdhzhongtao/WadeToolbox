@@ -182,6 +182,7 @@ namespace MdViewer
 
         private void Window_Deactivated(object sender, EventArgs e)
         {
+            _compactAltPending = false;
             SyncWindowBorderVisual(false);
         }
 

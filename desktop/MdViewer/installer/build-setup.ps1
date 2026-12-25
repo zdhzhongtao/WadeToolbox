@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+﻿#Requires -Version 7.0
 <#
 .SYNOPSIS
     一键构建 MdViewer Windows 安装包（Inno Setup），可选立即静默重新安装并关联 .md / .epub。
@@ -22,6 +22,7 @@ $installerDir = $PSScriptRoot
 $mdViewerDir  = Split-Path -Parent $installerDir
 $repoRoot     = Split-Path -Parent (Split-Path -Parent $mdViewerDir)
 $project      = Join-Path $mdViewerDir 'MdViewer.csproj'
+$cliProject   = Join-Path $mdViewerDir 'MdViewer.Cli\MdViewer.Cli.csproj'
 $issFile      = Join-Path $installerDir 'MdViewer.iss'
 $distDir      = Join-Path $repoRoot 'dist'
 
@@ -78,8 +79,30 @@ try {
         throw "dotnet publish 失败（退出码 $LASTEXITCODE）"
     }
 
+    if (Test-Path $cliProject) {
+        $cliPubArgs = @(
+            'publish', $cliProject, '-c', 'Release', '-r', 'win-x64',
+            '-p:PublishReadyToRun=true',
+            '-p:PublishSingleFile=false',
+            '-p:DebugType=none',
+            '--nologo', '-v', 'q',
+            '-o', $stage
+        )
+        if ($Portable) { $cliPubArgs += '--self-contained', 'true' }
+        else { $cliPubArgs += '--self-contained', 'false' }
+
+        Write-Host "  [1b/3] dotnet publish MdViewer.Cli ($kind)…" -ForegroundColor Gray
+        $cliOut = & dotnet @cliPubArgs 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            $cliOut | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
+            throw "dotnet publish MdViewer.Cli 失败（退出码 $LASTEXITCODE）"
+        }
+    }
+
     $notice = Join-Path $mdViewerDir 'THIRD-PARTY-NOTICES.md'
     if (Test-Path $notice) { Copy-Item $notice $stage -Force }
+    $agentSkill = Join-Path $mdViewerDir 'AGENT-SKILL.md'
+    if (Test-Path $agentSkill) { Copy-Item $agentSkill $stage -Force }
 
     # 2. 用 Inno Setup 编译安装程序
     Write-Host "  [2/3] ISCC 编译安装包…" -ForegroundColor Gray

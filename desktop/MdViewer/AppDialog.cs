@@ -426,5 +426,203 @@ namespace MdViewer
             dlg.ShowDialog();
             return dlg.Outcome;
         }
+
+        /// <summary>
+        /// 轻量主题化单行输入弹窗（新建文档/文件夹、重命名用）。
+        /// 支持 Enter 确认、Esc 取消；selectStemOnly=true 时默认只选中不含扩展名的文件名主体。
+        /// 取消时返回 null。
+        /// </summary>
+        public static string Prompt(
+            Window owner,
+            string title,
+            string prompt,
+            string initialValue = "",
+            bool selectStemOnly = false,
+            string confirmText = "确定",
+            string cancelText = "取消")
+        {
+            var win = new Window
+            {
+                Title = title ?? "输入",
+                Width = 430,
+                MinWidth = 360,
+                MaxWidth = 480,
+                SizeToContent = SizeToContent.Height,
+                WindowStyle = WindowStyle.None,
+                ResizeMode = ResizeMode.NoResize,
+                ShowInTaskbar = false
+            };
+            win.SetResourceReference(BackgroundProperty, "ThemeCardBg");
+
+            Window resolvedOwner = ResolveOwner(owner);
+            if (resolvedOwner != null)
+            {
+                win.Owner = resolvedOwner;
+                win.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            }
+            else
+            {
+                win.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            }
+
+            WindowChrome.SetWindowChrome(win, new WindowChrome
+            {
+                CaptionHeight = 40,
+                ResizeBorderThickness = new Thickness(0),
+                GlassFrameThickness = new Thickness(0, 0, 0, 1),
+                CornerRadius = new CornerRadius(0),
+                UseAeroCaptionButtons = false
+            });
+
+            win.SourceInitialized += (s, e) =>
+            {
+                DwmHelper.ApplyWindowShadow(win);
+                DwmHelper.ApplyWin11RoundedCorners(win);
+                DwmHelper.ApplyDarkTitleBar(win, App.IsDarkTheme);
+                DwmHelper.SyncThemeBorder(win, true);
+            };
+
+            string accepted = null;
+
+            var outer = new Border { BorderThickness = new Thickness(1) };
+            outer.SetResourceReference(Border.BackgroundProperty, "ThemeCardBg");
+            outer.SetResourceReference(Border.BorderBrushProperty, "ThemeInputBorder");
+
+            var layout = new Grid();
+            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var content = new StackPanel { Margin = new Thickness(20, 16, 16, 18) };
+
+            var header = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+            var closeBtn = new Button
+            {
+                Width = 26,
+                Height = 26,
+                Padding = new Thickness(0),
+                Focusable = false,
+                ToolTip = "关闭 (Esc)",
+                Style = FindStyle("FlatIconButton"),
+                Content = new Path
+                {
+                    Data = Geometry.Parse("M4.5,4.5 L11.5,11.5 M11.5,4.5 L4.5,11.5"),
+                    Style = FindStyle("StatusIconPath")
+                }
+            };
+            WindowChrome.SetIsHitTestVisibleInChrome(closeBtn, true);
+            DockPanel.SetDock(closeBtn, Dock.Right);
+            closeBtn.Click += (s, e) => { win.DialogResult = false; };
+            header.Children.Add(closeBtn);
+
+            var titleBlock = new TextBlock
+            {
+                Text = title ?? "输入",
+                FontSize = 15,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            titleBlock.SetResourceReference(TextBlock.ForegroundProperty, "ThemeTextPrimary");
+            header.Children.Add(titleBlock);
+            content.Children.Add(header);
+
+            if (!string.IsNullOrWhiteSpace(prompt))
+            {
+                var promptBlock = new TextBlock
+                {
+                    Text = prompt,
+                    FontSize = 12.5,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 0, 4, 8)
+                };
+                promptBlock.SetResourceReference(TextBlock.ForegroundProperty, "ThemeTextSecondary");
+                content.Children.Add(promptBlock);
+            }
+
+            var inputBox = new TextBox
+            {
+                Text = initialValue ?? string.Empty,
+                FontSize = 13,
+                Padding = new Thickness(8, 6, 8, 6),
+                Margin = new Thickness(0, 0, 4, 0)
+            };
+            content.Children.Add(inputBox);
+
+            Grid.SetRow(content, 0);
+            layout.Children.Add(content);
+
+            var footer = new Border
+            {
+                BorderThickness = new Thickness(0, 1, 0, 0),
+                Padding = new Thickness(18, 12, 18, 12)
+            };
+            footer.SetResourceReference(Border.BackgroundProperty, "ThemeNavBg");
+            footer.SetResourceReference(Border.BorderBrushProperty, "ThemeDivider");
+
+            var buttons = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
+            var cancelBtn = new Button
+            {
+                Content = string.IsNullOrEmpty(cancelText) ? "取消" : cancelText,
+                MinWidth = 72,
+                Padding = new Thickness(14, 6, 14, 6),
+                Margin = new Thickness(0, 0, 8, 0),
+                IsCancel = true,
+                Style = FindStyle("GhostButton")
+            };
+            cancelBtn.Click += (s, e) => { win.DialogResult = false; };
+
+            var okBtn = new Button
+            {
+                Content = string.IsNullOrEmpty(confirmText) ? "确定" : confirmText,
+                MinWidth = 76,
+                Padding = new Thickness(16, 6, 16, 6),
+                IsDefault = true,
+                Style = FindStyle("PrimaryButton")
+            };
+            okBtn.Click += (s, e) =>
+            {
+                accepted = inputBox.Text ?? string.Empty;
+                win.DialogResult = true;
+            };
+            buttons.Children.Add(cancelBtn);
+            buttons.Children.Add(okBtn);
+            footer.Child = buttons;
+
+            Grid.SetRow(footer, 1);
+            layout.Children.Add(footer);
+
+            outer.Child = layout;
+            win.Content = outer;
+
+            win.PreviewKeyDown += (s, e) =>
+            {
+                if (e.Key == Key.Escape)
+                {
+                    win.DialogResult = false;
+                    e.Handled = true;
+                }
+            };
+
+            win.Loaded += (s, e) =>
+            {
+                inputBox.Focus();
+                string val = inputBox.Text ?? string.Empty;
+                if (selectStemOnly && val.Length > 0)
+                {
+                    int dot = val.LastIndexOf('.');
+                    if (dot > 0) inputBox.Select(0, dot);
+                    else inputBox.SelectAll();
+                }
+                else
+                {
+                    inputBox.SelectAll();
+                }
+            };
+
+            return win.ShowDialog() == true ? accepted : null;
+        }
     }
 }

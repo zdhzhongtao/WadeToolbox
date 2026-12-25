@@ -141,6 +141,8 @@ namespace MdViewer
                 PostWidthToPage();
             }
 
+            UpdateBreadcrumb();
+            PostSidebarStateToPage();
             PostToPage("zen", _zen ? "1" : "0");
         }
 

@@ -51,6 +51,9 @@ namespace MdViewer
                 case "copyRich":
                     _ = CopyRichTextAsync();
                     return true;
+                case "pastePlain":
+                    PastePlainText();
+                    return true;
                 case "open":
                     Open_Click(null, new RoutedEventArgs());
                     return true;
@@ -185,6 +188,7 @@ namespace MdViewer
                     case Key.S: return "exportPng";
                     case Key.M: return "mode";
                     case Key.C: return "copyRich";
+                    case Key.V: return "pastePlain";
                     case Key.Tab: return "prevTab";
                 }
                 return null;

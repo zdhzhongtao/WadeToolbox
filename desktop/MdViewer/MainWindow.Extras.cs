@@ -82,6 +82,7 @@ namespace MdViewer
             _slideshowActive = true;
             _slideshowEnteredZen = !IsZenMode;
             if (_slideshowEnteredZen) ToggleZenMode();
+            UpdateBreadcrumb();
             PostToPage("slideshow", "start");
         }
 
@@ -90,6 +91,7 @@ namespace MdViewer
             _slideshowActive = false;
             if (_slideshowEnteredZen && IsZenMode) ToggleZenMode();
             _slideshowEnteredZen = false;
+            UpdateBreadcrumb();
             StatusRight.Text = "幻灯片演示已结束";
         }
 

@@ -237,6 +237,7 @@ namespace MdViewer
             if (files == null || files.Length == 0) return;
 
             string first = null;
+            string firstImport = null;
             var rest = new System.Collections.Generic.List<string>();
             var droppedFolders = new System.Collections.Generic.List<string>();
 
@@ -249,14 +250,22 @@ namespace MdViewer
                     droppedFolders.Add(file);
                     continue;
                 }
-                if (!File.Exists(file) || !IsReadableDocument(file)) continue;
-                if (first == null) first = file;
-                else rest.Add(file);
+                if (!File.Exists(file)) continue;
+                if (IsReadableDocument(file))
+                {
+                    if (first == null) first = file;
+                    else rest.Add(file);
+                }
+                else if (MdViewer.Core.Importers.DocumentImporter.IsSupported(file))
+                {
+                    if (firstImport == null) firstImport = file;
+                }
             }
 
             if (droppedFolders.Count > 0) AddFolderRoots(droppedFolders);
 
             if (first != null) await OpenFileAsync(first, true);
+            else if (firstImport != null) await ImportExternalDocumentAsync(firstImport);
 
             // 其余的不直接渲染（每个都要一次完整加载），只是登记成标签
             foreach (string path in rest) TouchTab(path, EpubReader.IsEpubFile(path));

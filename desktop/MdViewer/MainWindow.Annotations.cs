@@ -419,11 +419,12 @@ namespace MdViewer
         {
             switch (NoteStore.NormalizeColor(color))
             {
-                case "green": return Swatch("#22C55E");
-                case "blue": return Swatch("#3B82F6");
-                case "pink": return Swatch("#EC4899");
+                // 与 style.css 的 --annot-* 色板保持同值，侧栏色条与正文高亮一致。
+                case "green": return Swatch("#4ADE80");
+                case "blue": return Swatch("#60A5FA");
+                case "pink": return Swatch("#F472B6");
                 case "underline": return Swatch("#8B5CF6");
-                default: return Swatch("#EAB308");
+                default: return Swatch("#FACC15");
             }
         }
 

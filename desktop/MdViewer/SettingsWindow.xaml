@@ -5,6 +5,8 @@
         Title="设置" Height="630" Width="760"
         MinHeight="520" MinWidth="640"
         WindowStartupLocation="CenterOwner"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display"
         Background="{DynamicResource ThemeWindowBg}"
         ShowInTaskbar="False"
         PreviewKeyDown="Window_PreviewKeyDown">
@@ -137,7 +139,7 @@
                             <StackPanel>
                                 <TextBlock Text="主题配色" Style="{StaticResource SectionText}" Margin="0,0,0,12" />
 
-                                <TextBlock Text="深浅模式" Style="{StaticResource LabelText}" Margin="0,0,0,7" />
+                                <TextBlock Text="深浅模式" Style="{StaticResource LabelText}" Margin="0,0,0,8" />
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
                                     <RadioButton x:Name="ThemeSystem" Content="跟随系统" GroupName="theme"
                                                  Margin="0,0,18,0" Checked="Theme_Changed" />
@@ -154,12 +156,12 @@
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0">
-                                        <TextBlock Text="浅色主题" Style="{StaticResource LabelText}" Margin="0,0,0,5" />
+                                        <TextBlock Text="浅色主题" Style="{StaticResource LabelText}" Margin="0,0,0,4" />
                                         <ComboBox x:Name="LightThemeBox" ItemTemplate="{StaticResource ThemeItemTemplate}"
                                                   SelectionChanged="ThemeBox_Changed" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="2">
-                                        <TextBlock Text="深色主题" Style="{StaticResource LabelText}" Margin="0,0,0,5" />
+                                        <TextBlock Text="深色主题" Style="{StaticResource LabelText}" Margin="0,0,0,4" />
                                         <ComboBox x:Name="DarkThemeBox" ItemTemplate="{StaticResource ThemeItemTemplate}"
                                                   SelectionChanged="ThemeBox_Changed" />
                                     </StackPanel>
@@ -169,11 +171,11 @@
                                 <TextBlock Text="自定义 CSS 皮肤（叠加在当前主题之上）" Style="{StaticResource LabelText}" Margin="0,2,0,6" />
                                 <DockPanel>
                                     <Button DockPanel.Dock="Right" Content="打开皮肤目录" Style="{StaticResource GhostButton}"
-                                            Padding="10,4" Margin="8,0,0,0" Click="OpenSkinsDir_Click" />
+                                            Padding="12,4" Margin="8,0,0,0" Click="OpenSkinsDir_Click" />
                                     <ComboBox x:Name="SkinFileBox" SelectionChanged="SkinFileBox_Changed" />
                                 </DockPanel>
                                 <TextBlock Text="把任意 .css 放进皮肤目录后即可在此选用（覆盖主题 CSS 变量或排版细节）。"
-                                           Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,5,0,0" />
+                                           Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,0" />
                             </StackPanel>
                         </Border>
 
@@ -181,7 +183,7 @@
                             <StackPanel>
                                 <TextBlock Text="排版与字体" Style="{StaticResource SectionText}" Margin="0,0,0,12" />
 
-                                <TextBlock Text="正文字号" Style="{StaticResource LabelText}" Margin="0,0,0,7" />
+                                <TextBlock Text="正文字号" Style="{StaticResource LabelText}" Margin="0,0,0,8" />
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
                                     <Button Content="−" Style="{StaticResource GhostButton}" Width="30" Height="28" Padding="0" FontSize="14"
                                             Click="FontSmaller_Click" />
@@ -224,7 +226,7 @@
                                 <CheckBox x:Name="CodeLineNumbersBox" Content="代码块显示行号"
                                           Margin="0,0,0,14" Click="TypographyOption_Changed" />
 
-                                <TextBlock Text="自定义字体" Style="{StaticResource LabelText}" Margin="0,0,0,7" />
+                                <TextBlock Text="自定义字体" Style="{StaticResource LabelText}" Margin="0,0,0,8" />
                                 <Grid Margin="0,0,0,6">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
@@ -255,7 +257,7 @@
                                               SelectionChanged="FontBox_Changed" LostFocus="FontBox_LostFocus" />
 
                                     <Button Grid.Row="0" Grid.Column="2" Grid.RowSpan="3" Content="跟随主题"
-                                            Style="{StaticResource GhostButton}" Padding="11,4" Margin="10,0,0,0"
+                                            Style="{StaticResource GhostButton}" Padding="12,4" Margin="10,0,0,0"
                                             VerticalAlignment="Center" Click="FontReset_Click"
                                             ToolTip="清空三个字体，回到主题自带的字体栈" />
                                 </Grid>
@@ -320,12 +322,12 @@
                                           Margin="0,0,0,8" Click="Option_Changed" />
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                                     <TextBlock Text="从" Style="{StaticResource MutedText}" VerticalAlignment="Center" />
-                                    <TextBox x:Name="DimFromBox" Width="64" Padding="6,4" Margin="6,0,0,0"
-                                             FontSize="12.5" TextAlignment="Center" LostFocus="DimBox_LostFocus" />
+                                    <TextBox x:Name="DimFromBox" Width="64" Padding="8,6" Margin="6,0,0,0"
+                                             FontSize="13" TextAlignment="Center" LostFocus="DimBox_LostFocus" />
                                     <TextBlock Text="到" Style="{StaticResource MutedText}" VerticalAlignment="Center"
                                                Margin="10,0,0,0" />
-                                    <TextBox x:Name="DimToBox" Width="64" Padding="6,4" Margin="6,0,0,0"
-                                             FontSize="12.5" TextAlignment="Center" LostFocus="DimBox_LostFocus" />
+                                    <TextBox x:Name="DimToBox" Width="64" Padding="8,6" Margin="6,0,0,0"
+                                             FontSize="13" TextAlignment="Center" LostFocus="DimBox_LostFocus" />
                                     <TextBlock Text="24 小时制，支持跨零点" Style="{StaticResource MutedText}"
                                                VerticalAlignment="Center" Margin="10,0,0,0" />
                                 </StackPanel>
@@ -335,9 +337,9 @@
                                 <TextBlock Text="外部编辑器路径（Ctrl+Shift+E）" Style="{StaticResource LabelText}" Margin="0,0,0,6" />
                                 <DockPanel Margin="0,0,0,4">
                                     <Button x:Name="BrowseEditorButton" DockPanel.Dock="Right" Content="浏览…"
-                                            Style="{StaticResource GhostButton}" Padding="10,4" Margin="6,0,0,0"
+                                            Style="{StaticResource GhostButton}" Padding="12,4" Margin="6,0,0,0"
                                             Click="BrowseEditor_Click" />
-                                    <TextBox x:Name="EditorBox" Padding="7,5" FontSize="12.5"
+                                    <TextBox x:Name="EditorBox" Padding="8,6" FontSize="13"
                                              LostFocus="EditorBox_LostFocus" />
                                 </DockPanel>
                                 <TextBlock Text="留空时自动查找 VS Code / Typora / Notepad++ / Sublime / 记事本。"
@@ -349,9 +351,9 @@
                                 <TextBlock Text="markitdown CLI 路径（可选，仅用于离线导入 .pdf）" Style="{StaticResource LabelText}" Margin="0,0,0,6" />
                                 <DockPanel Margin="0,0,0,4">
                                     <Button x:Name="BrowseMarkItDownButton" DockPanel.Dock="Right" Content="浏览…"
-                                            Style="{StaticResource GhostButton}" Padding="10,4" Margin="6,0,0,0"
+                                            Style="{StaticResource GhostButton}" Padding="12,4" Margin="6,0,0,0"
                                             Click="BrowseMarkItDown_Click" />
-                                    <TextBox x:Name="MarkItDownPathBox" Padding="7,5" FontSize="12.5"
+                                    <TextBox x:Name="MarkItDownPathBox" Padding="8,6" FontSize="13"
                                              LostFocus="MarkItDownPathBox_LostFocus" />
                                 </DockPanel>
                                 <TextBlock Text="留空时自动在系统 PATH 查找 markitdown；Office/HTML/CSV/JSON 已内置零依赖转换，无需安装。"
@@ -369,9 +371,9 @@
                                            TextWrapping="Wrap" Margin="0,0,0,12" />
                                 <StackPanel Orientation="Horizontal">
                                     <Button x:Name="AssocButton" Content="关联 .md" Style="{StaticResource PrimaryButton}"
-                                            Padding="14,6" Click="Assoc_Click" />
+                                            Padding="16,6" Click="Assoc_Click" />
                                     <Button x:Name="UnassocButton" Content="取消关联" Style="{StaticResource GhostButton}"
-                                            Padding="14,6" Margin="10,0,0,0" Click="Unassoc_Click" />
+                                            Padding="16,6" Margin="10,0,0,0" Click="Unassoc_Click" />
                                 </StackPanel>
                                 <TextBlock Text="只写当前用户的注册表（HKCU），不需要管理员权限，也不强抢其他程序已占用的默认关联。"
                                            Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,12,0,0" />
@@ -392,7 +394,7 @@
                                 </DockPanel>
 
                                 <TextBlock Text="发布仓库（owner/repo）" Style="{StaticResource LabelText}" Margin="0,0,0,6" />
-                                <TextBox x:Name="RepoBox" Padding="7,5" FontSize="12.5" Margin="0,0,0,8"
+                                <TextBox x:Name="RepoBox" Padding="8,6" FontSize="13" Margin="0,0,0,8"
                                          LostFocus="RepoBox_LostFocus" />
                                 <TextBlock Text="只有在主动点击「检查更新」或开启下方选项时才会访问 GitHub，平时完全离线。"
                                            Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,12" />
@@ -402,16 +404,16 @@
 
                                 <StackPanel Orientation="Horizontal">
                                     <Button x:Name="CheckButton" Content="检查更新" Style="{StaticResource PrimaryButton}"
-                                            Padding="14,6" Click="CheckUpdate_Click" />
+                                            Padding="16,6" Click="CheckUpdate_Click" />
                                     <Button x:Name="InstallButton" Content="下载并安装" Style="{StaticResource GhostButton}"
-                                            Padding="14,6" Margin="10,0,0,0" Visibility="Collapsed"
+                                            Padding="16,6" Margin="10,0,0,0" Visibility="Collapsed"
                                             Click="InstallUpdate_Click" />
                                     <Button x:Name="SkipButton" Content="跳过这个版本" Style="{StaticResource GhostButton}"
-                                            Padding="14,6" Margin="10,0,0,0" Visibility="Collapsed"
+                                            Padding="16,6" Margin="10,0,0,0" Visibility="Collapsed"
                                             Click="SkipUpdate_Click" />
                                 </StackPanel>
 
-                                <ProgressBar x:Name="DownloadBar" Height="3" Margin="0,12,0,0" Visibility="Collapsed"
+                                <ProgressBar x:Name="DownloadBar" Height="4" Margin="0,12,0,0" Visibility="Collapsed"
                                              Foreground="{DynamicResource ThemeAccent}"
                                              Background="{DynamicResource ThemeDivider}" BorderThickness="0"
                                              Minimum="0" Maximum="1" />
@@ -429,9 +431,9 @@
                                 <TextBlock Text="重置与清理" Style="{StaticResource SectionText}" Margin="0,0,0,10" />
                                 <StackPanel Orientation="Horizontal">
                                     <Button x:Name="ResetButton" Content="恢复默认设置" Style="{StaticResource GhostButton}"
-                                            Padding="14,6" Click="ResetSettings_Click" />
+                                            Padding="16,6" Click="ResetSettings_Click" />
                                     <Button x:Name="ClearHistoryButton" Content="清除历史记录" Style="{StaticResource GhostButton}"
-                                            Padding="14,6" Margin="8,0,0,0" Click="ClearHistory_Click"
+                                            Padding="16,6" Margin="8,0,0,0" Click="ClearHistory_Click"
                                             ToolTip="清空最近打开、阅读位置和上次打开的标签，不影响主题/字体/文件关联" />
                                 </StackPanel>
                                 <TextBlock Text="恢复默认设置仅重置外观、排版、阅读偏好与更新配置，保留历史记录与窗口尺寸，并在重置前自动备份原配置。"

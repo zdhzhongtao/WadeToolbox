@@ -22,17 +22,20 @@ namespace MdViewer.Core
         public string CardBorder { get; set; } = "#E2E8F0";
         public string TextPrimary { get; set; } = "#1E293B";
         public string TextSecondary { get; set; } = "#475569";
-        public string TextMuted { get; set; } = "#94A3B8";
+        public string TextMuted { get; set; } = "#64748B";
         public string Accent { get; set; } = "#2563EB";
         public string AccentHover { get; set; } = "#1D4ED8";
         public string OnAccent { get; set; } = "#FFFFFF";
         public string Danger { get; set; } = "#DC2626";
+        /// <summary>实心危险按钮底色（深色主题下也保证白字对比度）。</summary>
+        public string DangerSolid { get; set; } = "#DC2626";
+        public string DangerSolidHover { get; set; } = "#B91C1C";
         public string Success { get; set; } = "#16A34A";
         public string Warning { get; set; } = "#D97706";
         public string Divider { get; set; } = "#E2E8F0";
 
         public string InputBg { get; set; } = "#FFFFFF";
-        public string InputBorder { get; set; } = "#CBD5E1";
+        public string InputBorder { get; set; } = "#7C8DA6";
         public string InputFg { get; set; } = "#1E293B";
 
         public string BtnBg { get; set; } = "#FFFFFF";
@@ -82,12 +85,14 @@ namespace MdViewer.Core
             AccentHover = "#60A5FA",
             OnAccent = "#FFFFFF",
             Danger = "#F87171",
+            DangerSolid = "#B91C1C",
+            DangerSolidHover = "#DC2626",
             Success = "#4ADE80",
             Warning = "#FBBF24",
             Divider = "#334155",
 
             InputBg = "#0F172A",
-            InputBorder = "#475569",
+            InputBorder = "#64748B",
             InputFg = "#E2E8F0",
 
             BtnBg = "#1E293B",
@@ -148,11 +153,18 @@ namespace MdViewer.Core
             theme.GridLine = line;
 
             theme.TextPrimary = fg;
-            theme.TextSecondary = Mix(fg, bg, 0.20);
-            theme.TextMuted = Mix(fg, bg, 0.42);
+            string navBg = Mix(bg, fg, markdown.IsDark ? 0.05 : 0.035);
+            string hoverBg = Mix(bg, fg, 0.07);
+            string inputBg = Mix(bg, fg, 0.02);
 
-            theme.InputBg = Mix(bg, fg, 0.02);
-            theme.InputBorder = Mix(bg, fg, 0.28);
+            // 可读性优先：浅色/低对比主题下不让次级与弱化文字在窗口/卡片/侧栏/悬停底上跌破 WCAG AA 4.5:1，
+            // 也不让输入框边界跌破非文本对比度 3:1；高对比主题仍保留原来的层次感。
+            string[] textBgs = { bg, card, navBg, hoverBg };
+            theme.TextSecondary = MixForMinContrast(fg, bg, 0.20, 0.20, 4.5, increaseAmount: false, textBgs);
+            theme.TextMuted = MixForMinContrast(fg, bg, 0.42, 0.42, 4.5, increaseAmount: false, textBgs);
+
+            theme.InputBg = inputBg;
+            theme.InputBorder = MixForMinContrast(bg, fg, 0.28, 0.70, 3.0, increaseAmount: true, bg, card, inputBg);
             theme.InputFg = fg;
 
             theme.BtnBg = Mix(bg, fg, 0.04);
@@ -173,12 +185,20 @@ namespace MdViewer.Core
             theme.Accent = accent;
             theme.AccentHover = hover;
             theme.OnAccent = ContrastOn(accent, theme.OnAccent);
+            // 选中底色优先压到「主色文字仍 ≥4.5:1」的最浓淡底，既保留主色高亮，又不牺牲可读性。
+            double navMix = markdown.IsDark ? 0.24 : 0.12;
+            string navActiveBg = Mix(bg, accent, navMix);
+            while (ContrastRatio(accent, navActiveBg) < 4.5 && navMix > 0.04)
+            {
+                navMix -= 0.02;
+                navActiveBg = Mix(bg, accent, navMix);
+            }
+            theme.NavActiveBg = navActiveBg;
             theme.NavActiveFg = accent;
-            theme.NavActiveBg = Mix(bg, accent, markdown.IsDark ? 0.24 : 0.12);
             theme.SelectionBg = Mix(bg, accent, markdown.IsDark ? 0.32 : 0.18);
             theme.SelectionFg = theme.TextPrimary;
 
-            theme.NavBg = Mix(bg, fg, markdown.IsDark ? 0.05 : 0.035);
+            theme.NavBg = navBg;
             theme.NavFg = theme.TextSecondary;
 
             // 语义色（对错 / 增删 / 差异）跟明暗走，不跟主题走：这是信号，不是风格
@@ -239,6 +259,160 @@ namespace MdViewer.Core
                 + Blend(back.R, front.R, ratio)
                 + Blend(back.G, front.G, ratio)
                 + Blend(back.B, front.B, ratio);
+        }
+
+        /// <summary>
+        /// 在保证与 <paramref name="against"/> 的对比度不低于 <paramref name="minRatio"/> 的前提下取最接近
+        /// <paramref name="startAmount"/> 的混合色。文本色用 <c>increaseAmount:false</c>（对比不够就向原前景色回收），
+        /// 边框色用 <c>increaseAmount:true</c>（对比不够就继续向文本色靠拢）。
+        /// </summary>
+        private static string MixForMinContrast(string from, string to, double startAmount, double maxAmount, double minRatio, bool increaseAmount, params string[] backgrounds)
+        {
+            string start = Mix(from, to, startAmount);
+            if (MeetsContrast(start, minRatio, backgrounds)) return start;
+
+            string endpoint = Mix(from, to, increaseAmount ? maxAmount : 0.0);
+            if (!MeetsContrast(endpoint, minRatio, backgrounds)) return endpoint;
+
+            double lo = increaseAmount ? startAmount : 0.0;
+            double hi = increaseAmount ? maxAmount : startAmount;
+            string best = endpoint;
+            for (int i = 0; i < 18; i++)
+            {
+                double mid = (lo + hi) * 0.5;
+                string candidate = Mix(from, to, mid);
+                if (MeetsContrast(candidate, minRatio, backgrounds))
+                {
+                    best = candidate;
+                    if (increaseAmount) hi = mid;
+                    else lo = mid;
+                }
+                else
+                {
+                    if (increaseAmount) lo = mid;
+                    else hi = mid;
+                }
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// 正文页 CSS 用的可读文字色：优先保留 preferred；若在任一背景上不足 <paramref name="minRatio"/>，
+        /// 就把 preferred 向 fg 混合到刚好达标（不改主题原始调色板）。
+        /// </summary>
+        internal static string EnsureTextContrast(string preferred, string fg, double minRatio, params string[] backgrounds)
+        {
+            if (string.IsNullOrWhiteSpace(preferred)) return fg;
+            if (MeetsContrast(preferred, minRatio, backgrounds)) return preferred;
+            Rgb f;
+            if (!TryParseColor(fg, out f)) return preferred;
+
+            string target = fg;
+            if (!MeetsContrast(target, minRatio, backgrounds))
+            {
+                const string lightExtreme = "#FFFFFF";
+                const string darkExtreme = "#0B1220";
+                if (MeetsContrast(lightExtreme, minRatio, backgrounds))
+                    target = lightExtreme;
+                else if (MeetsContrast(darkExtreme, minRatio, backgrounds))
+                    target = darkExtreme;
+                else
+                    return fg;
+            }
+
+            double lo = 0.0, hi = 1.0;
+            string best = target;
+            for (int i = 0; i < 20; i++)
+            {
+                double mid = (lo + hi) * 0.5;
+                string candidate = Mix(preferred, target, mid);
+                if (MeetsContrast(candidate, minRatio, backgrounds))
+                {
+                    best = candidate;
+                    hi = mid;
+                }
+                else
+                {
+                    lo = mid;
+                }
+            }
+            return best;
+        }
+
+        /// <summary>在主色填充上选对比度更高的前景色（白或深墨蓝），若仍不足 4.5:1 则微调主色。</summary>
+        internal static string EnsureSolidAccent(string accent, out string onAccent, double minRatio = 4.5)
+        {
+            onAccent = PickOnColor(accent);
+            if (string.IsNullOrWhiteSpace(accent) || ContrastRatio(onAccent, accent) >= minRatio)
+                return accent;
+
+            string shiftTarget = string.Equals(onAccent, "#FFFFFF", StringComparison.OrdinalIgnoreCase)
+                ? "#0B1220"
+                : "#FFFFFF";
+            if (ContrastRatio(onAccent, shiftTarget) < minRatio)
+                return accent;
+
+            double lo = 0.0, hi = 1.0;
+            string best = shiftTarget;
+            for (int i = 0; i < 20; i++)
+            {
+                double mid = (lo + hi) * 0.5;
+                string candidate = Mix(accent, shiftTarget, mid);
+                if (ContrastRatio(onAccent, candidate) >= minRatio)
+                {
+                    best = candidate;
+                    hi = mid;
+                }
+                else
+                {
+                    lo = mid;
+                }
+            }
+            return best;
+        }
+
+        /// <summary>在主色填充上选对比度更高的前景色（白或深墨蓝）。</summary>
+        internal static string PickOnColor(string accent)
+        {
+            const string white = "#FFFFFF";
+            const string dark = "#0B1220";
+            double cw = ContrastRatio(white, accent);
+            double cd = ContrastRatio(dark, accent);
+            return cw >= cd ? white : dark;
+        }
+
+        private static bool MeetsContrast(string color, double minRatio, string[] backgrounds)
+        {
+            if (backgrounds == null) return true;
+            for (int i = 0; i < backgrounds.Length; i++)
+            {
+                if (string.IsNullOrWhiteSpace(backgrounds[i])) continue;
+                if (ContrastRatio(color, backgrounds[i]) < minRatio) return false;
+            }
+            return true;
+        }
+
+        /// <summary>WCAG 2.x 相对亮度对比度，用于主题派生色兜底。</summary>
+        private static double ContrastRatio(string a, string b)
+        {
+            Rgb ca, cb;
+            if (!TryParseColor(a, out ca) || !TryParseColor(b, out cb)) return 1.0;
+            double la = RelativeLuminance(ca);
+            double lb = RelativeLuminance(cb);
+            double hi = Math.Max(la, lb);
+            double lo = Math.Min(la, lb);
+            return (hi + 0.05) / (lo + 0.05);
+        }
+
+        private static double RelativeLuminance(Rgb c)
+        {
+            return 0.2126 * LinearChannel(c.R) + 0.7152 * LinearChannel(c.G) + 0.0722 * LinearChannel(c.B);
+        }
+
+        private static double LinearChannel(int value)
+        {
+            double s = value / 255.0;
+            return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
         }
 
         private static string Blend(int from, int to, double amount)
@@ -331,6 +505,8 @@ namespace MdViewer.Core
                 { "ThemeAccentHover", AccentHover },
                 { "ThemeOnAccent", OnAccent },
                 { "ThemeDanger", Danger },
+                { "ThemeDangerSolid", DangerSolid },
+                { "ThemeDangerSolidHover", DangerSolidHover },
                 { "ThemeSuccess", Success },
                 { "ThemeWarning", Warning },
                 { "ThemeDivider", Divider },

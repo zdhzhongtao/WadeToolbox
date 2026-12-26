@@ -1513,7 +1513,7 @@ namespace MdViewer
                         Text = item.Text,
                         Id = item.Id,
                         Level = item.Level,
-                        FontSize = item.Level == 1 ? 13.5 : (item.Level == 2 ? 12.8 : 12.2),
+                        FontSize = item.Level == 1 ? 13.5 : (item.Level == 2 ? 13 : 12.5),
                         Indent = new Thickness(Math.Min(4, Math.Max(0, item.Level - 1)) * 12, 0, 0, 0),
                         HasChildren = hasChildren,
                         IsCollapsed = false,

@@ -153,6 +153,7 @@ namespace MdViewer.Core
                 {
                     sb.Append("    ").Append(pair.Key).Append(": ").Append(pair.Value).Append(";\n");
                 }
+                AppendComputedVars(sb, theme, "    ");
                 sb.Append("}\n\n");
             }
 
@@ -174,8 +175,34 @@ namespace MdViewer.Core
                 if (pair.Key == "--line-height" || pair.Key == "--radius") continue;
                 sb.Append("        ").Append(pair.Key).Append(": ").Append(pair.Value).Append(";\n");
             }
+            AppendComputedVars(sb, light, "        ");
             sb.Append("    }\n}\n");
             return sb.ToString();
+        }
+
+        /// <summary>
+        /// 附加三个不写入 themes.json 的计算变量：可读弱化文字、可读强调文字、主色上的前景色。
+        /// 主题原始变量保持不变，只在页面层提供满足 WCAG AA 的替身。
+        /// </summary>
+        private static void AppendComputedVars(StringBuilder sb, MarkdownTheme theme, string indent)
+        {
+            string bg = Get(theme.Vars, "--bg");
+            string fg = Get(theme.Vars, "--fg");
+            string card = Get(theme.Vars, "--card");
+            string quoteBg = Get(theme.Vars, "--quote-bg");
+            string selection = Get(theme.Vars, "--selection");
+            string muted = Get(theme.Vars, "--fg-muted");
+            string accent = theme.Accent;
+
+            string mutedAa = Theme.EnsureTextContrast(muted, fg, 4.5, bg, card, quoteBg);
+            string accentText = Theme.EnsureTextContrast(accent, fg, 4.5, bg, card, quoteBg, selection);
+            string onAccent;
+            string accentSolid = Theme.EnsureSolidAccent(accent, out onAccent, 4.5);
+
+            sb.Append(indent).Append("--fg-muted-aa: ").Append(mutedAa).Append(";\n");
+            sb.Append(indent).Append("--accent-text: ").Append(accentText).Append(";\n");
+            sb.Append(indent).Append("--accent-solid: ").Append(accentSolid).Append(";\n");
+            sb.Append(indent).Append("--on-accent: ").Append(onAccent).Append(";\n");
         }
 
         public static IReadOnlyList<MarkdownTheme> All

@@ -378,7 +378,7 @@ namespace MdViewer
                 var badge = new TextBlock
                 {
                     Text = "EPUB",
-                    FontSize = 9.5,
+                    FontSize = 10.5,
                     FontWeight = FontWeights.SemiBold,
                     Margin = new Thickness(0, 0, 5, 0),
                     VerticalAlignment = VerticalAlignment.Center

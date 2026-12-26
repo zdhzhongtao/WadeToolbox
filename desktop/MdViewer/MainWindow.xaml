@@ -7,6 +7,8 @@
         Height="820" Width="1200" MinHeight="460" MinWidth="780"
         WindowStyle="None" ResizeMode="CanResize"
         WindowStartupLocation="CenterScreen"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display"
         Background="{DynamicResource ThemeWindowBg}"
         AllowDrop="True" Drop="Window_Drop" DragOver="Window_DragOver"
         Closing="Window_Closing" PreviewKeyDown="Window_PreviewKeyDown"
@@ -60,10 +62,12 @@
                         <TextBlock Text="Aa" FontSize="10.5" HorizontalAlignment="Center"
                                    VerticalAlignment="Center" Foreground="{Binding SwatchFg}" />
                     </Border>
-                    <TextBlock DockPanel.Dock="Right" Text="✓" FontSize="12"
-                               Visibility="{Binding CheckVisibility}"
-                               Foreground="{DynamicResource ThemeAccent}"
-                               VerticalAlignment="Center" Margin="6,0,0,0" />
+                    <Path DockPanel.Dock="Right" Data="M3,8.5 L6.5,12 L13,4.5"
+                          Width="12" Height="12" Stretch="Uniform" Margin="6,0,0,0"
+                          VerticalAlignment="Center"
+                          Stroke="{DynamicResource ThemeAccent}" StrokeThickness="1.6"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                          Visibility="{Binding CheckVisibility}" />
                     <TextBlock Text="{Binding Name}" Margin="9,0,0,0" VerticalAlignment="Center"
                                Foreground="{DynamicResource ThemeTextPrimary}" FontSize="13" />
                 </DockPanel>
@@ -122,7 +126,7 @@
                         CornerRadius="4" Padding="6,2"
                         Visibility="{Binding BadgeVisibility}"
                         Background="{DynamicResource ThemeHoverBg}">
-                    <TextBlock Text="{Binding Badge}" FontSize="10.5"
+                    <TextBlock Text="{Binding Badge}" FontSize="11.5"
                                Foreground="{DynamicResource ThemeTextSecondary}" />
                 </Border>
             </Grid>
@@ -229,6 +233,7 @@
             <Setter Property="Foreground" Value="{DynamicResource ThemeTextSecondary}" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource AccentFocusVisual}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -254,8 +259,12 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#DC2626" />
-                                <Setter Property="Foreground" Value="White" />
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ThemeDangerSolid}" />
+                                <Setter Property="Foreground" Value="{DynamicResource ThemeButtonOn}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ThemeDangerSolidHover}" />
+                                <Setter Property="Foreground" Value="{DynamicResource ThemeButtonOn}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -267,73 +276,68 @@
         <DataTemplate x:Key="WelcomePanelTemplate">
             <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,10">
                 <StackPanel VerticalAlignment="Top" HorizontalAlignment="Center"
-                            MaxWidth="660" Margin="24,34,24,40">
+                            MaxWidth="660" Margin="24,32,24,40">
 
-                    <Border Width="72" Height="72" HorizontalAlignment="Center" CornerRadius="17">
-                        <Border.Background>
-                            <LinearGradientBrush StartPoint="0.15,0" EndPoint="0.85,1">
-                                <GradientStop Color="#6394F4" Offset="0" />
-                                <GradientStop Color="#355CD6" Offset="1" />
-                            </LinearGradientBrush>
-                        </Border.Background>
-                        <Canvas Width="58" Height="58" Margin="9">
-                            <Path Stroke="White" StrokeThickness="5" StrokeStartLineCap="Round"
+                    <Border Width="72" Height="72" HorizontalAlignment="Center" CornerRadius="16"
+                            Background="{DynamicResource ThemeButtonAccent}">
+                        <Canvas Width="56" Height="56" Margin="8">
+                            <Path Stroke="{DynamicResource ThemeButtonOn}" StrokeThickness="5" StrokeStartLineCap="Round"
                                   StrokeEndLineCap="Round" StrokeLineJoin="Round"
                                   Data="M8,41 L8,17 L19,31 L30,17 L30,41" />
-                            <Path Stroke="White" StrokeThickness="5" StrokeStartLineCap="Round"
+                            <Path Stroke="{DynamicResource ThemeButtonOn}" StrokeThickness="5" StrokeStartLineCap="Round"
                                   StrokeEndLineCap="Round" StrokeLineJoin="Round"
                                   Data="M44,17 L44,38 M37,31 L44,41 L51,31" />
                         </Canvas>
                     </Border>
 
-                    <TextBlock Text="Markdown 阅读器" FontSize="23" FontWeight="SemiBold"
+                    <TextBlock Text="Markdown 阅读器" FontSize="24" FontWeight="SemiBold"
                                Foreground="{DynamicResource ThemeTextPrimary}"
                                HorizontalAlignment="Center" Margin="0,16,0,0" />
                     <TextBlock Text="把 .md 或 .epub 拖进来，或者点下面打开"
                                Style="{StaticResource LabelText}" HorizontalAlignment="Center"
-                               Margin="0,7,0,0" FontSize="12.5" />
+                               Margin="0,8,0,0" FontSize="13" />
 
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,18,0,0">
-                        <Button Style="{StaticResource PrimaryButton}" Padding="16,7" Click="Open_Click">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,20,0,0">
+                        <Button Style="{StaticResource PrimaryButton}" Padding="16,8" Click="Open_Click">
                             <StackPanel Orientation="Horizontal">
                                 <Path Style="{StaticResource IconPath}"
                                       Data="M1.9,12.1 L1.9,4.9 A1.1,1.1 0 0 1 3,3.8 L6.1,3.8 L7.6,5.5 L13,5.5 A1.1,1.1 0 0 1 14.1,6.6 L14.1,12.1 A1.1,1.1 0 0 1 13,13.2 L3,13.2 A1.1,1.1 0 0 1 1.9,12.1 Z" />
-                                <TextBlock Text="打开文件" Style="{StaticResource BtnLabel}" Margin="7,0,0,0" />
+                                <TextBlock Text="打开文件" Style="{StaticResource BtnLabel}" Margin="8,0,0,0" />
                             </StackPanel>
                         </Button>
-                        <Button Style="{StaticResource GhostButton}" Padding="15,7"
-                                Margin="10,0,0,0" Click="PickFolder_Click"
+                        <Button Style="{StaticResource GhostButton}" Padding="16,8"
+                                Margin="12,0,0,0" Click="PickFolder_Click"
                                 ToolTip="选择一个本地文件夹作为文档书库浏览与全文检索">
                             <StackPanel Orientation="Horizontal">
                                 <Path Style="{StaticResource IconPath}" Width="14" Height="14"
                                       Data="M2,4.4 A1,1 0 0 1 3,3.4 H6.1 L7.5,5 H13 A1,1 0 0 1 14,6 V11.8 A1,1 0 0 1 13,12.8 H3 A1,1 0 0 1 2,11.8 Z" />
-                                <TextBlock Text="打开文件夹" Style="{StaticResource BtnLabel}" Margin="6,0,0,0" />
+                                <TextBlock Text="打开文件夹" Style="{StaticResource BtnLabel}" Margin="8,0,0,0" />
                             </StackPanel>
                         </Button>
-                        <Button Style="{StaticResource GhostButton}" Padding="15,7"
-                                Margin="10,0,0,0" Click="MenuNewDoc_Click"
+                        <Button Style="{StaticResource GhostButton}" Padding="16,8"
+                                Margin="12,0,0,0" Click="MenuNewDoc_Click"
                                 ToolTip="新建空白 Markdown 草稿 (Ctrl+N)">
                             <StackPanel Orientation="Horizontal">
                                 <Path Style="{StaticResource IconPath}" Width="14" Height="14"
                                       Data="M8,3 V13 M3,8 H13" />
-                                <TextBlock Text="新建文档" Style="{StaticResource BtnLabel}" Margin="6,0,0,0" />
+                                <TextBlock Text="新建文档" Style="{StaticResource BtnLabel}" Margin="8,0,0,0" />
                             </StackPanel>
                         </Button>
-                        <Button Style="{StaticResource GhostButton}" Padding="15,7"
-                                Margin="10,0,0,0" Click="Demo_Click"
+                        <Button Style="{StaticResource GhostButton}" Padding="16,8"
+                                Margin="12,0,0,0" Click="Demo_Click"
                                 ToolTip="打开一份功能齐全的示例文档">
                             <StackPanel Orientation="Horizontal">
                                 <Path Style="{StaticResource IconPath}" Width="14" Height="14"
                                       Data="M3,2.5 H10.5 L13,5 V13.5 H3 Z M5.5,7.5 H10.5 M5.5,10.2 H9" />
-                                <TextBlock Text="看样例" Style="{StaticResource BtnLabel}" Margin="6,0,0,0" />
+                                <TextBlock Text="看样例" Style="{StaticResource BtnLabel}" Margin="8,0,0,0" />
                             </StackPanel>
                         </Button>
                     </StackPanel>
 
                     <!-- 最近打开 -->
-                    <Border x:Name="WelcomeRecentBox" Margin="0,26,0,0" Visibility="Collapsed">
+                    <Border x:Name="WelcomeRecentBox" Margin="0,24,0,0" Visibility="Collapsed">
                         <StackPanel>
-                            <DockPanel Margin="2,0,2,6">
+                            <DockPanel Margin="2,0,2,8">
                                 <TextBlock Text="最近打开" Style="{StaticResource SectionText}" />
                                 <TextBlock x:Name="WelcomeRecentHint" DockPanel.Dock="Right"
                                            Text="双击打开" Style="{StaticResource MutedText}"
@@ -341,7 +345,7 @@
                             </DockPanel>
                             <Border Background="{DynamicResource ThemeNavBg}" CornerRadius="10"
                                     BorderBrush="{DynamicResource ThemeDivider}" BorderThickness="1"
-                                    Padding="6,5">
+                                    Padding="8">
                                 <ListBox x:Name="WelcomeRecentList" Style="{StaticResource RecentListStyle}"
                                          MaxHeight="228" MouseDoubleClick="WelcomeRecentList_DoubleClick"
                                          KeyDown="WelcomeRecentList_KeyDown" />
@@ -375,13 +379,16 @@
 
         <DataTemplate x:Key="ToastPopupTemplate">
             <Grid Margin="12">
-                <Border x:Name="Toast" MaxWidth="430" Background="{DynamicResource ThemeCardBg}"
-                        BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1"
-                        CornerRadius="8" Padding="14,10,12,10"
-                        MouseEnter="Toast_MouseEnter" MouseLeave="Toast_MouseLeave">
+                <Border CornerRadius="8" Background="{DynamicResource ThemeCardBg}" IsHitTestVisible="False"
+                        Visibility="{Binding Visibility, ElementName=Toast}">
                     <Border.Effect>
                         <DropShadowEffect BlurRadius="16" ShadowDepth="2" Opacity="0.12" Color="#000000" />
                     </Border.Effect>
+                </Border>
+                <Border x:Name="Toast" MaxWidth="430" Background="{DynamicResource ThemeCardBg}"
+                        BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1"
+                        CornerRadius="8" Padding="16,12"
+                        MouseEnter="Toast_MouseEnter" MouseLeave="Toast_MouseLeave">
                     <StackPanel>
                         <DockPanel>
                             <Button x:Name="ToastClose" DockPanel.Dock="Right"
@@ -410,20 +417,23 @@
         </DataTemplate>
 
         <DataTemplate x:Key="RecentPopupTemplate">
-            <Border Width="480" Background="{DynamicResource ThemeCardBg}" CornerRadius="10"
-                    BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1" Padding="8">
-                <Border.Effect>
-                    <DropShadowEffect BlurRadius="18" ShadowDepth="3" Opacity="0.14" Color="#000000" />
-                </Border.Effect>
+            <Grid Width="480">
+                <Border CornerRadius="10" Background="{DynamicResource ThemeCardBg}" IsHitTestVisible="False">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="18" ShadowDepth="3" Opacity="0.14" Color="#000000" />
+                    </Border.Effect>
+                </Border>
+                <Border Background="{DynamicResource ThemeCardBg}" CornerRadius="10"
+                        BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1" Padding="12">
                 <DockPanel>
-                    <TextBox x:Name="RecentFilter" DockPanel.Dock="Top" Margin="2,0,2,7"
+                    <TextBox x:Name="RecentFilter" DockPanel.Dock="Top" Margin="0,0,0,8"
                              Style="{StaticResource SearchTextBox}" Tag="过滤文件名或路径…"
-                             FontSize="12.5" Height="30"
+                             FontSize="12.5" Height="32"
                              TextChanged="RecentFilter_TextChanged"
                              KeyDown="RecentFilter_KeyDown"
                              ToolTip="输入文件名或路径片段来过滤" />
 
-                    <Border DockPanel.Dock="Bottom" Margin="2,6,2,0" Padding="0,6,0,0"
+                    <Border DockPanel.Dock="Bottom" Margin="0,8,0,0" Padding="0,8,0,0"
                             BorderBrush="{DynamicResource ThemeDivider}" BorderThickness="0,1,0,0">
                         <DockPanel>
                             <TextBlock x:Name="RecentEmpty" Text="还没有打开过文件"
@@ -447,24 +457,28 @@
                              MouseDoubleClick="RecentList_MouseDoubleClick"
                              KeyDown="RecentList_KeyDown" />
                 </DockPanel>
-            </Border>
+                </Border>
+            </Grid>
         </DataTemplate>
 
 
         <DataTemplate x:Key="PalettePopupTemplate">
-            <Border Width="540" Background="{DynamicResource ThemeCardBg}" CornerRadius="11"
-                    BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1" Padding="10">
-                <Border.Effect>
-                    <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.16" Color="#000000" />
-                </Border.Effect>
+            <Grid Width="540">
+                <Border CornerRadius="11" Background="{DynamicResource ThemeCardBg}" IsHitTestVisible="False">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.16" Color="#000000" />
+                    </Border.Effect>
+                </Border>
+                <Border Background="{DynamicResource ThemeCardBg}" CornerRadius="11"
+                        BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1" Padding="12">
                 <DockPanel>
-                    <TextBox x:Name="PaletteInput" DockPanel.Dock="Top" Margin="0,0,0,7"
+                    <TextBox x:Name="PaletteInput" DockPanel.Dock="Top" Margin="0,0,0,8"
                              Style="{StaticResource SearchTextBox}" Tag="输入文件名搜索，输入 &gt; 查命令/主题，输入 @ 跳标题…"
-                             FontSize="13" Height="34"
+                             FontSize="13" Height="36"
                              TextChanged="PaletteInput_TextChanged"
                              PreviewKeyDown="PaletteInput_KeyDown" />
 
-                    <Border DockPanel.Dock="Bottom" Margin="0,7,0,0" Padding="2,6,2,0"
+                    <Border DockPanel.Dock="Bottom" Margin="0,8,0,0" Padding="0,8,0,0"
                             BorderBrush="{DynamicResource ThemeDivider}" BorderThickness="0,1,0,0">
                         <DockPanel>
                             <TextBlock x:Name="PaletteHint" Text="文档快切 · 输入 &gt; 切到命令面板，输入 @ 跳转标题"
@@ -486,34 +500,38 @@
                                  MouseLeftButtonUp="PaletteList_MouseLeftButtonUp" />
                     </Grid>
                 </DockPanel>
-            </Border>
+                </Border>
+            </Grid>
         </DataTemplate>
 
         <DataTemplate x:Key="AppearancePopupTemplate">
-            <Border Width="428" Background="{DynamicResource ThemeCardBg}" CornerRadius="11"
-                    BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1" Padding="14,12">
-                <Border.Effect>
-                    <DropShadowEffect BlurRadius="18" ShadowDepth="3" Opacity="0.14" Color="#000000" />
-                </Border.Effect>
+            <Grid Width="428">
+                <Border CornerRadius="11" Background="{DynamicResource ThemeCardBg}" IsHitTestVisible="False">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="18" ShadowDepth="3" Opacity="0.14" Color="#000000" />
+                    </Border.Effect>
+                </Border>
+                <Border Background="{DynamicResource ThemeCardBg}" CornerRadius="11"
+                        BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1" Padding="16,12">
                 <ScrollViewer MaxHeight="520" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
-                        <DockPanel Margin="0,0,0,10">
+                        <DockPanel Margin="0,0,0,12">
                             <Button DockPanel.Dock="Right" Content="全部设置…" Style="{StaticResource GhostButton}"
-                                    Padding="9,3" FontSize="11.5" Click="ApOpenMoreSettings_Click" />
+                                    Padding="10,4" FontSize="11.5" Click="ApOpenMoreSettings_Click" />
                             <TextBlock Text="阅读外观与排版" Style="{StaticResource SectionText}" VerticalAlignment="Center" />
                         </DockPanel>
 
-                        <DockPanel Margin="0,2,0,10">
+                        <DockPanel Margin="0,2,0,12">
                             <TextBlock Text="正文字号" Style="{StaticResource LabelText}" VerticalAlignment="Center" />
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
-                                <Button Content="−" Style="{StaticResource GhostButton}" Width="28" Height="26" Padding="0" FontSize="14"
+                                <Button Content="−" Style="{StaticResource GhostButton}" Width="28" Height="28" Padding="0" FontSize="14"
                                         Click="ApFontDown_Click" />
-                                <TextBlock x:Name="ApFontValue" Text="16 px" Width="54" TextAlignment="Center"
+                                <TextBlock x:Name="ApFontValue" Text="16 px" Width="56" TextAlignment="Center"
                                            FontSize="12.5" VerticalAlignment="Center"
                                            Foreground="{DynamicResource ThemeTextPrimary}" />
-                                <Button Content="+" Style="{StaticResource GhostButton}" Width="28" Height="26" Padding="0" FontSize="14"
+                                <Button Content="+" Style="{StaticResource GhostButton}" Width="28" Height="28" Padding="0" FontSize="14"
                                         Click="ApFontUp_Click" />
-                                <Button Content="重置" Style="{StaticResource GhostButton}" Height="26" Padding="8,0" Margin="6,0,0,0"
+                                <Button Content="重置" Style="{StaticResource GhostButton}" Height="28" Padding="8,0" Margin="8,0,0,0"
                                         FontSize="11.5" Click="ApFontReset_Click" />
                             </StackPanel>
                         </DockPanel>
@@ -569,15 +587,19 @@
                         </ItemsControl>
                     </StackPanel>
                 </ScrollViewer>
-            </Border>
+                </Border>
+            </Grid>
         </DataTemplate>
 
         <DataTemplate x:Key="StatsPopupTemplate">
-            <Border Width="286" Background="{DynamicResource ThemeCardBg}" CornerRadius="10"
-                    BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1" Padding="14,12">
-                <Border.Effect>
-                    <DropShadowEffect BlurRadius="18" ShadowDepth="3" Opacity="0.14" Color="#000000" />
-                </Border.Effect>
+            <Grid Width="288">
+                <Border CornerRadius="10" Background="{DynamicResource ThemeCardBg}" IsHitTestVisible="False">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="18" ShadowDepth="3" Opacity="0.14" Color="#000000" />
+                    </Border.Effect>
+                </Border>
+                <Border Background="{DynamicResource ThemeCardBg}" CornerRadius="10"
+                        BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1" Padding="16,12">
                 <StackPanel>
                     <TextBlock Text="文档统计详情" Style="{StaticResource SectionText}" Margin="0,0,0,10" />
                     <Grid>
@@ -621,15 +643,19 @@
                         <TextBlock Grid.Row="7" Grid.Column="1" x:Name="StatFileVal" HorizontalAlignment="Right" Foreground="{DynamicResource ThemeTextSecondary}" />
                     </Grid>
                 </StackPanel>
-            </Border>
+                </Border>
+            </Grid>
         </DataTemplate>
 
         <DataTemplate x:Key="ShortcutsPopupTemplate">
-            <Border Width="560" Background="{DynamicResource ThemeCardBg}" CornerRadius="11"
-                    BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1" Padding="18,14">
-                <Border.Effect>
-                    <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.16" Color="#000000" />
-                </Border.Effect>
+            <Grid Width="560">
+                <Border CornerRadius="11" Background="{DynamicResource ThemeCardBg}" IsHitTestVisible="False">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.16" Color="#000000" />
+                    </Border.Effect>
+                </Border>
+                <Border Background="{DynamicResource ThemeCardBg}" CornerRadius="11"
+                        BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1" Padding="16,16">
                 <StackPanel>
                     <DockPanel Margin="0,0,0,12">
                         <Button DockPanel.Dock="Right" Style="{StaticResource FlatIconButton}" Width="24" Height="24"
@@ -674,7 +700,8 @@
                         </StackPanel>
                     </Grid>
                 </StackPanel>
-            </Border>
+                </Border>
+            </Grid>
         </DataTemplate>
 
         <!-- ══════════ 按需加载的搜索条 / 侧栏面板 / 降级与忙等面板模板 ══════════ -->
@@ -873,7 +900,7 @@
                                                     <StackPanel>
                                                         <TextBlock Text="{Binding Text}" FontSize="12" TextWrapping="Wrap"
                                                                    Foreground="{DynamicResource ThemeTextPrimary}" />
-                                                        <TextBlock Text="{Binding Location}" FontSize="10.5" Margin="0,2,0,0"
+                                                        <TextBlock Text="{Binding Location}" FontSize="11.5" Margin="0,2,0,0"
                                                                    TextTrimming="CharacterEllipsis"
                                                                    Foreground="{DynamicResource ThemeTextMuted}" />
                                                     </StackPanel>
@@ -979,7 +1006,7 @@
 
         <DataTemplate x:Key="BusyPanelTemplate">
 <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                        <ProgressBar IsIndeterminate="True" Width="180" Height="3"
+                        <ProgressBar IsIndeterminate="True" Width="180" Height="4"
                                      Foreground="{DynamicResource ThemeAccent}"
                                      Background="{DynamicResource ThemeDivider}" BorderThickness="0" />
                         <TextBlock x:Name="BusyText" Text="正在打开…" Style="{StaticResource MutedText}"
@@ -1050,8 +1077,8 @@
                     <StackPanel.RenderTransform>
                         <TranslateTransform X="-13" />
                     </StackPanel.RenderTransform>
-                    <Border Width="18" Height="18" CornerRadius="4" Background="{DynamicResource ThemeAccent}">
-                        <TextBlock Text="M" Foreground="{DynamicResource ThemeOnAccent}" FontSize="11" FontWeight="Bold"
+                    <Border Width="18" Height="18" CornerRadius="4" Background="{DynamicResource ThemeButtonAccent}">
+                        <TextBlock Text="M" Foreground="{DynamicResource ThemeButtonOn}" FontSize="11" FontWeight="SemiBold"
                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <TextBlock x:Name="TitleText"
@@ -1152,7 +1179,7 @@
                                 <StackPanel Orientation="Horizontal">
                                     <Path Style="{StaticResource StatusIconPath}"
                                           Data="M4.2,2.6 H11.8 A0.8,0.8 0 0 1 12.6,3.4 V13.4 L8,10.6 L3.4,13.4 V3.4 A0.8,0.8 0 0 1 4.2,2.6 Z" />
-                                    <TextBlock x:Name="NoteCount" Text="" FontSize="10.5"
+                                    <TextBlock x:Name="NoteCount" Text="" FontSize="11.5"
                                                Margin="3,0,0,0" VerticalAlignment="Center"
                                                Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
                                                Visibility="Collapsed" />
@@ -1294,11 +1321,11 @@
                     <!-- 冷启动骨架屏：WebView2 首帧到达前先给主题色加载占位，随后整块替换为正文页 -->
                     <Border x:Name="LoadingHost" Visibility="Collapsed"
                             Background="{DynamicResource ThemeCardBg}">
-                        <Grid x:Name="LoadingSkeleton" MaxWidth="860" Margin="48,44,48,24"
+                        <Grid x:Name="LoadingSkeleton" MaxWidth="860" Margin="48,48,48,24"
                               VerticalAlignment="Top" HorizontalAlignment="Stretch">
                             <StackPanel>
-                                <Border Height="26" Width="200" HorizontalAlignment="Left" CornerRadius="6"
-                                        Background="{DynamicResource ThemeDivider}" Margin="0,0,0,22" />
+                                <Border Height="24" Width="200" HorizontalAlignment="Left" CornerRadius="6"
+                                        Background="{DynamicResource ThemeDivider}" Margin="0,0,0,24" />
                                 <Border Height="13" CornerRadius="5" Background="{DynamicResource ThemeDivider}" Margin="0,0,0,11" />
                                 <Border Height="13" CornerRadius="5" Background="{DynamicResource ThemeDivider}" Margin="0,0,60,11" />
                                 <Border Height="13" CornerRadius="5" Background="{DynamicResource ThemeDivider}" Margin="0,0,180,11" />
@@ -1332,7 +1359,7 @@
         </Grid>
 
         <!-- ══════════ 状态栏 ══════════ -->
-        <Border x:Name="StatusBar" Grid.Row="4" Background="{DynamicResource ThemeCardBg}" Padding="10,3"
+        <Border x:Name="StatusBar" Grid.Row="4" Background="{DynamicResource ThemeCardBg}" Padding="12,4"
                 BorderBrush="{DynamicResource ThemeDivider}" BorderThickness="0,1,0,0"
                 SizeChanged="StatusBar_SizeChanged"
                 MouseEnter="StatusBar_MouseEnter" MouseLeave="StatusBar_MouseLeave">
@@ -1352,7 +1379,7 @@
                             Margin="-4,0,6,0" Click="ModeStatusButton_Click"
                             ToolTip="点击切换阅读 / 分屏 / 即时渲染 (Ctrl+Shift+M)">
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock x:Name="EditStatus" FontSize="11.5"
+                            <TextBlock x:Name="EditStatus" FontSize="12"
                                        Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                        VerticalAlignment="Center" />
                             <Path Width="7" Height="5" Stretch="Uniform" Margin="4,1,0,0"
@@ -1363,31 +1390,31 @@
                         </StackPanel>
                     </Button>
                     <TextBlock x:Name="StatusPath" Grid.Column="1" Style="{StaticResource MutedText}"
-                               FontSize="11.5" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                               FontSize="12" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                                ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
                                VerticalAlignment="Center" />
                 </Grid>
 
                 <!-- 右边：精简统计 + 分隔线 + 图标组（用小绿点表达自动刷新，去掉冗余长文案） -->
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock x:Name="SpeakHint" Text="● 朗读中" FontSize="11.5"
+                    <TextBlock x:Name="SpeakHint" Text="● 朗读中" FontSize="12"
                                Foreground="{DynamicResource ThemeAccent}" VerticalAlignment="Center"
                                Margin="0,0,10,0" Visibility="Collapsed" />
                     <TextBlock x:Name="ReloadHint" Text="已重载" Foreground="{DynamicResource ThemeSuccess}"
-                               FontSize="11.5" VerticalAlignment="Center" Margin="0,0,8,0"
+                               FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"
                                Cursor="Hand" ToolTip="点击跳转到外部变更段落"
                                MouseLeftButtonUp="ReloadHint_MouseLeftButtonUp"
                                Visibility="Collapsed" />
                     <Button x:Name="StatusProgressButton" Style="{StaticResource StatusLinkButton}"
                             Visibility="Collapsed" Margin="0,0,4,0" Click="StatusProgressButton_Click"
                             ToolTip="当前阅读进度，点击平滑回到顶部">
-                        <TextBlock x:Name="StatusProgressText" Text="0%" FontSize="11.5"
+                        <TextBlock x:Name="StatusProgressText" Text="0%" FontSize="12"
                                    Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
                     </Button>
                     <Button x:Name="StatusStatsButton" Style="{StaticResource StatusLinkButton}"
                             Margin="0,0,2,0" Click="StatusStatsButton_Click"
                             ToolTip="点击查看详细文档统计">
-                        <TextBlock x:Name="StatusRight" FontSize="11.5"
+                        <TextBlock x:Name="StatusRight" FontSize="12"
                                    Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                    VerticalAlignment="Center"
                                    MaxWidth="280" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />

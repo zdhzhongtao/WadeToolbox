@@ -140,8 +140,8 @@ namespace MdViewer
         {
             ReloadHint.Text = text;
             ReloadHint.Foreground = positive
-                ? Resolve("ThemeSuccess", System.Windows.Media.Brushes.Green)
-                : Resolve("ThemeWarning", System.Windows.Media.Brushes.Orange);
+                ? Resolve("ThemeSuccess", System.Windows.Media.Brushes.Transparent)
+                : Resolve("ThemeWarning", System.Windows.Media.Brushes.Transparent);
             ReloadHint.Visibility = Visibility.Visible;
             _reloadHintTimer.Stop();
             _reloadHintTimer.Start();

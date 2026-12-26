@@ -205,6 +205,48 @@ namespace MdViewer.Tests
             }
         }
 
+        [Fact]
+        public void 界面派生文字与输入框边界满足对比度基线()
+        {
+            foreach (var markdown in MarkdownThemes.All)
+            {
+                Theme theme = Theme.ForMarkdownTheme(markdown);
+                foreach (string surface in new[] { theme.WindowBg, theme.CardBg, theme.NavBg, theme.HoverBg })
+                {
+                    Assert.True(Contrast(theme.TextSecondary, surface) >= 4.5,
+                        markdown.Id + " 次级文字对比不足：" + theme.TextSecondary + " on " + surface);
+                    Assert.True(Contrast(theme.TextMuted, surface) >= 4.5,
+                        markdown.Id + " 弱化文字对比不足：" + theme.TextMuted + " on " + surface);
+                }
+                foreach (string surface in new[] { theme.InputBg, theme.CardBg, theme.WindowBg })
+                {
+                    Assert.True(Contrast(theme.InputBorder, surface) >= 3.0,
+                        markdown.Id + " 输入框边界对比不足：" + theme.InputBorder + " on " + surface);
+                }
+            }
+        }
+
+        private static double Contrast(string a, string b)
+        {
+            double la = RelativeLuminance(a);
+            double lb = RelativeLuminance(b);
+            return (Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05);
+        }
+
+        private static double RelativeLuminance(string hex)
+        {
+            int r = Convert.ToInt32(hex.Substring(1, 2), 16);
+            int g = Convert.ToInt32(hex.Substring(3, 2), 16);
+            int b = Convert.ToInt32(hex.Substring(5, 2), 16);
+            return 0.2126 * Linear(r) + 0.7152 * Linear(g) + 0.0722 * Linear(b);
+        }
+
+        private static double Linear(int value)
+        {
+            double s = value / 255.0;
+            return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+        }
+
         private static double Saturation(string hex)
         {
             int r = Convert.ToInt32(hex.Substring(1, 2), 16);

@@ -109,7 +109,7 @@ namespace MdViewer
             // ── 顶部内容区：图标徽章 + 标题 + 关闭按钮 + 正文 ──
             var contentArea = new StackPanel
             {
-                Margin = new Thickness(22, 18, 16, 20)
+                Margin = new Thickness(24, 16, 16, 20)
             };
 
             var headerGrid = new Grid();
@@ -188,7 +188,7 @@ namespace MdViewer
             var footer = new Border
             {
                 BorderThickness = new Thickness(0, 1, 0, 0),
-                Padding = new Thickness(18, 12, 18, 12)
+                Padding = new Thickness(20, 12, 20, 12)
             };
             footer.SetResourceReference(Border.BackgroundProperty, "ThemeNavBg");
             footer.SetResourceReference(Border.BorderBrushProperty, "ThemeDivider");
@@ -201,7 +201,7 @@ namespace MdViewer
                 {
                     Content = secondaryText,
                     MinWidth = 76,
-                    Padding = new Thickness(14, 6, 14, 6),
+                    Padding = new Thickness(16, 6, 16, 6),
                     Style = FindStyle(secondaryIsDanger ? "DangerGhostButton" : "GhostButton")
                 };
                 secondaryBtn.Click += (s, e) =>
@@ -226,7 +226,7 @@ namespace MdViewer
                 {
                     Content = cancelText,
                     MinWidth = 72,
-                    Padding = new Thickness(14, 6, 14, 6),
+                    Padding = new Thickness(16, 6, 16, 6),
                     Margin = new Thickness(0, 0, 8, 0),
                     IsCancel = true,
                     Style = FindStyle("GhostButton")
@@ -289,7 +289,7 @@ namespace MdViewer
                     break;
             }
 
-            Brush fgBrush = Application.Current?.TryFindResource(colorKey) as Brush ?? Brushes.DodgerBlue;
+            Brush fgBrush = Application.Current?.TryFindResource(colorKey) as Brush ?? Brushes.Transparent;
             Brush bgBrush;
             if (fgBrush is SolidColorBrush scb)
             {
@@ -492,9 +492,9 @@ namespace MdViewer
             layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            var content = new StackPanel { Margin = new Thickness(20, 16, 16, 18) };
+            var content = new StackPanel { Margin = new Thickness(24, 16, 16, 20) };
 
-            var header = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+            var header = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
             var closeBtn = new Button
             {
                 Width = 26,
@@ -530,7 +530,7 @@ namespace MdViewer
                 var promptBlock = new TextBlock
                 {
                     Text = prompt,
-                    FontSize = 12.5,
+                    FontSize = 13,
                     TextWrapping = TextWrapping.Wrap,
                     Margin = new Thickness(0, 0, 4, 8)
                 };
@@ -553,7 +553,7 @@ namespace MdViewer
             var footer = new Border
             {
                 BorderThickness = new Thickness(0, 1, 0, 0),
-                Padding = new Thickness(18, 12, 18, 12)
+                Padding = new Thickness(20, 12, 20, 12)
             };
             footer.SetResourceReference(Border.BackgroundProperty, "ThemeNavBg");
             footer.SetResourceReference(Border.BorderBrushProperty, "ThemeDivider");
@@ -567,7 +567,7 @@ namespace MdViewer
             {
                 Content = string.IsNullOrEmpty(cancelText) ? "取消" : cancelText,
                 MinWidth = 72,
-                Padding = new Thickness(14, 6, 14, 6),
+                Padding = new Thickness(16, 6, 16, 6),
                 Margin = new Thickness(0, 0, 8, 0),
                 IsCancel = true,
                 Style = FindStyle("GhostButton")

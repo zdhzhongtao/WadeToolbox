@@ -354,12 +354,14 @@
         var pop = ensureAnnotPop();
         var curColor = item.color || 'yellow';
         var colors = ['yellow', 'green', 'blue', 'pink', 'underline'];
+        var colorNames = { yellow: '黄色高亮', green: '绿色高亮', blue: '蓝色高亮', pink: '粉色高亮', underline: '下划线标注' };
         var swatches = '';
         for (var i = 0; i < colors.length; i++) {
             var c = colors[i];
             var activeCls = c === curColor ? ' active' : '';
             var label = c === 'underline' ? 'U' : '';
-            swatches += '<button type="button" class="swatch' + activeCls + '" data-act="color" data-color="' + c + '" title="切换高亮色">' + label + '</button>';
+            var colorName = colorNames[c] || '高亮';
+            swatches += '<button type="button" class="swatch' + activeCls + '" data-act="color" data-color="' + c + '" title="切换高亮色：' + colorName + '" aria-label="切换为' + colorName + '" aria-pressed="' + (c === curColor ? 'true' : 'false') + '">' + label + '</button>';
         }
         var noteHtml = item.note ? '<div class="annot-pop-note">' + escapeHtml(item.note) + '</div>' : '';
         pop.innerHTML = noteHtml +
@@ -388,11 +390,11 @@
         bubble.setAttribute('role', 'toolbar');
         bubble.setAttribute('aria-label', '划词操作');
         bubble.innerHTML =
-            '<button type="button" class="swatch" data-act="highlight" data-color="yellow" title="黄色高亮"></button>' +
-            '<button type="button" class="swatch" data-act="highlight" data-color="green" title="绿色高亮"></button>' +
-            '<button type="button" class="swatch" data-act="highlight" data-color="blue" title="蓝色高亮"></button>' +
-            '<button type="button" class="swatch" data-act="highlight" data-color="pink" title="粉色高亮"></button>' +
-            '<button type="button" class="swatch" data-act="highlight" data-color="underline" title="下划线标注">U</button>' +
+            '<button type="button" class="swatch" data-act="highlight" data-color="yellow" title="黄色高亮" aria-label="黄色高亮"></button>' +
+            '<button type="button" class="swatch" data-act="highlight" data-color="green" title="绿色高亮" aria-label="绿色高亮"></button>' +
+            '<button type="button" class="swatch" data-act="highlight" data-color="blue" title="蓝色高亮" aria-label="蓝色高亮"></button>' +
+            '<button type="button" class="swatch" data-act="highlight" data-color="pink" title="粉色高亮" aria-label="粉色高亮"></button>' +
+            '<button type="button" class="swatch" data-act="highlight" data-color="underline" title="下划线标注" aria-label="下划线标注">U</button>' +
             '<span class="bubble-sep"></span>' +
             '<button type="button" data-act="note">批注</button>' +
             '<button type="button" data-act="copy">复制</button>' +

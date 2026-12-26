@@ -78,7 +78,7 @@ namespace MdViewer
             // 头部
             var header = new Border
             {
-                Padding = new Thickness(18, 12, 12, 12),
+                Padding = new Thickness(20, 12, 12, 12),
                 BorderThickness = new Thickness(0, 0, 0, 1)
             };
             header.SetResourceReference(Border.BorderBrushProperty, "ThemeDivider");
@@ -107,7 +107,7 @@ namespace MdViewer
             var titleBlock = new TextBlock
             {
                 Text = "外部修改差异对比：" + (fileName ?? string.Empty),
-                FontSize = 14.5,
+                FontSize = 14,
                 FontWeight = FontWeights.SemiBold
             };
             titleBlock.SetResourceReference(TextBlock.ForegroundProperty, "ThemeTextPrimary");
@@ -118,7 +118,7 @@ namespace MdViewer
                 Text = string.Format("本地未保存版本（-）对比 磁盘新版本（+） · 共 +{0} / -{1} 行",
                     diff?.AddedLines ?? 0, diff?.RemovedLines ?? 0),
                 FontSize = 12,
-                Margin = new Thickness(0, 3, 0, 0)
+                Margin = new Thickness(0, 4, 0, 0)
             };
             subBlock.SetResourceReference(TextBlock.ForegroundProperty, "ThemeTextMuted");
             titleStack.Children.Add(subBlock);
@@ -132,7 +132,7 @@ namespace MdViewer
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Padding = new Thickness(12, 10, 12, 10)
+                Padding = new Thickness(12, 12, 12, 12)
             };
             var linesPanel = new StackPanel();
             PopulateDiffLines(linesPanel, diff);
@@ -144,7 +144,7 @@ namespace MdViewer
             var footer = new Border
             {
                 BorderThickness = new Thickness(0, 1, 0, 0),
-                Padding = new Thickness(18, 12, 18, 12)
+                Padding = new Thickness(20, 12, 20, 12)
             };
             footer.SetResourceReference(Border.BackgroundProperty, "ThemeNavBg");
             footer.SetResourceReference(Border.BorderBrushProperty, "ThemeDivider");
@@ -157,7 +157,7 @@ namespace MdViewer
             var keepBtn = new Button
             {
                 Content = "保留当前编辑",
-                Padding = new Thickness(14, 6, 14, 6),
+                Padding = new Thickness(16, 6, 16, 6),
                 Margin = new Thickness(0, 0, 10, 0),
                 IsCancel = true,
                 Style = Application.Current?.TryFindResource("GhostButton") as Style
@@ -193,11 +193,9 @@ namespace MdViewer
                 return;
             }
 
-            bool dark = App.IsDarkTheme;
-            Brush addBg = new SolidColorBrush(dark ? Color.FromArgb(46, 34, 197, 94) : Color.FromArgb(36, 22, 163, 74));
-            Brush delBg = new SolidColorBrush(dark ? Color.FromArgb(46, 239, 68, 68) : Color.FromArgb(32, 220, 38, 38));
-            addBg.Freeze();
-            delBg.Freeze();
+            // 增删底色从主题语义色派生，避免在代码里硬编码 RGB。
+            Brush addBg = CreateTintBrush("ThemeSuccess", App.IsDarkTheme ? (byte)46 : (byte)36);
+            Brush delBg = CreateTintBrush("ThemeDanger", App.IsDarkTheme ? (byte)46 : (byte)32);
 
             int shown = 0;
             const int maxDisplayLines = 1500;
@@ -215,7 +213,7 @@ namespace MdViewer
                 {
                     Text = string.Format("@@ -{0},{1} +{2},{3} @@", hunk.OldStart, hunk.OldCount, hunk.NewStart, hunk.NewCount),
                     FontFamily = new FontFamily("Consolas"),
-                    FontSize = 11.5
+                    FontSize = 12
                 };
                 hunkText.SetResourceReference(TextBlock.ForegroundProperty, "ThemeAccent");
                 hunkHeader.Child = hunkText;
@@ -242,7 +240,7 @@ namespace MdViewer
 
                     var row = new Border
                     {
-                        Padding = new Thickness(6, 1.5, 6, 1.5),
+                        Padding = new Thickness(8, 2, 8, 2),
                         Background = line.Kind == '+' ? addBg : (line.Kind == '-' ? delBg : Brushes.Transparent)
                     };
                     var tb = new TextBlock
@@ -260,6 +258,17 @@ namespace MdViewer
                     host.Children.Add(row);
                 }
             }
+        }
+
+        private static Brush CreateTintBrush(string resourceKey, byte alpha)
+        {
+            if (Application.Current?.TryFindResource(resourceKey) is SolidColorBrush scb)
+            {
+                var brush = new SolidColorBrush(Color.FromArgb(alpha, scb.Color.R, scb.Color.G, scb.Color.B));
+                brush.Freeze();
+                return brush;
+            }
+            return Brushes.Transparent;
         }
     }
 }

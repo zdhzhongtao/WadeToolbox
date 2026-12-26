@@ -103,7 +103,7 @@ namespace MdViewer
         {
             if (StatusIconsPanel == null) return;
             bool quiet = App.Settings != null && App.Settings.QuietStatusBar;
-            StatusIconsPanel.Opacity = (quiet && !_statusBarHovered) ? 0.62 : 1.0;
+            StatusIconsPanel.Opacity = (quiet && !_statusBarHovered) ? 0.74 : 1.0;
         }
 
         private void StatusBar_MouseEnter(object sender, MouseEventArgs e)
@@ -141,7 +141,7 @@ namespace MdViewer
                 var label = new TextBlock
                 {
                     Text = "未命名草稿",
-                    FontSize = 11.5,
+                    FontSize = 12,
                     VerticalAlignment = VerticalAlignment.Center
                 };
                 label.SetResourceReference(TextBlock.ForegroundProperty, "ThemeTextMuted");
@@ -188,7 +188,7 @@ namespace MdViewer
                     var sep = new TextBlock
                     {
                         Text = "/",
-                        FontSize = 11,
+                        FontSize = 12,
                         Margin = new Thickness(4, 0, 4, 0),
                         VerticalAlignment = VerticalAlignment.Center,
                         Opacity = 0.55
@@ -206,8 +206,8 @@ namespace MdViewer
                     var btn = new Button
                     {
                         Content = labelText,
-                        Padding = new Thickness(4, 1, 4, 1),
-                        FontSize = 11.5,
+                        Padding = new Thickness(4, 2, 4, 2),
+                        FontSize = 12,
                         Style = TryFindResource("StatusLinkButton") as Style,
                         ToolTip = "在文件树中定位：" + targetDir
                     };
@@ -219,8 +219,8 @@ namespace MdViewer
                     var fileText = new TextBlock
                     {
                         Text = labelText,
-                        FontSize = 11.5,
-                        Margin = new Thickness(3, 0, 0, 0),
+                        FontSize = 12,
+                        Margin = new Thickness(4, 0, 0, 0),
                         VerticalAlignment = VerticalAlignment.Center,
                         ToolTip = _currentPath
                     };

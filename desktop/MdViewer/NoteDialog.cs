@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 using MdViewer.Core;
 
 namespace MdViewer
@@ -29,6 +28,8 @@ namespace MdViewer
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             ShowInTaskbar = false;
             ResizeMode = ResizeMode.CanResizeWithGrip;
+            UseLayoutRounding = true;
+            SnapsToDevicePixels = true;
             SetResourceReference(BackgroundProperty, "ThemeWindowBg");
             SourceInitialized += (s, e) => DwmHelper.ApplyDarkTitleBar(this, App.IsDarkTheme);
 
@@ -46,7 +47,7 @@ namespace MdViewer
             var hint = new TextBlock
             {
                 Text = "Ctrl+Enter 保存 · Esc 取消",
-                FontSize = 11.5,
+                FontSize = 12,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 12, 0)
             };
@@ -56,7 +57,7 @@ namespace MdViewer
             var cancel = new Button
             {
                 Content = "取消",
-                Padding = new Thickness(16, 5, 16, 5),
+                Padding = new Thickness(16, 6, 16, 6),
                 Margin = new Thickness(0, 0, 8, 0),
                 IsCancel = true,
                 Style = Res("GhostButton")
@@ -64,7 +65,7 @@ namespace MdViewer
             var ok = new Button
             {
                 Content = "保存批注",
-                Padding = new Thickness(16, 5, 16, 5),
+                Padding = new Thickness(16, 6, 16, 6),
                 IsEnabled = false,
                 Style = Res("PrimaryButton")
             };
@@ -101,7 +102,7 @@ namespace MdViewer
             var quoteBox = new Border
             {
                 Margin = new Thickness(0, 8, 0, 0),
-                Padding = new Thickness(10, 7, 10, 7),
+                Padding = new Thickness(12, 8, 12, 8),
                 CornerRadius = new CornerRadius(6),
                 Child = quoteText
             };
@@ -148,14 +149,6 @@ namespace MdViewer
             if (string.IsNullOrEmpty(text)) return string.Empty;
             string flat = text.Replace("\r", " ").Replace("\n", " ").Trim();
             return flat.Length <= max ? flat : flat.Substring(0, max) + "…";
-        }
-
-        private static Brush Res(string key, Brush fallback)
-        {
-            object value = null;
-            try { value = Application.Current?.TryFindResource(key); }
-            catch (System.Exception) { }
-            return value as Brush ?? fallback;
         }
 
         private static Style Res(string key)

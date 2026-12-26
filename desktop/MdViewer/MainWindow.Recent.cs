@@ -34,8 +34,8 @@ namespace MdViewer
             var entries = RecentFiles.Normalize(App.Settings.RecentEntries);
             App.Settings.RecentEntries = entries;
 
-            Brush normal = Resolve("ThemeTextPrimary", Brushes.Black);
-            Brush missing = Resolve("ThemeTextMuted", Brushes.Gray);
+            Brush normal = Resolve("ThemeTextPrimary", Brushes.Transparent);
+            Brush missing = Resolve("ThemeTextMuted", Brushes.Transparent);
             int count = 0;
 
             foreach (var entry in entries)

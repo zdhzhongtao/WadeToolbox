@@ -29,10 +29,13 @@ namespace MdViewer
             if (width <= 0 || height <= 0) throw new InvalidOperationException("窗口还没有尺寸，截图失败。");
 
             // 先铺一层背景，否则窗口没画到的地方会是全透明
+            Brush backdropBrush = window.Background
+                ?? Application.Current?.TryFindResource("ThemeWindowBg") as Brush
+                ?? Brushes.Transparent;
             var backdrop = new DrawingVisual();
             using (DrawingContext dc = backdrop.RenderOpen())
             {
-                dc.DrawRectangle(window.Background ?? Brushes.White, null,
+                dc.DrawRectangle(backdropBrush, null,
                     new Rect(0, 0, window.ActualWidth, window.ActualHeight));
             }
 

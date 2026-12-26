@@ -41,6 +41,55 @@ from .creds import (
 )
 from .doctor import run_doctor
 from .format import format_int, format_json, mask_secret, redact_text, render_table
+from .hub import (
+    BUILTIN_MCP_PRESETS,
+    HUB_KINDS,
+    HUB_TARGETS,
+    HubError,
+    add_mcp_server,
+    build_hub_view,
+    check_mcp_env_vars,
+    check_skill,
+    compute_diff,
+    compute_status,
+    init_hub,
+    list_builtin_mcp_presets,
+    list_hub_backups,
+    list_hub_skills,
+    list_rule_fragments,
+    load_manifest,
+    load_mcp_servers,
+    register_builtin_mcp_preset,
+    remove_mcp_server,
+    render_rules,
+    restore_hub_backup,
+    run_discover,
+    run_sync,
+    toggle_mcp_server,
+    update_skill_manifest,
+)
+from .hub.models import McpServerSpec, VALID_SKILL_MODES, VALID_TRANSPORTS
+from .mcp_server import serve_memory_mcp
+from .memory import (
+    VALID_KINDS as MEM_VALID_KINDS,
+    VALID_SOURCES as MEM_VALID_SOURCES,
+    VALID_STATUSES as MEM_VALID_STATUSES,
+    MemoryError,
+    add_memory,
+    approve_all_drafts,
+    approve_memory,
+    archive_memory,
+    build_memory_view,
+    delete_memory,
+    find_duplicates as find_memory_duplicates,
+    get_memory,
+    import_legacy_memories,
+    list_memory,
+    merge_memories,
+    search_memory,
+    sync_memories,
+    update_memory,
+)
 from .keys import (
     KeysError,
     add_profile,
@@ -61,6 +110,16 @@ from .models_sync import (
     sync_and_add_models,
 )
 from .overview import build_overview
+from .pack import (
+    PACK_TARGETS,
+    PackError,
+    build_context_pack,
+    build_pack_view,
+    get_repo_stats,
+    inject_context_pack,
+    list_pack_backups,
+    restore_pack_backup,
+)
 from .paths import get_paths
 from .probe import probe_target
 from .providers import load_catalog, validate_preset
@@ -2057,11 +2116,1041 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_chat.set_defaults(func=_cmd_chat)
 
+    p_hub = sub.add_parser("hub", help="AgentConfigHub：统一管理 Skills / MCP / Rules 并安全编译到各 AI CLI")
+    p_hub.add_argument("--json", action="store_true")
+    hub_sub = p_hub.add_subparsers(dest="hub_cmd", required=True)
+
+    p_h_init = hub_sub.add_parser("init", help="初始化 %%APPDATA%%\\AiCliConsole\\hub\\ 目录结构（幂等）")
+    p_h_init.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_h_disc = hub_sub.add_parser("discover", help="只读扫描本机各 CLI 的 Skills / MCP / Rules；可选 --import 收纳进 Hub")
+    p_h_disc.add_argument("--target", action="append", choices=HUB_TARGETS, help="仅扫描指定目标端（可重复）")
+    p_h_disc.add_argument("--kind", choices=HUB_KINDS, help="仅扫描/导入指定类型")
+    p_h_disc.add_argument("--import", dest="do_import", action="store_true", help="收纳发现的资产到 Hub 事实源（敏感值转占位符）")
+    p_h_disc.add_argument("--dry-run", action="store_true", help="预览模式，不落盘")
+    p_h_disc.add_argument("--yes", action="store_true", help="确认收纳写入 Hub")
+    p_h_disc.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_h_stat = hub_sub.add_parser("status", help="输出各目标 CLI 的同步状态矩阵")
+    p_h_stat.add_argument("--target", action="append", choices=HUB_TARGETS)
+    p_h_stat.add_argument("--kind", choices=HUB_KINDS)
+    p_h_stat.add_argument("--profile", help="Profile 名称（默认读取 manifest.toml）")
+    p_h_stat.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_h_diff = hub_sub.add_parser("diff", help="输出脱敏 unified diff 预览")
+    p_h_diff.add_argument("--target", action="append", choices=HUB_TARGETS)
+    p_h_diff.add_argument("--kind", choices=HUB_KINDS)
+    p_h_diff.add_argument("--profile")
+    p_h_diff.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_h_sync = hub_sub.add_parser("sync", help="将 Hub 事实源编译并原子写入各目标 CLI（默认只预览，--yes 落盘）")
+    p_h_sync.add_argument("--target", action="append", choices=HUB_TARGETS)
+    p_h_sync.add_argument("--kind", choices=HUB_KINDS)
+    p_h_sync.add_argument("--profile")
+    p_h_sync.add_argument("--skill-mode", choices=VALID_SKILL_MODES, help="Skills 同步模式（junction 优先 / copy 镜像）")
+    p_h_sync.add_argument("--dry-run", action="store_true")
+    p_h_sync.add_argument("--yes", action="store_true")
+    p_h_sync.add_argument("--force", action="store_true", help="目标存在外部修改或冲突时强制覆盖")
+    p_h_sync.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_h_mcp = hub_sub.add_parser("mcp", help="管理 hub\\mcp.toml 中的 MCP Server 定义")
+    p_h_mcp.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    h_mcp_sub = p_h_mcp.add_subparsers(dest="hub_mcp_cmd", required=True)
+    p_hm_list = h_mcp_sub.add_parser("list", help="列出 Hub 中的 MCP 定义")
+    p_hm_list.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    p_hm_add = h_mcp_sub.add_parser("add", help="新增或更新 MCP 定义（敏感值只允许 ${env:VAR} 占位符）")
+    p_hm_add.add_argument("--name", required=True, help="MCP Server 名称")
+    p_hm_add.add_argument("--transport", choices=VALID_TRANSPORTS, default="stdio")
+    p_hm_add.add_argument("--command", dest="mcp_command", default="", help="stdio 命令")
+    p_hm_add.add_argument("--arg", dest="mcp_args", action="append", default=[], help="stdio 参数（可重复）")
+    p_hm_add.add_argument("--url", default="", help="http/sse URL")
+    p_hm_add.add_argument("--env", dest="mcp_env", action="append", default=[], help="KEY=VALUE（敏感值只允许 ${env:VAR}）")
+    p_hm_add.add_argument("--header", dest="mcp_headers", action="append", default=[], help="KEY=VALUE（敏感值只允许 ${env:VAR}）")
+    p_hm_add.add_argument("--target", dest="mcp_targets", action="append", default=[], choices=HUB_TARGETS, help="限定目标端（留空表示全部支持的端）")
+    p_hm_add.add_argument("--profile", dest="mcp_profiles", action="append", default=[], help="Profile 标签（默认 default）")
+    p_hm_add.add_argument("--read-only", action="store_true")
+    p_hm_add.add_argument("--disabled", action="store_true")
+    p_hm_add.add_argument("--description", default="")
+    p_hm_add.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    p_hm_tog = h_mcp_sub.add_parser("toggle", help="启用或停用指定 MCP")
+    p_hm_tog.add_argument("name")
+    g_hm_tog = p_hm_tog.add_mutually_exclusive_group()
+    g_hm_tog.add_argument("--enable", action="store_true")
+    g_hm_tog.add_argument("--disable", action="store_true")
+    p_hm_tog.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    p_hm_rm = h_mcp_sub.add_parser("remove", help="从 Hub 移除 MCP 定义")
+    p_hm_rm.add_argument("name")
+    p_hm_rm.add_argument("--drop-managed", action="store_true", help="同时从托管名单移除（不在下次 sync 时删除目标端同名条目）")
+    p_hm_rm.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    p_hm_pre = h_mcp_sub.add_parser("preset", help="一键预置内置 MCP 定义（默认 aicli-memory）")
+    p_hm_pre.add_argument("name", nargs="?", default="aicli-memory", help="预置名（默认 aicli-memory）")
+    p_hm_pre.add_argument("--list", action="store_true", help="列出可用内置预置")
+    p_hm_pre.add_argument("--target", dest="mcp_targets", action="append", default=[], choices=HUB_TARGETS, help="限定目标端（留空表示全部支持端）")
+    p_hm_pre.add_argument("--profile", dest="mcp_profiles", action="append", default=[], help="Profile 标签（默认 default）")
+    p_hm_pre.add_argument("--default-cwd", dest="default_cwd", default="", help="传给 mcp-serve 的默认工作目录")
+    p_hm_pre.add_argument("--read-only", action="store_true", help="以只读模式启动 aicli-memory（不注册写工具）")
+    p_hm_pre.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_h_sk = hub_sub.add_parser("skills", help="管理并校验 Hub Skills 资产")
+    p_h_sk.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    h_sk_sub = p_h_sk.add_subparsers(dest="hub_skills_cmd", required=True)
+    p_hs_list = h_sk_sub.add_parser("list", help="列出 Hub Skills 清单")
+    p_hs_list.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    p_hs_chk = h_sk_sub.add_parser("check", help="校验全部 Skill 的 SKILL.md frontmatter 规范")
+    p_hs_chk.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    p_hs_link = h_sk_sub.add_parser("link", help="配置 Skill 分发目标并可选立即同步")
+    p_hs_link.add_argument("name", help="Skill 名称")
+    p_hs_link.add_argument("--target", dest="skill_targets", action="append", choices=HUB_TARGETS)
+    g_hs_en = p_hs_link.add_mutually_exclusive_group()
+    g_hs_en.add_argument("--enable", action="store_true")
+    g_hs_en.add_argument("--disable", action="store_true")
+    p_hs_link.add_argument("--apply", action="store_true", help="同步更新对应目标端")
+    p_hs_link.add_argument("--skill-mode", choices=VALID_SKILL_MODES)
+    p_hs_link.add_argument("--dry-run", action="store_true")
+    p_hs_link.add_argument("--yes", action="store_true")
+    p_hs_link.add_argument("--force", action="store_true")
+    p_hs_link.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_h_ru = hub_sub.add_parser("rules", help="查看与预览 Hub 规则片段编译结果")
+    p_h_ru.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    h_ru_sub = p_h_ru.add_subparsers(dest="hub_rules_cmd", required=True)
+    p_hr_list = h_ru_sub.add_parser("list", help="列出 hub\\rules\\ 中的规则片段")
+    p_hr_list.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    p_hr_ren = h_ru_sub.add_parser("render", help="预览指定目标 CLI 编译后的 Rules 受托管区块")
+    p_hr_ren.add_argument("--target", choices=HUB_TARGETS)
+    p_hr_ren.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_h_rst = hub_sub.add_parser("restore", help="从 Hub 备份精准回滚单个目标 CLI 的 MCP/Rules 文件")
+    p_h_rst.add_argument("target", choices=HUB_TARGETS)
+    p_h_rst.add_argument("backup_id", nargs="?")
+    p_h_rst.add_argument("--kind", choices=("mcp", "rules"))
+    p_h_rst.add_argument("--list", action="store_true", help="列出可用备份")
+    p_h_rst.add_argument("--dry-run", action="store_true")
+    p_h_rst.add_argument("--yes", action="store_true")
+    p_h_rst.add_argument("--force", action="store_true")
+    p_h_rst.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_h_view = hub_sub.add_parser("view", help="供 WadeCliHub「资产管家」页面使用的只读聚合接口")
+    p_h_view.add_argument("--profile")
+    p_h_view.add_argument("--target", choices=HUB_TARGETS)
+    p_h_view.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_h_env = hub_sub.add_parser("env-check", help="检查启用 MCP 引用的 ${env:VAR} 占位符是否已设置（不读取/输出值）")
+    p_h_env.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_hub.set_defaults(func=_cmd_hub)
+
+    p_mem = sub.add_parser("mem", help="MemoryBridge：跨 Agent 共享记忆（Markdown 事实源 + FTS5 + 作用域防火墙）")
+    p_mem.add_argument("--json", action="store_true")
+    mem_sub = p_mem.add_subparsers(dest="mem_cmd", required=True)
+
+    p_m_add = mem_sub.add_parser("add", help="新增一条共享记忆（默认拦截敏感信息）")
+    p_m_add.add_argument("--title", required=True, help="记忆标题")
+    p_m_add.add_argument("--content", required=True, help="记忆正文")
+    p_m_add.add_argument("--scope", required=True, help="作用域：global / repo:<name> / client:<name>")
+    p_m_add.add_argument("--kind", choices=MEM_VALID_KINDS, default="fact", help="类型")
+    p_m_add.add_argument("--tags", default="", help="标签（逗号分隔）")
+    p_m_add.add_argument("--status", choices=MEM_VALID_STATUSES, default="active", help="初始状态")
+    p_m_add.add_argument("--source", default="manual", help="来源标识")
+    p_m_add.add_argument("--id", dest="mem_id", default=None, help="可选自定义 ID")
+    p_m_add.add_argument("--allow-redacted", action="store_true", help="命中敏感内容时以掩码形式写入")
+    p_m_add.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_m_srch = mem_sub.add_parser("search", help="按 cwd 作用域防火墙检索共享记忆")
+    p_m_srch.add_argument("query", nargs="+", help="检索关键词")
+    p_m_srch.add_argument("--cwd", default=None, help="当前工作目录（用于推导允许的作用域）")
+    p_m_srch.add_argument("--scope", default=None, help="显式覆盖作用域（global/repo:<name>/client:<name>）")
+    p_m_srch.add_argument("--kind", choices=MEM_VALID_KINDS, default=None)
+    p_m_srch.add_argument("--status", choices=(*MEM_VALID_STATUSES, "all"), default="active")
+    p_m_srch.add_argument("--limit", type=int, default=10)
+    p_m_srch.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_m_list = mem_sub.add_parser("list", help="按作用域/类型/状态浏览共享记忆")
+    p_m_list.add_argument("--cwd", default=None)
+    p_m_list.add_argument("--scope", default=None)
+    p_m_list.add_argument("--kind", choices=MEM_VALID_KINDS, default=None)
+    p_m_list.add_argument("--status", choices=(*MEM_VALID_STATUSES, "all"), default=None)
+    p_m_list.add_argument("--limit", type=int, default=50)
+    p_m_list.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_m_show = mem_sub.add_parser("show", help="查看单条记忆完整正文与元数据")
+    p_m_show.add_argument("id")
+    p_m_show.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_m_edit = mem_sub.add_parser("edit", help="修改记忆内容、作用域、标签或状态")
+    p_m_edit.add_argument("id")
+    p_m_edit.add_argument("--title", default=None)
+    p_m_edit.add_argument("--content", default=None)
+    p_m_edit.add_argument("--scope", default=None)
+    p_m_edit.add_argument("--kind", choices=MEM_VALID_KINDS, default=None)
+    p_m_edit.add_argument("--tags", default=None)
+    p_m_edit.add_argument("--status", choices=MEM_VALID_STATUSES, default=None)
+    p_m_edit.add_argument("--allow-redacted", action="store_true")
+    p_m_edit.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_m_app = mem_sub.add_parser("approve", help="批准草稿记忆生效（status -> active；支持 --all-drafts 批量批准）")
+    p_m_app.add_argument("id", nargs="?", default=None)
+    p_m_app.add_argument("--all-drafts", action="store_true", help="批量批准全部草稿记忆生效")
+    p_m_app.add_argument("--scope", default=None, help="配合 --all-drafts 限定作用域")
+    p_m_app.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_m_merge = mem_sub.add_parser("merge", help="将两条同客户/兼容作用域记忆融合（保留 keep_id，drop_id 标记 superseded）")
+    p_m_merge.add_argument("keep_id")
+    p_m_merge.add_argument("drop_id")
+    p_m_merge.add_argument("--title", default=None)
+    p_m_merge.add_argument("--content", default=None)
+    p_m_merge.add_argument("--tags", default=None)
+    p_m_merge.add_argument("--allow-redacted", action="store_true")
+    p_m_merge.add_argument("--dry-run", action="store_true")
+    p_m_merge.add_argument("--yes", action="store_true")
+    p_m_merge.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_m_arc = mem_sub.add_parser("archive", help="归档过时记忆（status -> archived）")
+    p_m_arc.add_argument("id")
+    p_m_arc.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_m_del = mem_sub.add_parser("delete", help="删除记忆 Markdown 事实源与索引记录")
+    p_m_del.add_argument("id")
+    p_m_del.add_argument("--yes", action="store_true")
+    p_m_del.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_m_sync = mem_sub.add_parser("sync", help="从 hub\\memories\\ Markdown 事实源回刷 memory.db 索引")
+    p_m_sync.add_argument("--full", action="store_true", help="清空并全量重建索引")
+    p_m_sync.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_m_imp = mem_sub.add_parser("import-legacy", help="只读导入 Codex / WorkBuddy / Claude 历史记忆为 draft 草稿")
+    p_m_imp.add_argument("--source", choices=MEM_VALID_SOURCES, default="all")
+    p_m_imp.add_argument("--dry-run", action="store_true")
+    p_m_imp.add_argument("--yes", action="store_true")
+    p_m_imp.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_m_dedup = mem_sub.add_parser("dedup", help="基于词袋 Jaccard 相似度发现重复/冲突记忆")
+    p_m_dedup.add_argument("--threshold", type=float, default=0.75)
+    p_m_dedup.add_argument("--scope", default=None)
+    p_m_dedup.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_m_view = mem_sub.add_parser("view", help="供 WadeCliHub「共享记忆」页面使用的只读聚合接口")
+    p_m_view.add_argument("--query", default="")
+    p_m_view.add_argument("--scope", default=None)
+    p_m_view.add_argument("--kind", choices=MEM_VALID_KINDS, default=None)
+    p_m_view.add_argument("--status", choices=(*MEM_VALID_STATUSES, "all"), default=None)
+    p_m_view.add_argument("--cwd", default=None)
+    p_m_view.add_argument("--id", dest="mem_id", default=None)
+    p_m_view.add_argument("--limit", type=int, default=50)
+    p_m_view.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_mem.set_defaults(func=_cmd_mem)
+
+    p_mcp = sub.add_parser("mcp-serve", help="启动零依赖本地 MCP stdio Server（JSON-RPC 2.0，提供共享记忆工具）")
+    p_mcp.add_argument("--default-cwd", default=None, help="默认工作目录（未传 cwd 时按此目录执行作用域防火墙）")
+    p_mcp.add_argument("--read-only", action="store_true", help="只读模式（仅注册 search/get/list，不注册写工具）")
+    p_mcp.set_defaults(func=_cmd_mcp_serve)
+
+    p_pack = sub.add_parser("pack", help="ContextPack：按 Token 预算静态提取仓库架构骨架并安全注入 Rules 区块")
+    p_pack.add_argument("--json", action="store_true")
+    pack_sub = p_pack.add_subparsers(dest="pack_cmd", required=True)
+
+    p_pk_build = pack_sub.add_parser("build", help="生成 REPO_MAP / 任务定向上下文包（默认输出至 reports/）")
+    p_pk_build.add_argument("repo_path", help="目标仓库根目录")
+    p_pk_build.add_argument("--budget", type=int, default=16000, help="Token 预算上限（默认 16000）")
+    p_pk_build.add_argument("--task", default="", help="可选任务关键词（提升相关文件权重）")
+    p_pk_build.add_argument("--out", default=None, help="可选输出文件路径")
+    p_pk_build.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_pk_inj = pack_sub.add_parser("inject", help="安全注入受托管区块至 CLAUDE.md / AGENTS.md / GEMINI.md")
+    p_pk_inj.add_argument("repo_path", help="目标仓库根目录")
+    p_pk_inj.add_argument("--targets", default="", help="逗号分隔目标（如 claude,codex,gemini；留空自动选已存在文件）")
+    p_pk_inj.add_argument("--budget", type=int, default=8000, help="受托管区块 Token 预算上限（默认 8000）")
+    p_pk_inj.add_argument("--task", default="", help="可选任务关键词")
+    p_pk_inj.add_argument("--create", action="store_true", help="目标规则文件不存在时允许新建")
+    p_pk_inj.add_argument("--dry-run", action="store_true")
+    p_pk_inj.add_argument("--yes", action="store_true")
+    p_pk_inj.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_pk_stats = pack_sub.add_parser("stats", help="展示仓库语言构成、文件数、Git 热点与压缩比估算")
+    p_pk_stats.add_argument("repo_path", help="目标仓库根目录")
+    p_pk_stats.add_argument("--budget", type=int, default=16000, help="压缩比参考预算（默认 16000）")
+    p_pk_stats.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_pk_rst = pack_sub.add_parser("restore", help="从 backups\\pack\\ 备份精准回滚目标规则文件")
+    p_pk_rst.add_argument("repo_path", help="目标仓库根目录")
+    p_pk_rst.add_argument("target", choices=PACK_TARGETS, help="目标端（claude / codex / gemini）")
+    p_pk_rst.add_argument("backup_id", nargs="?", default=None, help="备份编号（留空回滚最新）")
+    p_pk_rst.add_argument("--list", action="store_true", help="列出可用备份")
+    p_pk_rst.add_argument("--dry-run", action="store_true")
+    p_pk_rst.add_argument("--yes", action="store_true")
+    p_pk_rst.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_pk_view = pack_sub.add_parser("view", help="供 WadeCliHub「上下文编译」页面使用的只读聚合接口")
+    p_pk_view.add_argument("--repo", default="", help="目标仓库根目录")
+    p_pk_view.add_argument("--budget", type=int, default=16000, help="Token 预算")
+    p_pk_view.add_argument("--task", default="", help="可选任务关键词")
+    p_pk_view.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_pack.set_defaults(func=_cmd_pack)
+
     return parser
 
 
+def _parse_kv_pairs(raw_list: Sequence[str], flag_name: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for entry in raw_list:
+        if "=" not in entry:
+            raise HubError(f"{flag_name} 参数格式必须为 KEY=VALUE，收到: {entry!r}")
+        k, v = entry.split("=", 1)
+        k = k.strip()
+        if not k:
+            raise HubError(f"{flag_name} 参数键名不能为空: {entry!r}")
+        out[k] = v
+    return out
+
+
+def _cmd_hub(args: argparse.Namespace) -> int:
+    paths = get_paths()
+    sub = args.hub_cmd
+    as_json = bool(getattr(args, "json", False))
+
+    if sub == "init":
+        res = init_hub(paths)
+        if as_json:
+            _out(format_json(res))
+        else:
+            _out(res["message"])
+            _out(f"  事实源目录: {res['hub_dir']}")
+        return 0
+
+    if sub == "discover":
+        res = run_discover(
+            paths,
+            targets=args.target,
+            kind=args.kind,
+            do_import=bool(args.do_import),
+            dry_run=bool(args.dry_run),
+            yes=bool(args.yes),
+        )
+        if as_json:
+            _out(format_json(res))
+            return 0
+        rows = [
+            [
+                m["target"],
+                f"{m['mcp_status']}({m['mcp_count']})" if m["mcp_status"] == "present" else m["mcp_status"],
+                m["mcp_key"] or "-",
+                f"{m['skills_status']}({m['skills_count']}, 忽略{m['skills_ignored']})" if m["skills_status"] == "present" else m["skills_status"],
+                ("present(已托管)" if m["rules_has_hub_block"] else "present") if m["rules_status"] == "present" else m["rules_status"],
+            ]
+            for m in res["matrix"]
+        ]
+        _out(render_table(["目标", "MCP", "MCP 键路径", "Skills", "Rules"], rows))
+        for m in res["matrix"]:
+            parts = []
+            if m["mcp_path"]:
+                parts.append(f"mcp={m['mcp_path']}")
+            if m["skills_path"]:
+                parts.append(f"skills={m['skills_path']}")
+            if m["rules_path"]:
+                parts.append(f"rules={m['rules_path']}")
+            if parts:
+                _out(f"  {m['target']}: " + " | ".join(parts))
+        for w in res.get("warnings") or []:
+            _out(f"[提示] {w}", err=True)
+        _out(res["message"])
+        return 0
+
+    if sub == "status":
+        res = compute_status(paths, targets=args.target, kind=args.kind, profile=args.profile)
+        if as_json:
+            _out(format_json(res))
+            return 0
+        rows = [[t["target"], t["display_name"], t["mcp"], t["skills"], t["rules"]] for t in res["targets"]]
+        _out(f"Hub 事实源: {paths.hub_dir}（profile={res['profile']}，skill_mode={res['skill_sync_mode']}）")
+        _out(render_table(["目标", "名称", "MCP", "Skills", "Rules"], rows))
+        return 0
+
+    if sub == "diff":
+        res = compute_diff(paths, targets=args.target, kind=args.kind, profile=args.profile)
+        if as_json:
+            _out(format_json(res))
+            return 0 if res.get("ok") else 1
+        if res.get("diff"):
+            _out(res["diff"])
+        _out(res["message"])
+        return 0 if res.get("ok") else 1
+
+    if sub == "sync":
+        res = run_sync(
+            paths,
+            targets=args.target,
+            kind=args.kind,
+            profile=args.profile,
+            skill_mode=args.skill_mode,
+            dry_run=bool(args.dry_run),
+            yes=bool(args.yes),
+            force=bool(args.force),
+        )
+        if as_json:
+            _out(format_json(res))
+            return 0 if res.get("ok") else 1
+        rows = [
+            [r["target"], r["kind"], r["item"] or "-", r["status"], r["mode"] or "-", r["message"]]
+            for r in res["results"]
+        ]
+        _out(render_table(["目标", "类型", "项目", "状态", "模式", "说明"], rows))
+        if res.get("diff"):
+            _out("\n" + res["diff"])
+        _out("\n" + res["message"])
+        for err in res.get("errors") or []:
+            _out(f"[错误] {err}", err=True)
+        return 0 if res.get("ok") else 1
+
+    if sub == "mcp":
+        msub = args.hub_mcp_cmd
+        if msub == "list":
+            servers = [s.to_dict() for s in load_mcp_servers(paths)]
+            if as_json:
+                _out(format_json({"ok": True, "servers": servers}))
+                return 0
+            if not servers:
+                _out("Hub mcp.toml 暂无 MCP Server 定义。")
+                return 0
+            rows = [
+                [
+                    s["name"],
+                    s["transport"],
+                    "启用" if s["enabled"] else "停用",
+                    ",".join(s["targets"]) or "全部支持端",
+                    ",".join(s["profiles"]) or "default",
+                    s["command"] or s["url"],
+                ]
+                for s in servers
+            ]
+            _out(render_table(["名称", "协议", "状态", "目标端", "Profile", "入口"], rows))
+            return 0
+        if msub == "add":
+            env_map = _parse_kv_pairs(args.mcp_env, "--env")
+            hdr_map = _parse_kv_pairs(args.mcp_headers, "--header")
+            spec = McpServerSpec(
+                name=args.name,
+                transport=args.transport,
+                command=args.mcp_command,
+                args=list(args.mcp_args or []),
+                url=args.url,
+                env=env_map,
+                headers=hdr_map,
+                enabled=not bool(args.disabled),
+                targets=list(args.mcp_targets or []),
+                profiles=list(args.mcp_profiles or []) or ["default"],
+                read_only=bool(args.read_only),
+                description=args.description,
+            )
+            res = add_mcp_server(paths, spec)
+            if as_json:
+                _out(format_json(res))
+            else:
+                _out(res["message"])
+            return 0
+        if msub == "toggle":
+            enabled_arg: bool | None = True if args.enable else (False if args.disable else None)
+            res = toggle_mcp_server(paths, args.name, enabled=enabled_arg)
+            if as_json:
+                _out(format_json(res))
+            else:
+                _out(res["message"])
+            return 0
+        if msub == "remove":
+            res = remove_mcp_server(paths, args.name, keep_managed=not bool(args.drop_managed))
+            if as_json:
+                _out(format_json(res))
+            else:
+                _out(res["message"])
+            return 0
+        if msub == "preset":
+            if args.list:
+                presets = list_builtin_mcp_presets()
+                if as_json:
+                    _out(format_json({"ok": True, "presets": presets}))
+                    return 0
+                rows = [[p["name"], p["transport"], p["command"], p["description"]] for p in presets]
+                _out(render_table(["预置名", "协议", "入口", "说明"], rows))
+                return 0
+            res = register_builtin_mcp_preset(
+                paths,
+                args.name,
+                targets=args.mcp_targets or None,
+                profiles=args.mcp_profiles or None,
+                read_only=bool(args.read_only),
+                default_cwd=args.default_cwd or None,
+            )
+            if as_json:
+                _out(format_json(res))
+            else:
+                _out(res["message"])
+            return 0
+
+    if sub == "skills":
+        ssub = args.hub_skills_cmd
+        if ssub == "list":
+            manifest = load_manifest(paths)
+            specs = [s.to_dict() for s in list_hub_skills(paths, manifest=manifest)]
+            if as_json:
+                _out(format_json({"ok": True, "skills": specs}))
+                return 0
+            if not specs:
+                _out(f"Hub skills 目录暂无 Skill（{paths.hub_skills_dir}）。")
+                return 0
+            rows = [
+                [
+                    s["name"],
+                    "启用" if s["enabled"] else "停用",
+                    ",".join(s["targets"]) or "全部支持端",
+                    str(s["file_count"]),
+                    s["content_hash"][:10],
+                    (s["description"] or "-")[:40],
+                ]
+                for s in specs
+            ]
+            _out(render_table(["Skill", "状态", "目标端", "文件数", "哈希(前10)", "说明"], rows))
+            return 0
+        if ssub == "check":
+            manifest = load_manifest(paths)
+            checks = []
+            if paths.hub_skills_dir.exists():
+                for child in sorted(paths.hub_skills_dir.iterdir()):
+                    if child.is_dir() and not child.name.startswith("."):
+                        checks.append(check_skill(child, manifest=manifest).to_dict())
+            all_valid = all(c["valid"] for c in checks)
+            if as_json:
+                _out(format_json({"ok": all_valid, "skills": checks}))
+                return 0 if all_valid else 1
+            if not checks:
+                _out(f"Hub skills 目录暂无待校验 Skill（{paths.hub_skills_dir}）。")
+                return 0
+            rows = [
+                [c["name"], "OK" if c["valid"] else "告警", c["frontmatter_name"] or "-", "；".join(c["issues"]) or "-"]
+                for c in checks
+            ]
+            _out(render_table(["Skill", "校验", "frontmatter name", "问题"], rows))
+            return 0 if all_valid else 1
+        if ssub == "link":
+            en_arg: bool | None = True if args.enable else (False if args.disable else None)
+            if args.dry_run:
+                proposed = load_manifest(paths)
+                managed = set(proposed["managed"]["skills"])
+                managed.add(args.name)
+                proposed["managed"]["skills"] = sorted(managed)
+                cur_cfg = dict(proposed["skills"].get(args.name) or {"enabled": True, "targets": []})
+                if en_arg is not None:
+                    cur_cfg["enabled"] = bool(en_arg)
+                if args.skill_targets is not None:
+                    cur_cfg["targets"] = [t.strip() for t in args.skill_targets if t.strip()]
+                proposed["skills"][args.name] = cur_cfg
+                upd = {
+                    "ok": True,
+                    "name": args.name,
+                    "config": cur_cfg,
+                    "preview": True,
+                    "message": f"预览更新 Skill '{args.name}' 清单配置（未写入 manifest.toml）",
+                }
+                if args.apply:
+                    sync_targets = None if (args.skill_targets is not None or en_arg is False) else args.skill_targets
+                    sres = run_sync(
+                        paths,
+                        targets=sync_targets,
+                        kind="skills",
+                        skill_mode=args.skill_mode,
+                        dry_run=True,
+                        yes=False,
+                        force=bool(args.force),
+                        skill_filter=args.name,
+                        manifest_override=proposed,
+                    )
+                    payload = {"ok": sres["ok"], "skill": upd, "sync": sres, "diff": sres.get("diff", ""), "message": sres["message"]}
+                    if as_json:
+                        _out(format_json(payload))
+                    else:
+                        _out(upd["message"])
+                        _out(sres["message"])
+                    return 0 if sres["ok"] else 1
+                if as_json:
+                    _out(format_json(upd))
+                else:
+                    _out(upd["message"])
+                return 0
+            upd = update_skill_manifest(paths, args.name, enabled=en_arg, targets=args.skill_targets)
+            if args.apply:
+                sync_targets = None if (args.skill_targets is not None or en_arg is False) else args.skill_targets
+                sres = run_sync(
+                    paths,
+                    targets=sync_targets,
+                    kind="skills",
+                    skill_mode=args.skill_mode,
+                    dry_run=False,
+                    yes=bool(args.yes),
+                    force=bool(args.force),
+                    skill_filter=args.name,
+                )
+                payload = {"ok": sres["ok"], "skill": upd, "sync": sres, "diff": sres.get("diff", ""), "message": sres["message"]}
+                if as_json:
+                    _out(format_json(payload))
+                else:
+                    _out(upd["message"])
+                    _out(sres["message"])
+                return 0 if sres["ok"] else 1
+            if as_json:
+                _out(format_json(upd))
+            else:
+                _out(upd["message"])
+            return 0
+
+    if sub == "rules":
+        rsub = args.hub_rules_cmd
+        if rsub == "list":
+            frags = [f.to_dict() for f in list_rule_fragments(paths)]
+            if as_json:
+                _out(format_json({"ok": True, "fragments": frags}))
+                return 0
+            if not frags:
+                _out(f"Hub rules 目录暂无片段（{paths.hub_rules_dir}）。")
+                return 0
+            rows = [[str(f["order_index"]), f["name"], str(f["line_count"]), str(f["size"]), f["path"]] for f in frags]
+            _out(render_table(["顺序", "片段", "行数", "字节", "路径"], rows))
+            return 0
+        if rsub == "render":
+            res = render_rules(paths, args.target)
+            if as_json:
+                _out(format_json({"ok": True, **res}))
+                return 0
+            _out(f"目标: {res['target']} | 有效内容: {'是' if res['has_content'] else '否（空片段）'}")
+            for src in res["sources"]:
+                if src["skipped_empty"]:
+                    _out(f"  - {src['fragment']} (空/仅注释，已跳过)")
+                else:
+                    _out(f"  - {src['fragment']} (L{src['start_line']}-L{src['end_line']})")
+            if res["wrapped_block"]:
+                _out("\n" + res["wrapped_block"])
+            return 0
+
+    if sub == "restore":
+        if args.list:
+            backups = [b.to_dict() for b in list_hub_backups(paths, args.target, kind=args.kind)]
+            if as_json:
+                _out(format_json({"ok": True, "target": args.target, "backups": backups}))
+                return 0
+            if not backups:
+                _out(f"{args.target} 暂无 Hub 备份。")
+                return 0
+            rows = [[b["backup_id"], b["kind"], format_int(b["size"]), b["sha256"][:12], b["created_at"]] for b in backups]
+            _out(render_table(["备份编号", "类型", "字节数", "SHA256(前12位)", "时间"], rows))
+            return 0
+        res = restore_hub_backup(
+            paths,
+            args.target,
+            args.backup_id,
+            kind=args.kind,
+            dry_run=bool(args.dry_run),
+            yes=bool(args.yes),
+            force=bool(args.force),
+        )
+        if as_json:
+            _out(format_json(res))
+            return 0 if res.get("ok") else 1
+        if res.get("diff"):
+            _out(res["diff"])
+        _out(res.get("message") or "")
+        for err in res.get("errors") or []:
+            _out(f"[错误] {err}", err=True)
+        return 0 if res.get("ok") else 1
+
+    if sub == "view":
+        res = build_hub_view(paths, profile=args.profile, target=args.target)
+        _out(format_json(res))
+        return 0
+
+    if sub == "env-check":
+        res = check_mcp_env_vars(paths)
+        if as_json:
+            _out(format_json(res))
+            return 0 if res["ok"] else 1
+        if not res["vars"]:
+            _out(res["message"])
+            return 0
+        rows = [
+            [v["name"], "已设置" if v["present"] else "缺失", ", ".join(v["servers"])]
+            for v in res["vars"]
+        ]
+        _out(render_table(["环境变量", "状态", "关联 MCP"], rows))
+        _out(res["message"])
+        return 0 if res["ok"] else 1
+
+    return 1
+
+
+def _cmd_mem(args: argparse.Namespace) -> int:
+    paths = get_paths()
+    sub = args.mem_cmd
+    as_json = bool(getattr(args, "json", False))
+
+    if sub == "add":
+        res = add_memory(
+            paths,
+            title=args.title,
+            content=args.content,
+            scope=args.scope,
+            kind=args.kind,
+            tags=args.tags,
+            source=args.source,
+            status=args.status,
+            mem_id=args.mem_id,
+            allow_redacted=bool(args.allow_redacted),
+        )
+        if as_json:
+            _out(format_json(res))
+        else:
+            _out(res["message"])
+        return 0
+
+    if sub == "search":
+        q = " ".join(args.query).strip()
+        res = search_memory(
+            paths,
+            query=q,
+            cwd=args.cwd,
+            scope=args.scope,
+            kind=args.kind,
+            status=args.status,
+            limit=int(args.limit),
+        )
+        if as_json:
+            _out(format_json(res))
+            return 0
+        _out(f"允许作用域: {', '.join(res['allowed_scopes'])}")
+        if not res["results"]:
+            _out(f"未找到与「{q}」匹配的记忆。")
+            return 0
+        rows = [
+            [r["id"], r["scope"], r["kind"], r["status"], r["title"][:36], r["snippet"][:60]]
+            for r in res["results"]
+        ]
+        _out(render_table(["ID", "作用域", "类型", "状态", "标题", "摘要"], rows))
+        return 0
+
+    if sub == "list":
+        res = list_memory(
+            paths,
+            cwd=args.cwd,
+            scope=args.scope,
+            kind=args.kind,
+            status=args.status,
+            limit=int(args.limit),
+            enforce_cwd=False,
+        )
+        if as_json:
+            _out(format_json(res))
+            return 0
+        if not res["items"]:
+            _out("暂无匹配的记忆。")
+            return 0
+        rows = [
+            [it["id"], it["scope"], it["kind"], it["status"], it["title"][:42], it["updated"]]
+            for it in res["items"]
+        ]
+        _out(render_table(["ID", "作用域", "类型", "状态", "标题", "更新时间"], rows))
+        return 0
+
+    if sub == "show":
+        res = get_memory(paths, args.id)
+        if as_json:
+            _out(format_json(res))
+            return 0 if res.get("ok") else 1
+        if not res.get("ok"):
+            _out(f"[错误] {res.get('error')}", err=True)
+            return 1
+        it = res["item"]
+        _out(f"ID:      {it['id']}")
+        _out(f"标题:    {it['title']}")
+        _out(f"作用域:  {it['scope']} | 类型: {it['kind']} | 状态: {it['status']}")
+        _out(f"标签:    {', '.join(it['tags']) or '-'} | 来源: {it['source']}")
+        _out(f"文件:    {it['file_path']}")
+        _out(f"时间:    created={it['created']} | updated={it['updated']}")
+        _out("\n" + (it.get("content") or ""))
+        return 0
+
+    if sub == "edit":
+        res = update_memory(
+            paths,
+            args.id,
+            title=args.title,
+            content=args.content,
+            scope=args.scope,
+            kind=args.kind,
+            tags=args.tags,
+            status=args.status,
+            allow_redacted=bool(args.allow_redacted),
+        )
+        if as_json:
+            _out(format_json(res))
+        else:
+            _out(res["message"])
+        return 0
+
+    if sub == "approve":
+        if args.all_drafts:
+            res = approve_all_drafts(paths, scope=args.scope)
+        else:
+            if not args.id:
+                raise MemoryError("请提供记忆 ID 或传入 --all-drafts")
+            res = approve_memory(paths, args.id)
+        if as_json:
+            _out(format_json(res))
+        else:
+            _out(res["message"])
+        return 0
+
+    if sub == "merge":
+        res = merge_memories(
+            paths,
+            args.keep_id,
+            args.drop_id,
+            title=args.title,
+            content=args.content,
+            tags=args.tags,
+            allow_redacted=bool(args.allow_redacted),
+            dry_run=bool(args.dry_run),
+            yes=bool(args.yes),
+        )
+        if as_json:
+            _out(format_json(res))
+        else:
+            if res.get("diff"):
+                _out(res["diff"])
+            _out(res["message"])
+        return 0
+
+    if sub == "archive":
+        res = archive_memory(paths, args.id)
+        if as_json:
+            _out(format_json(res))
+        else:
+            _out(res["message"])
+        return 0
+
+    if sub == "delete":
+        if not args.yes:
+            payload = {"ok": False, "deleted": False, "id": args.id, "message": "未确认删除，请加 --yes"}
+            if as_json:
+                _out(format_json(payload))
+            else:
+                _out(payload["message"])
+            return 0
+        res = delete_memory(paths, args.id)
+        if as_json:
+            _out(format_json(res))
+        else:
+            _out(res["message"])
+        return 0
+
+    if sub == "sync":
+        res = sync_memories(paths, full=bool(args.full))
+        if as_json:
+            _out(format_json(res))
+            return 0 if res.get("ok") else 1
+        _out(res["message"])
+        for e in res.get("errors") or []:
+            _out(f"[错误] {e['path']}: {e['error']}", err=True)
+        return 0 if res.get("ok") else 1
+
+    if sub == "import-legacy":
+        res = import_legacy_memories(
+            paths,
+            source=args.source,
+            dry_run=bool(args.dry_run),
+            yes=bool(args.yes),
+        )
+        if as_json:
+            _out(format_json(res))
+            return 0
+        _out(
+            f"扫描结果: codex={res['found_by_source']['codex']} | "
+            f"workbuddy={res['found_by_source']['workbuddy']} | "
+            f"claude={res['found_by_source']['claude']}"
+        )
+        if res["by_scope"]:
+            _out("按作用域分布: " + ", ".join(f"{k}={v}" for k, v in res["by_scope"].items()))
+        for w in res.get("warnings") or []:
+            _out(f"[提示] {w}", err=True)
+        _out(res["message"])
+        return 0
+
+    if sub == "dedup":
+        res = find_memory_duplicates(paths, threshold=float(args.threshold), scope=args.scope)
+        if as_json:
+            _out(format_json(res))
+            return 0
+        if not res["pairs"]:
+            _out(res["message"])
+            return 0
+        rows = [
+            [str(p["similarity"]), p["scope"], p["a"]["id"], p["b"]["id"], p["a"]["title"][:28], p["b"]["title"][:28]]
+            for p in res["pairs"]
+        ]
+        _out(render_table(["相似度", "作用域", "条目 A", "条目 B", "标题 A", "标题 B"], rows))
+        _out(res["message"])
+        return 0
+
+    if sub == "view":
+        res = build_memory_view(
+            paths,
+            query=args.query,
+            scope=args.scope,
+            kind=args.kind,
+            status=args.status,
+            cwd=args.cwd,
+            mem_id=args.mem_id,
+            limit=int(args.limit),
+        )
+        _out(format_json(res))
+        return 0
+
+    return 1
+
+
+def _cmd_mcp_serve(args: argparse.Namespace) -> int:
+    paths = get_paths()
+    return serve_memory_mcp(
+        paths,
+        default_cwd=args.default_cwd,
+        read_only=bool(args.read_only),
+    )
+
+
+def _cmd_pack(args: argparse.Namespace) -> int:
+    paths = get_paths()
+    sub = args.pack_cmd
+    as_json = bool(getattr(args, "json", False))
+
+    if sub == "stats":
+        res = get_repo_stats(Path(args.repo_path), sample_budget=int(args.budget))
+        if as_json:
+            _out(format_json(res))
+            return 0
+        _out(res["message"])
+        lang_rows = [
+            [lang, format_int(cnt), format_int(res["language_bytes"].get(lang, 0))]
+            for lang, cnt in list(res["language_counts"].items())[:12]
+        ]
+        if lang_rows:
+            _out(render_table(["语言", "文件数", "字节数"], lang_rows))
+        hs = res["git_hotspots"]
+        if hs["available"] and hs["top_files"]:
+            _out("\n近 90 天 Git 热点:")
+            hs_rows = [[x["path"], str(x["changes"])] for x in hs["top_files"][:10]]
+            _out(render_table(["文件", "变更次数"], hs_rows))
+        elif not hs["available"]:
+            _out(f"\nGit 热点: 已降级跳过（{hs['reason']}）")
+        return 0
+
+    if sub == "build":
+        out_p = Path(args.out) if args.out else None
+        res = build_context_pack(
+            paths,
+            Path(args.repo_path),
+            budget=int(args.budget),
+            task=args.task or "",
+            out_path=out_p,
+        )
+        if as_json:
+            _out(format_json(res))
+            return 0
+        _out(res["message"])
+        _out(
+            f"  文件: {res['included_files']}/{res['file_count']}（提取符号 {res['symbol_count']}）"
+            f" | 原始 ~{format_int(res['raw_tokens'])} → 输出 ~{format_int(res['estimated_tokens'])} token"
+            f" | Tier1={res['tier_tokens']['tier1']} Tier2={res['tier_tokens']['tier2']} Tier3={res['tier_tokens']['tier3']}"
+        )
+        return 0
+
+    if sub == "inject":
+        raw_targets = [t.strip() for t in (args.targets or "").split(",") if t.strip()]
+        res = inject_context_pack(
+            paths,
+            Path(args.repo_path),
+            targets=raw_targets or None,
+            budget=int(args.budget),
+            task=args.task or "",
+            dry_run=bool(args.dry_run),
+            yes=bool(args.yes),
+            create=bool(args.create),
+        )
+        if as_json:
+            _out(format_json(res))
+            return 0 if res.get("ok") else 1
+        rows = [
+            [r["target"], r["status"], r["backup_id"] or "-", r["message"]]
+            for r in res["results"]
+        ]
+        _out(render_table(["目标", "状态", "备份编号", "说明"], rows))
+        if res.get("diff"):
+            _out("\n" + res["diff"])
+        _out("\n" + res["message"])
+        for err in res.get("errors") or []:
+            _out(f"[错误] {err}", err=True)
+        return 0 if res.get("ok") else 1
+
+    if sub == "restore":
+        if args.list:
+            backups = [b.to_dict() for b in list_pack_backups(paths, Path(args.repo_path), target=args.target)]
+            if as_json:
+                _out(format_json({"ok": True, "target": args.target, "backups": backups}))
+                return 0
+            if not backups:
+                _out(f"{args.target} 暂无 ContextPack 备份。")
+                return 0
+            rows = [[b["backup_id"], format_int(b["size"]), b["sha256"][:12], b["created_at"]] for b in backups]
+            _out(render_table(["备份编号", "字节数", "SHA256(前12位)", "时间"], rows))
+            return 0
+        res = restore_pack_backup(
+            paths,
+            Path(args.repo_path),
+            args.target,
+            args.backup_id,
+            dry_run=bool(args.dry_run),
+            yes=bool(args.yes),
+        )
+        if as_json:
+            _out(format_json(res))
+            return 0 if res.get("ok") else 1
+        if res.get("diff"):
+            _out(res["diff"])
+        _out(res.get("message") or "")
+        for err in res.get("errors") or []:
+            _out(f"[错误] {err}", err=True)
+        return 0 if res.get("ok") else 1
+
+    if sub == "view":
+        res = build_pack_view(
+            paths,
+            repo=args.repo or "",
+            budget=int(args.budget),
+            task=args.task or "",
+        )
+        _out(format_json(res))
+        return 0
+
+    return 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    _ensure_utf8_stdio()
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    is_mcp_serve = len(raw_argv) > 0 and raw_argv[0] == "mcp-serve"
+    if not is_mcp_serve:
+        _ensure_utf8_stdio()
+    else:
+        reconf = getattr(sys.stderr, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
@@ -2081,6 +3170,27 @@ def main(argv: Sequence[str] | None = None) -> int:
             _out(f"[错误] {msg}", err=True)
         return 2
     except KeysError as exc:
+        msg = str(exc)
+        if getattr(args, "json", False):
+            _out(format_json({"ok": False, "error": msg}))
+        else:
+            _out(f"[错误] {msg}", err=True)
+        return 2
+    except HubError as exc:
+        msg = str(exc)
+        if getattr(args, "json", False):
+            _out(format_json({"ok": False, "error": msg}))
+        else:
+            _out(f"[错误] {msg}", err=True)
+        return 2
+    except MemoryError as exc:
+        msg = str(exc)
+        if getattr(args, "json", False):
+            _out(format_json({"ok": False, "error": msg}))
+        else:
+            _out(f"[错误] {msg}", err=True)
+        return 2
+    except PackError as exc:
         msg = str(exc)
         if getattr(args, "json", False):
             _out(format_json({"ok": False, "error": msg}))

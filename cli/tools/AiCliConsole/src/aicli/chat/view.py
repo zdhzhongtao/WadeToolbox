@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..memory.scope import load_scope_rules, resolve_cwd_scopes
 from ..paths import AppPaths
 from .config import load_chat_config
 from .search import (
@@ -86,6 +87,15 @@ def build_chat_view(
             full=full,
         )
         detail = dres if dres.get("ok") else {"ok": False, "error": dres.get("error", "未找到会话")}
+        if detail.get("ok"):
+            sess_cwd = str((detail.get("session") or {}).get("cwd") or "").strip()
+            try:
+                scope_rules = load_scope_rules(paths.config_path)
+                resolved = resolve_cwd_scopes(sess_cwd, scope_rules)
+                suggested_scope = resolved.get("client_scope") or resolved.get("repo_scope") or "global"
+            except Exception:
+                suggested_scope = "global"
+            detail["suggested_scope"] = suggested_scope
 
     return {
         "ok": True,

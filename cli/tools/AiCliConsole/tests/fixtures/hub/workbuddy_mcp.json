@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "manual-wb": {
+      "url": "https://example.invalid/wb-mcp",
+      "transport": "http",
+      "disabled": false
+    }
+  }
+}

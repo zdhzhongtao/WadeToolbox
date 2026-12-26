@@ -17,12 +17,18 @@
     "%APPDATA%/AiCliConsole/config.toml",
     "%APPDATA%/AiCliConsole/creds.json",
     "%APPDATA%/AiCliConsole/keys.json",
+    "%APPDATA%/AiCliConsole/hub/manifest.toml",
+    "%APPDATA%/AiCliConsole/hub/mcp.toml",
     "%LOCALAPPDATA%/AiCliConsole/state.json",
+    "%LOCALAPPDATA%/AiCliConsole/hub_state.json",
+    "%USERPROFILE%/.claude.json",
     "%USERPROFILE%/.claude/settings.json",
     "%USERPROFILE%/.codex/config.toml",
     "%USERPROFILE%/.kimi-code/config.toml",
     "%USERPROFILE%/.gemini/.env",
-    "%USERPROFILE%/.config/opencode/opencode.json"
+    "%USERPROFILE%/.config/opencode/opencode.json",
+    "%USERPROFILE%/.copilot/mcp-config.json",
+    "%USERPROFILE%/.workbuddy/mcp.json"
   ],
   "log_files": [
     {
@@ -36,6 +42,12 @@
       "label": "会话索引日志",
       "path": "%LOCALAPPDATA%/AiCliConsole/logs/chat_index.log",
       "format": "text"
+    },
+    {
+      "id": "mcp-memory",
+      "label": "MCP 共享记忆日志",
+      "path": "%LOCALAPPDATA%/AiCliConsole/logs/mcp_memory.log",
+      "format": "text"
     }
   ],
   "groups": [
@@ -48,6 +60,15 @@
         "models-view",
         "usage-view",
         "chat-view"
+      ]
+    },
+    {
+      "id": "control-plane",
+      "label": "控制面",
+      "commands": [
+        "hub-view",
+        "mem-view",
+        "pack-view"
       ]
     },
     {
@@ -827,9 +848,13 @@
       "id": "creds-health-add",
       "argv": ["creds-health", "add"],
       "label": "登记凭据元数据",
+      "description": "登记 ADO PAT / Dataverse ClientSecret / .pfx 证书到期元数据（不存明文）",
       "mode": "write",
-      "expose": false,
+      "menu": false,
+      "confirm": false,
+      "previewable": false,
       "output": "json",
+      "result": { "ok_path": "ok" },
       "params": [
         { "name": "id", "label": "登记 ID", "kind": "option", "flag": "--id", "type": "string", "required": true },
         { "name": "kind", "label": "类型", "kind": "option", "flag": "--kind", "type": "enum", "enum": ["ado_pat", "dataverse_secret", "pfx_cert"], "required": true },
@@ -846,9 +871,13 @@
       "id": "creds-health-update",
       "argv": ["creds-health", "update"],
       "label": "更新凭据元数据",
+      "description": "更新已登记凭据的到期日、显示名称、客户或续期指引",
       "mode": "write",
-      "expose": false,
+      "menu": false,
+      "confirm": false,
+      "previewable": false,
       "output": "json",
+      "result": { "ok_path": "ok" },
       "params": [
         { "name": "id", "label": "凭据登记 ID", "kind": "positional", "position": 0, "type": "string", "required": true },
         { "name": "expires", "label": "新的到期日", "kind": "option", "flag": "--expires", "type": "date" },
@@ -858,6 +887,524 @@
         { "name": "git_check", "label": "git 校验地址", "kind": "option", "flag": "--git-check", "type": "string" },
         { "name": "path", "label": "证书/凭据路径", "kind": "option", "flag": "--path", "type": "string", "hidden": true },
         { "name": "command", "label": "续期命令", "kind": "option", "flag": "--command", "type": "string", "hidden": true }
+      ]
+    },
+    {
+      "id": "creds-health-remove",
+      "argv": ["creds-health", "remove"],
+      "label": "删除凭据登记",
+      "description": "移除凭据到期登记元数据（不删除任何实际凭据）",
+      "mode": "danger",
+      "menu": false,
+      "confirm": true,
+      "previewable": true,
+      "output": "json",
+      "preview_args": [],
+      "commit_args": ["--yes"],
+      "result": { "ok_path": "ok" },
+      "params": [
+        { "name": "id", "label": "凭据登记 ID", "kind": "positional", "position": 0, "type": "string", "required": true }
+      ]
+    },
+    {
+      "id": "hub-view",
+      "argv": ["hub", "view"],
+      "label": "资产管家",
+      "description": "统一管理 Skills / MCP / Rules 单一事实源并安全同步至各 AI CLI",
+      "mode": "read",
+      "output": "json",
+      "auto_run": true,
+      "hide_form": true,
+      "view": "hub",
+      "view_path": "webui/views/hub.js",
+      "params": [
+        { "name": "profile", "label": "Profile", "kind": "option", "flag": "--profile", "type": "string" },
+        { "name": "target", "label": "预览目标端", "kind": "option", "flag": "--target", "type": "enum", "enum": ["claude", "codex", "gemini", "copilot", "workbuddy", "opencode", "agents", "kimi"] }
+      ]
+    },
+    {
+      "id": "hub-init",
+      "argv": ["hub", "init"],
+      "label": "初始化 Hub 事实源",
+      "description": "幂等创建 %APPDATA%\\AiCliConsole\\hub\\ 目录与清单模板",
+      "mode": "write",
+      "menu": false,
+      "confirm": false,
+      "previewable": false,
+      "output": "json",
+      "result": { "ok_path": "ok" }
+    },
+    {
+      "id": "hub-discover-import",
+      "argv": ["hub", "discover"],
+      "label": "扫描并收纳资产到 Hub",
+      "description": "只读扫描本机各 CLI，预演后将未收纳的 MCP 与 Skills 收纳进 Hub（敏感值转占位符）",
+      "mode": "write",
+      "menu": false,
+      "confirm": true,
+      "previewable": true,
+      "output": "json",
+      "inject_args": ["--import"],
+      "preview_args": ["--dry-run"],
+      "commit_args": ["--yes"],
+      "result": { "ok_path": "ok" },
+      "params": [
+        { "name": "target", "label": "目标端筛选", "kind": "option", "flag": "--target", "type": "enum", "enum": ["claude", "codex", "gemini", "copilot", "workbuddy", "opencode", "agents", "kimi"] },
+        { "name": "kind", "label": "资产类型", "kind": "option", "flag": "--kind", "type": "enum", "enum": ["mcp", "skills", "rules"] }
+      ]
+    },
+    {
+      "id": "hub-sync",
+      "argv": ["hub", "sync"],
+      "label": "同步 Hub 资产到目标端",
+      "description": "先预演脱敏 diff，确认后备份并原子同步（外部修改需勾选强制覆盖）",
+      "mode": "danger",
+      "menu": false,
+      "confirm": true,
+      "previewable": true,
+      "output": "json",
+      "preview_args": ["--dry-run"],
+      "commit_args": ["--yes"],
+      "escalations": [
+        {
+          "flag": "--force",
+          "label": "检测到目标文件/镜像被外部修改或存在同名冲突，确认强制覆盖",
+          "when_result_path": "external_modified",
+          "error_match": "外部修改"
+        }
+      ],
+      "result": { "ok_path": "ok" },
+      "params": [
+        { "name": "target", "label": "目标端（留空同步全部）", "kind": "option", "flag": "--target", "type": "enum", "enum": ["claude", "codex", "gemini", "copilot", "workbuddy", "opencode", "agents", "kimi"] },
+        { "name": "kind", "label": "资产类型（留空同步全部）", "kind": "option", "flag": "--kind", "type": "enum", "enum": ["mcp", "skills", "rules"] },
+        { "name": "profile", "label": "Profile", "kind": "option", "flag": "--profile", "type": "string" },
+        { "name": "skill_mode", "label": "Skills 同步模式", "kind": "option", "flag": "--skill-mode", "type": "enum", "enum": ["junction", "copy"] }
+      ]
+    },
+    {
+      "id": "hub-mcp-add",
+      "argv": ["hub", "mcp", "add"],
+      "label": "新增 Hub MCP 定义",
+      "description": "写入 hub\\mcp.toml（敏感环境变量仅允许 ${env:VAR} 占位符）",
+      "mode": "write",
+      "menu": false,
+      "confirm": false,
+      "previewable": false,
+      "output": "json",
+      "result": { "ok_path": "ok" },
+      "params": [
+        { "name": "name", "label": "MCP 名称", "kind": "option", "flag": "--name", "type": "string", "required": true, "placeholder": "如 context7" },
+        { "name": "transport", "label": "协议", "kind": "option", "flag": "--transport", "type": "enum", "enum": ["stdio", "http", "sse"], "default": "stdio" },
+        { "name": "command", "label": "命令（stdio）", "kind": "option", "flag": "--command", "type": "string", "placeholder": "如 npx" },
+        { "name": "args", "label": "参数（可多项）", "kind": "option", "flag": "--arg", "type": "string", "multiple": true },
+        { "name": "url", "label": "URL（http/sse）", "kind": "option", "flag": "--url", "type": "string" },
+        { "name": "env", "label": "环境变量 KEY=VALUE（仅占位符）", "kind": "option", "flag": "--env", "type": "string", "multiple": true },
+        { "name": "header", "label": "请求头 KEY=VALUE（仅占位符）", "kind": "option", "flag": "--header", "type": "string", "multiple": true },
+        { "name": "target", "label": "限定目标端", "kind": "option", "flag": "--target", "type": "enum", "enum": ["claude", "codex", "gemini", "copilot", "workbuddy", "opencode"], "multiple": true },
+        { "name": "profile", "label": "Profile（可多项）", "kind": "option", "flag": "--profile", "type": "string", "multiple": true },
+        { "name": "read_only", "label": "只读工具标记", "kind": "flag", "flag": "--read-only", "type": "bool" },
+        { "name": "description", "label": "说明", "kind": "option", "flag": "--description", "type": "string" }
+      ]
+    },
+    {
+      "id": "hub-mcp-toggle",
+      "argv": ["hub", "mcp", "toggle"],
+      "label": "启停 Hub MCP",
+      "description": "启用或停用指定 MCP 定义",
+      "mode": "write",
+      "menu": false,
+      "confirm": false,
+      "previewable": false,
+      "output": "json",
+      "result": { "ok_path": "ok" },
+      "params": [
+        { "name": "name", "label": "MCP 名称", "kind": "positional", "position": 0, "type": "string", "required": true },
+        { "name": "enable", "label": "启用", "kind": "flag", "flag": "--enable", "type": "bool" },
+        { "name": "disable", "label": "停用", "kind": "flag", "flag": "--disable", "type": "bool" }
+      ]
+    },
+    {
+      "id": "hub-mcp-remove",
+      "argv": ["hub", "mcp", "remove"],
+      "label": "移除 Hub MCP",
+      "description": "从 hub\\mcp.toml 移除（默认保留托管标记，下次 sync 清理目标端同名项）",
+      "mode": "danger",
+      "menu": false,
+      "confirm": true,
+      "previewable": false,
+      "output": "json",
+      "result": { "ok_path": "ok" },
+      "params": [
+        { "name": "name", "label": "MCP 名称", "kind": "positional", "position": 0, "type": "string", "required": true },
+        { "name": "drop_managed", "label": "同时解除托管（不在目标端删除）", "kind": "flag", "flag": "--drop-managed", "type": "bool" }
+      ]
+    },
+    {
+      "id": "hub-skills-link",
+      "argv": ["hub", "skills", "link"],
+      "label": "配置并同步 Skill",
+      "description": "设置 Skill 的启停/分发目标端，并可立即预演同步",
+      "mode": "write",
+      "menu": false,
+      "confirm": true,
+      "previewable": true,
+      "output": "json",
+      "preview_args": ["--dry-run"],
+      "commit_args": ["--yes"],
+      "escalations": [
+        {
+          "flag": "--force",
+          "label": "检测到目标 Skill 冲突或镜像漂移，确认强制覆盖",
+          "when_result_path": "sync.external_modified",
+          "error_match": "覆盖"
+        }
+      ],
+      "result": { "ok_path": "ok" },
+      "params": [
+        { "name": "name", "label": "Skill 名称", "kind": "positional", "position": 0, "type": "string", "required": true },
+        { "name": "target", "label": "分发目标端", "kind": "option", "flag": "--target", "type": "enum", "enum": ["claude", "codex", "workbuddy", "agents"], "multiple": true },
+        { "name": "enable", "label": "启用", "kind": "flag", "flag": "--enable", "type": "bool" },
+        { "name": "disable", "label": "停用", "kind": "flag", "flag": "--disable", "type": "bool" },
+        { "name": "apply", "label": "立即同步目标端", "kind": "flag", "flag": "--apply", "type": "bool", "default": true },
+        { "name": "skill_mode", "label": "同步模式", "kind": "option", "flag": "--skill-mode", "type": "enum", "enum": ["junction", "copy"] }
+      ]
+    },
+    {
+      "id": "hub-restore",
+      "argv": ["hub", "restore"],
+      "label": "Hub 配置回滚",
+      "description": "从 Hub 备份精准回滚指定目标端的 MCP 或 Rules 文件",
+      "mode": "danger",
+      "menu": false,
+      "confirm": true,
+      "previewable": true,
+      "output": "json",
+      "preview_args": ["--dry-run"],
+      "commit_args": ["--yes"],
+      "escalations": [
+        {
+          "flag": "--force",
+          "label": "检测到目标文件被外部修改，确认强制覆盖回滚",
+          "when_result_path": "external_modified",
+          "error_match": "外部修改"
+        }
+      ],
+      "result": { "ok_path": "ok" },
+      "params": [
+        { "name": "target", "label": "目标端", "kind": "positional", "position": 0, "type": "enum", "enum": ["claude", "codex", "gemini", "copilot", "workbuddy", "opencode"], "required": true },
+        {
+          "name": "backup_id",
+          "label": "备份编号（留空回滚最新）",
+          "kind": "positional",
+          "position": 1,
+          "type": "enum",
+          "required": false,
+          "options_from": {
+            "command": "hub-view",
+            "items_path": "backups.{target}",
+            "value_path": "backup_id",
+            "label_path": "backup_id",
+            "description_path": "created_at"
+          }
+        },
+        { "name": "kind", "label": "类型筛选", "kind": "option", "flag": "--kind", "type": "enum", "enum": ["mcp", "rules"] }
+      ]
+    },
+    {
+      "id": "hub-mcp-preset",
+      "argv": ["hub", "mcp", "preset"],
+      "label": "预置内置 MCP",
+      "description": "一键将内置 aicli-memory MCP Server 注册到 hub\\mcp.toml",
+      "mode": "write",
+      "menu": false,
+      "confirm": false,
+      "previewable": false,
+      "output": "json",
+      "result": { "ok_path": "ok" },
+      "params": [
+        { "name": "name", "label": "预置名称", "kind": "positional", "position": 0, "type": "enum", "enum": ["aicli-memory"], "default": "aicli-memory" },
+        { "name": "target", "label": "限定目标端", "kind": "option", "flag": "--target", "type": "enum", "enum": ["claude", "codex", "gemini", "copilot", "workbuddy", "opencode"], "multiple": true },
+        { "name": "read_only", "label": "只读模式", "kind": "flag", "flag": "--read-only", "type": "bool" }
+      ]
+    },
+    {
+      "id": "hub-env-check",
+      "argv": ["hub", "env-check"],
+      "label": "检查 MCP 环境变量",
+      "description": "检查启用的 MCP Server 引用的 ${env:VAR} 占位符是否已设置（不输出值）",
+      "mode": "read",
+      "menu": false,
+      "output": "json",
+      "result": { "warning_exit_codes": [1] }
+    },
+    {
+      "id": "mem-view",
+      "argv": ["mem", "view"],
+      "label": "共享记忆",
+      "description": "MemoryBridge：跨 Agent 共享本地记忆、客户作用域防火墙、草稿审阅与归档",
+      "mode": "read",
+      "output": "json",
+      "auto_run": true,
+      "hide_form": true,
+      "view": "memory",
+      "view_path": "webui/views/memory.js",
+      "params": [
+        { "name": "query", "label": "关键词", "kind": "option", "flag": "--query", "type": "string" },
+        { "name": "scope", "label": "作用域", "kind": "option", "flag": "--scope", "type": "string" },
+        { "name": "kind", "label": "类型", "kind": "option", "flag": "--kind", "type": "enum", "enum": ["fact", "pref", "pitfall", "decision", "workflow"] },
+        { "name": "status", "label": "状态", "kind": "option", "flag": "--status", "type": "enum", "enum": ["all", "active", "draft", "archived", "superseded"] },
+        { "name": "cwd", "label": "工作目录", "kind": "option", "flag": "--cwd", "type": "string" },
+        { "name": "id", "label": "记忆 ID", "kind": "option", "flag": "--id", "type": "string" },
+        { "name": "limit", "label": "返回条数", "kind": "option", "flag": "--limit", "type": "int", "default": 50 }
+      ]
+    },
+    {
+      "id": "mem-add",
+      "argv": ["mem", "add"],
+      "label": "新增共享记忆",
+      "description": "写入 Markdown 事实源并同步至 memory.db（默认拦截敏感内容，保留 UUID/GUID）",
+      "mode": "write",
+      "menu": false,
+      "confirm": false,
+      "previewable": false,
+      "output": "json",
+      "result": { "ok_path": "ok" },
+      "params": [
+        { "name": "title", "label": "标题", "kind": "option", "flag": "--title", "type": "string", "required": true },
+        { "name": "content", "label": "正文", "kind": "option", "flag": "--content", "type": "text", "required": true },
+        { "name": "scope", "label": "作用域（global / repo:<name> / client:<name>）", "kind": "option", "flag": "--scope", "type": "string", "required": true, "default": "global" },
+        { "name": "kind", "label": "类型", "kind": "option", "flag": "--kind", "type": "enum", "enum": ["fact", "pref", "pitfall", "decision", "workflow"], "default": "fact" },
+        { "name": "tags", "label": "标签（逗号分隔）", "kind": "option", "flag": "--tags", "type": "string" },
+        { "name": "status", "label": "初始状态", "kind": "option", "flag": "--status", "type": "enum", "enum": ["active", "draft"], "default": "active" },
+        { "name": "allow_redacted", "label": "命中敏感信息时以掩码形式写入", "kind": "flag", "flag": "--allow-redacted", "type": "bool" }
+      ]
+    },
+    {
+      "id": "mem-edit",
+      "argv": ["mem", "edit"],
+      "label": "编辑共享记忆",
+      "description": "修改记忆标题、正文、作用域、标签或状态",
+      "mode": "write",
+      "menu": false,
+      "confirm": false,
+      "previewable": false,
+      "output": "json",
+      "result": { "ok_path": "ok" },
+      "params": [
+        { "name": "id", "label": "记忆 ID", "kind": "positional", "position": 0, "type": "string", "required": true },
+        { "name": "title", "label": "新标题", "kind": "option", "flag": "--title", "type": "string" },
+        { "name": "content", "label": "新正文", "kind": "option", "flag": "--content", "type": "text" },
+        { "name": "scope", "label": "新作用域", "kind": "option", "flag": "--scope", "type": "string" },
+        { "name": "kind", "label": "新类型", "kind": "option", "flag": "--kind", "type": "enum", "enum": ["fact", "pref", "pitfall", "decision", "workflow"] },
+        { "name": "tags", "label": "新标签（逗号分隔）", "kind": "option", "flag": "--tags", "type": "string" },
+        { "name": "status", "label": "状态", "kind": "option", "flag": "--status", "type": "enum", "enum": ["active", "draft", "archived", "superseded"] },
+        { "name": "allow_redacted", "label": "命中敏感信息时以掩码形式写入", "kind": "flag", "flag": "--allow-redacted", "type": "bool" }
+      ]
+    },
+    {
+      "id": "mem-approve",
+      "argv": ["mem", "approve"],
+      "label": "批准草稿记忆生效",
+      "description": "将 draft 草稿状态改为 active",
+      "mode": "write",
+      "menu": false,
+      "confirm": false,
+      "previewable": false,
+      "output": "json",
+      "result": { "ok_path": "ok" },
+      "params": [
+        { "name": "id", "label": "记忆 ID", "kind": "positional", "position": 0, "type": "string", "required": true }
+      ]
+    },
+    {
+      "id": "mem-approve-all",
+      "argv": ["mem", "approve"],
+      "label": "批量批准草稿记忆",
+      "description": "批量将草稿（draft）记忆批准生效为 active（可选按作用域筛选）",
+      "mode": "write",
+      "menu": false,
+      "confirm": true,
+      "previewable": false,
+      "inject_args": ["--all-drafts"],
+      "output": "json",
+      "result": { "ok_path": "ok" },
+      "params": [
+        { "name": "scope", "label": "限定作用域（留空全部）", "kind": "option", "flag": "--scope", "type": "string" }
+      ]
+    },
+    {
+      "id": "mem-merge",
+      "argv": ["mem", "merge"],
+      "label": "融合两条相似记忆",
+      "description": "预览 diff 后将 drop_id 融合入 keep_id，并将 drop_id 标记为 superseded（禁止跨客户融合）",
+      "mode": "write",
+      "menu": false,
+      "confirm": true,
+      "previewable": true,
+      "preview_args": ["--dry-run"],
+      "commit_args": ["--yes"],
+      "output": "json",
+      "result": { "ok_path": "ok" },
+      "params": [
+        { "name": "keep_id", "label": "保留记忆 ID", "kind": "positional", "position": 0, "type": "string", "required": true },
+        { "name": "drop_id", "label": "被融合记忆 ID", "kind": "positional", "position": 1, "type": "string", "required": true },
+        { "name": "title", "label": "新标题（可选）", "kind": "option", "flag": "--title", "type": "string" },
+        { "name": "content", "label": "自定义融合正文（可选）", "kind": "option", "flag": "--content", "type": "text" },
+        { "name": "tags", "label": "新标签（可选，逗号分隔）", "kind": "option", "flag": "--tags", "type": "string" },
+        { "name": "allow_redacted", "label": "命中敏感信息时以掩码形式写入", "kind": "flag", "flag": "--allow-redacted", "type": "bool" }
+      ]
+    },
+    {
+      "id": "mem-archive",
+      "argv": ["mem", "archive"],
+      "label": "归档共享记忆",
+      "description": "将记忆状态改为 archived（保留 Markdown 事实源）",
+      "mode": "write",
+      "menu": false,
+      "confirm": false,
+      "previewable": false,
+      "output": "json",
+      "result": { "ok_path": "ok" },
+      "params": [
+        { "name": "id", "label": "记忆 ID", "kind": "positional", "position": 0, "type": "string", "required": true }
+      ]
+    },
+    {
+      "id": "mem-delete",
+      "argv": ["mem", "delete"],
+      "label": "删除共享记忆",
+      "description": "删除记忆 Markdown 文件与索引记录",
+      "mode": "danger",
+      "menu": false,
+      "confirm": true,
+      "previewable": true,
+      "output": "json",
+      "preview_args": [],
+      "commit_args": ["--yes"],
+      "result": { "ok_path": "ok" },
+      "params": [
+        { "name": "id", "label": "记忆 ID", "kind": "positional", "position": 0, "type": "string", "required": true }
+      ]
+    },
+    {
+      "id": "mem-sync",
+      "argv": ["mem", "sync"],
+      "label": "回刷记忆索引",
+      "description": "扫描 hub\\memories\\ Markdown 事实源并回刷 memory.db FTS5 索引",
+      "mode": "write",
+      "menu": false,
+      "confirm": false,
+      "previewable": false,
+      "output": "json",
+      "result": { "ok_path": "ok" },
+      "params": [
+        { "name": "full", "label": "全量重建", "kind": "flag", "flag": "--full", "type": "bool" }
+      ]
+    },
+    {
+      "id": "mem-import-legacy",
+      "argv": ["mem", "import-legacy"],
+      "label": "导入历史记忆为草稿",
+      "description": "只读扫描 Codex / WorkBuddy / Claude 历史记忆并导入为 draft（不改源文件）",
+      "mode": "write",
+      "menu": false,
+      "confirm": true,
+      "previewable": true,
+      "output": "json",
+      "preview_args": ["--dry-run"],
+      "commit_args": ["--yes"],
+      "result": { "ok_path": "ok" },
+      "params": [
+        { "name": "source", "label": "历史来源", "kind": "option", "flag": "--source", "type": "enum", "enum": ["all", "codex", "workbuddy", "claude"], "default": "all" }
+      ]
+    },
+    {
+      "id": "pack-view",
+      "argv": ["pack", "view"],
+      "label": "上下文编译",
+      "description": "ContextPack：按 Token 预算静态提取仓库架构骨架、预览压缩比与注入受托管 Rules 区块",
+      "mode": "read",
+      "output": "json",
+      "auto_run": true,
+      "hide_form": true,
+      "view": "pack",
+      "view_path": "webui/views/pack.js",
+      "params": [
+        { "name": "repo", "label": "仓库路径", "kind": "option", "flag": "--repo", "type": "string" },
+        { "name": "budget", "label": "Token 预算", "kind": "option", "flag": "--budget", "type": "int", "default": 16000 },
+        { "name": "task", "label": "任务关键词", "kind": "option", "flag": "--task", "type": "string" }
+      ]
+    },
+    {
+      "id": "pack-stats",
+      "argv": ["pack", "stats"],
+      "label": "仓库上下文统计",
+      "description": "只读统计目标仓库语言构成、文件数、近 90 天 Git 热点与压缩比估算",
+      "mode": "read",
+      "menu": false,
+      "output": "json",
+      "params": [
+        { "name": "repo_path", "label": "仓库路径", "kind": "positional", "position": 0, "type": "string", "required": true },
+        { "name": "budget", "label": "参考预算", "kind": "option", "flag": "--budget", "type": "int", "default": 16000 }
+      ]
+    },
+    {
+      "id": "pack-build",
+      "argv": ["pack", "build"],
+      "label": "生成 ContextPack 报告",
+      "description": "静态编译仓库架构骨架并输出 Markdown 至 reports\\pack-*.md（对目标仓库只读）",
+      "mode": "write",
+      "menu": false,
+      "confirm": false,
+      "previewable": false,
+      "output": "json",
+      "async": true,
+      "result": { "ok_path": "ok" },
+      "artifacts": [{ "path": "report_path", "label": "ContextPack 报告" }],
+      "params": [
+        { "name": "repo_path", "label": "仓库路径", "kind": "positional", "position": 0, "type": "string", "required": true },
+        { "name": "budget", "label": "Token 预算", "kind": "option", "flag": "--budget", "type": "int", "default": 16000 },
+        { "name": "task", "label": "任务关键词", "kind": "option", "flag": "--task", "type": "string" }
+      ]
+    },
+    {
+      "id": "pack-inject",
+      "argv": ["pack", "inject"],
+      "label": "注入受托管 Rules 区块",
+      "description": "先预演 diff，确认后备份到 backups\\pack\\ 并原子更新 CLAUDE.md / AGENTS.md / GEMINI.md 受托管区块",
+      "mode": "danger",
+      "menu": false,
+      "confirm": true,
+      "previewable": true,
+      "output": "json",
+      "preview_args": ["--dry-run"],
+      "commit_args": ["--yes"],
+      "result": { "ok_path": "ok" },
+      "params": [
+        { "name": "repo_path", "label": "仓库路径", "kind": "positional", "position": 0, "type": "string", "required": true },
+        { "name": "targets", "label": "目标（逗号分隔，留空自动）", "kind": "option", "flag": "--targets", "type": "string" },
+        { "name": "budget", "label": "Token 预算", "kind": "option", "flag": "--budget", "type": "int", "default": 8000 },
+        { "name": "task", "label": "任务关键词", "kind": "option", "flag": "--task", "type": "string" },
+        { "name": "create", "label": "目标文件不存在时新建", "kind": "flag", "flag": "--create", "type": "bool" }
+      ]
+    },
+    {
+      "id": "pack-restore",
+      "argv": ["pack", "restore"],
+      "label": "回滚 ContextPack 规则区块",
+      "description": "从 backups\\pack\\ 备份回滚仓库 CLAUDE.md / AGENTS.md / GEMINI.md",
+      "mode": "danger",
+      "menu": false,
+      "confirm": true,
+      "previewable": true,
+      "output": "json",
+      "preview_args": ["--dry-run"],
+      "commit_args": ["--yes"],
+      "result": { "ok_path": "ok" },
+      "params": [
+        { "name": "repo_path", "label": "仓库路径", "kind": "positional", "position": 0, "type": "string", "required": true },
+        { "name": "target", "label": "目标端", "kind": "positional", "position": 1, "type": "enum", "enum": ["claude", "codex", "gemini"], "required": true },
+        { "name": "backup_id", "label": "备份编号（留空回滚最新）", "kind": "positional", "position": 2, "type": "string", "required": false }
       ]
     }
   ]

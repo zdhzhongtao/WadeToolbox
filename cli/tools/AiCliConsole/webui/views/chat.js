@@ -263,6 +263,10 @@ function runCommand(command, params) {
   parent.postMessage({ type: "run", command, params: params || {} }, "*");
 }
 
+function navigateCommand(command, params) {
+  parent.postMessage({ type: "navigate", command, params: params || {} }, "*");
+}
+
 function buildViewParams(overrides) {
   const merged = { ...formState, ...(overrides || {}) };
   const out = {};
@@ -494,6 +498,35 @@ function renderDetailPanel(detail) {
           }),
         })
       : null,
+    h("button", {
+      class: "btn sm",
+      text: "提炼为共享记忆",
+      onclick: () => {
+        let firstUser = "";
+        let lastAssistant = "";
+        for (const t of turns) {
+          for (const m of (t.messages || [])) {
+            if (m.role === "user" && !firstUser && m.text) firstUser = String(m.text).trim();
+            if (m.role === "assistant" && m.text) lastAssistant = String(m.text).trim();
+          }
+        }
+        const rawTitle = (firstUser.split(/\r?\n/)[0] || `会话 ${String(sess.session_id || "").slice(0, 12)}`).trim();
+        const title = rawTitle.length > 60 ? `${rawTitle.slice(0, 59)}…` : rawTitle;
+        const parts = [];
+        if (firstUser) parts.push(`【问题】\n${firstUser.slice(0, 400)}`);
+        if (lastAssistant) parts.push(`【结论】\n${lastAssistant.slice(0, 1000)}`);
+        const content = parts.join("\n\n").slice(0, 1500) || `来源会话：${sess.session_id}`;
+        const tags = ["from-chat", sess.tool, sess.project].filter(Boolean).join(",");
+        navigateCommand("mem-add", {
+          title,
+          content,
+          scope: detail.suggested_scope || "global",
+          kind: "fact",
+          tags,
+          status: "draft",
+        });
+      },
+    }),
     h("button", {
       class: "btn sm",
       text: "导出 Markdown",

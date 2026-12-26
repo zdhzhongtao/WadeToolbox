@@ -540,13 +540,17 @@ class TestOverview(_IsolatedEnv):
                 self.assertTrue((ROOT / c["view_path"]).is_file())
         # keys-auto-switch should not turn exit code 1 into warning (blocks failure escalation)
         self.assertNotIn("warning_exit_codes", cmds["keys-auto-switch"].get("result", {}))
-        # Sidebar menu should contain the 6 focused page-level entries (including chat-view)
+        # Sidebar menu should contain the 9 focused page-level entries (including chat-view, hub-view, mem-view, and pack-view)
         menu_ids = [cid for g in m.get("groups", []) for cid in g["commands"]]
-        self.assertEqual(menu_ids, ["overview", "keys-view", "models-view", "usage-view", "chat-view", "doctor"])
-        for cid in ("keys-add", "keys-update", "keys-delete", "models-add", "models-remove", "use", "sync-from", "reset-official", "price-set"):
+        self.assertEqual(menu_ids, ["overview", "keys-view", "models-view", "usage-view", "chat-view", "hub-view", "mem-view", "pack-view", "doctor"])
+        for cid in ("keys-add", "keys-update", "keys-delete", "models-add", "models-remove", "use", "sync-from", "reset-official", "price-set", "creds-health-add", "creds-health-update", "creds-health-remove"):
             self.assertTrue(cmds[cid].get("expose", True), cid)
             self.assertFalse(cmds[cid].get("menu", True), cid)
-        for pid in ("overview", "keys-view", "models-view", "usage-view", "chat-view"):
+        for ch_cmd in ("creds-health-add", "creds-health-update"):
+            pmap = {p["name"]: p for p in cmds[ch_cmd]["params"]}
+            self.assertTrue(pmap["path"]["hidden"], ch_cmd)
+            self.assertTrue(pmap["command"]["hidden"], ch_cmd)
+        for pid in ("overview", "keys-view", "models-view", "usage-view", "chat-view", "hub-view", "mem-view", "pack-view"):
             self.assertTrue(cmds[pid].get("hide_form", False), pid)
             self.assertTrue(cmds[pid].get("auto_run", False), pid)
         # keys-add preset uses overview catalog presets scoped by tool (no extra args since overview injects --no-sync)

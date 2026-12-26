@@ -1,0 +1,21 @@
+{
+  "numStartups": 42,
+  "installMethod": "native",
+  "userID": "synthetic-user-id",
+  "mcpServers": {
+    "existing-claude-mcp": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["server.js"],
+      "env": {
+        "SERVICE_ENV": "dev",
+        "SERVICE_CLIENT_SECRET": "fake-secret-do-not-persist-123456"
+      }
+    }
+  },
+  "projects": {
+    "C:\\demo": {
+      "mcpServers": {}
+    }
+  }
+}

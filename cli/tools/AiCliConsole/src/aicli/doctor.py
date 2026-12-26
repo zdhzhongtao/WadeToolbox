@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any
 
 from .creds import CredsHealthError, health_report
+from .hub.models import HubError
+from .hub.store import check_mcp_env_vars
 from .paths import LEGACY_SCRIPTS, AppPaths
 from .providers import load_catalog, strip_context_suffix
 from .secrets import SecretsError, SecretStore, is_dpapi_available
@@ -217,6 +219,33 @@ def run_doctor(paths: AppPaths, *, legacy_scripts: dict[str, Path] | None = None
         elif entry["status"] == "expiring":
             warnings.append(f"[凭据即将到期] {label} 到期于 {entry['expires_on']}，{entry['message']}")
 
+    # 5. Hub MCP ${env:VAR} readiness check (values are never read into output)
+    hub_env: dict[str, Any] = {
+        "ok": True,
+        "total": 0,
+        "missing_count": 0,
+        "missing": [],
+        "vars": [],
+        "message": "尚未初始化 Hub mcp.toml",
+    }
+    if paths.hub_mcp_path.exists():
+        try:
+            hub_env = check_mcp_env_vars(paths)
+            if hub_env["missing"]:
+                warnings.append(
+                    f"[Hub MCP 环境变量缺失] 以下占位符未在当前环境设置: {', '.join(hub_env['missing'])}"
+                )
+        except HubError as exc:
+            hub_env = {
+                "ok": False,
+                "total": 0,
+                "missing_count": 0,
+                "missing": [],
+                "vars": [],
+                "message": str(exc),
+            }
+            warnings.append(f"[Hub MCP] 读取失败: {exc}")
+
     return {
         "python_version": sys.version.split()[0],
         "platform": sys.platform,
@@ -226,6 +255,7 @@ def run_doctor(paths: AppPaths, *, legacy_scripts: dict[str, Path] | None = None
         "tools": tools_report,
         "usage": usage_info,
         "creds": creds_info,
+        "hub_env": hub_env,
         "issues": issues,
         "warnings": warnings,
         "ok": len(issues) == 0,

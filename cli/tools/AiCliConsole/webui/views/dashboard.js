@@ -699,6 +699,73 @@ function renderKeysPage(data, agents) {
   }
   drawList();
   wrap.appendChild(listHost);
+
+  const creds = data.creds || {};
+  const credItems = Array.isArray(creds.items) ? creds.items : [];
+  const credSection = h("div", { class: "card", style: "display:flex;flex-direction:column;gap:10px" }, [
+    h("div", { class: "row-between" }, [
+      h("div", {}, [
+        h("h3", { class: "section-title", text: "凭据到期登记（ADO PAT / ClientSecret / 证书）" }),
+        h("div", { class: "small muted", text: "仅保存到期元数据与续期指引，不保存任何明文凭据；过期/即将到期将在工作台与 doctor 告警。" }),
+      ]),
+      h("button", {
+        class: "btn sm",
+        text: "+ 登记凭据",
+        onclick: () => navigateCommand("creds-health-add", {}),
+      }),
+    ]),
+  ]);
+  if (credItems.length > 0) {
+    credSection.appendChild(buildTable([
+      {
+        key: "label", label: "名称 / ID",
+        render: (r) => h("div", { class: "primary-cell" }, [
+          h("span", { class: "primary-title", text: r.label || r.id }),
+          h("span", { class: "primary-sub mono", text: r.id }),
+        ]),
+      },
+      { key: "kind_label", label: "类型" },
+      { key: "customer", label: "客户/项目" },
+      { key: "expires_on", label: "到期日", mono: true },
+      {
+        key: "status", label: "状态",
+        render: (r) => {
+          const st = String(r.status || "");
+          const cls = (st === "expired" || st === "invalid") ? "badge-danger" : (st === "expiring" ? "badge-warn" : "badge-ok");
+          return h("span", { class: `badge ${cls}`, text: r.message || st });
+        },
+      },
+      { key: "renew_hint", label: "续期指引", cls: "wrap-cell small muted" },
+      {
+        key: "actions", label: "操作", cls: "actions",
+        render: (r) => h("div", { class: "row-actions" }, [
+          h("button", {
+            class: "btn xs",
+            text: "更新",
+            onclick: () => navigateCommand("creds-health-update", {
+              id: r.id,
+              expires: r.expires_on || "",
+              label: r.label || "",
+              customer: r.customer || "",
+              hint: r.renew_hint || "",
+              git_check: r.git_check_url || "",
+            }),
+          }),
+          h("button", {
+            class: "btn xs danger-ghost",
+            text: "移除",
+            onclick: () => runCommand("creds-health-remove", { id: r.id }),
+          }),
+        ]),
+      },
+    ], credItems));
+  } else {
+    credSection.appendChild(h("div", {
+      class: "empty",
+      text: "尚未登记到期凭据。点击右上角「+ 登记凭据」追踪 ADO PAT、Dataverse ClientSecret 或 .pfx 证书有效期。",
+    }));
+  }
+  wrap.appendChild(credSection);
   return wrap;
 }
 

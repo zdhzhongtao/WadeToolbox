@@ -31,15 +31,40 @@ class AppPaths:
     backups_dir: Path
     state_path: Path
     history_log_path: Path
+    hub_dir: Path
+    hub_skills_dir: Path
+    hub_rules_dir: Path
+    hub_mcp_path: Path
+    hub_manifest_path: Path
+    hub_backups_dir: Path
+    hub_state_path: Path
+    pack_backups_dir: Path
+    memory_db_path: Path
+    memory_md_dir: Path
+    mcp_log_path: Path
+    claude_json: Path
     claude_settings: Path
     claude_projects: Path
+    claude_skills_dir: Path
+    claude_rules_path: Path
     codex_config: Path
     codex_sessions: Path
+    codex_skills_dir: Path
+    codex_rules_path: Path
+    codex_memories_db: Path
+    kimi_dir: Path
     kimi_config: Path
     kimi_sessions: Path
     gemini_env: Path
     gemini_settings: Path
+    gemini_rules_path: Path
     opencode_config: Path
+    copilot_mcp_path: Path
+    workbuddy_mcp_path: Path
+    workbuddy_skills_dir: Path
+    workbuddy_rules_path: Path
+    workbuddy_memory_md: Path
+    agents_skills_dir: Path
 
     def config_for(self, tool: str) -> Path:
         if tool == "claude":
@@ -68,6 +93,12 @@ class AppPaths:
     def backup_dir_for(self, tool: str) -> Path:
         return self.backups_dir / tool
 
+    def hub_backup_dir_for(self, target: str) -> Path:
+        return self.hub_backups_dir / target
+
+    def pack_backup_dir_for(self, repo_slug: str) -> Path:
+        return self.pack_backups_dir / repo_slug
+
 
 def get_paths() -> AppPaths:
     home_env = os.environ.get("AICLI_HOME")
@@ -87,6 +118,8 @@ def get_paths() -> AppPaths:
         raw = os.environ.get("LOCALAPPDATA")
         localappdata_dir = (Path(raw) if raw else home / "AppData" / "Local") / "AiCliConsole"
 
+    hub_dir = appdata_dir / "hub"
+
     return AppPaths(
         home=home,
         appdata_dir=appdata_dir,
@@ -104,13 +137,43 @@ def get_paths() -> AppPaths:
         backups_dir=localappdata_dir / "backups",
         state_path=localappdata_dir / "state.json",
         history_log_path=localappdata_dir / "history.jsonl",
+        hub_dir=hub_dir,
+        hub_skills_dir=hub_dir / "skills",
+        hub_rules_dir=hub_dir / "rules",
+        hub_mcp_path=hub_dir / "mcp.toml",
+        hub_manifest_path=hub_dir / "manifest.toml",
+        hub_backups_dir=localappdata_dir / "backups" / "hub",
+        hub_state_path=localappdata_dir / "hub_state.json",
+        pack_backups_dir=localappdata_dir / "backups" / "pack",
+        memory_db_path=localappdata_dir / "memory.db",
+        memory_md_dir=hub_dir / "memories",
+        mcp_log_path=localappdata_dir / "logs" / "mcp_memory.log",
+        claude_json=home / ".claude.json",
         claude_settings=home / ".claude" / "settings.json",
         claude_projects=home / ".claude" / "projects",
+        claude_skills_dir=home / ".claude" / "skills",
+        claude_rules_path=home / ".claude" / "CLAUDE.md",
         codex_config=home / ".codex" / "config.toml",
         codex_sessions=home / ".codex" / "sessions",
+        codex_skills_dir=home / ".codex" / "skills",
+        codex_rules_path=home / ".codex" / "AGENTS.md",
+        codex_memories_db=home / ".codex" / "memories_1.sqlite",
+        kimi_dir=home / ".kimi-code",
         kimi_config=home / ".kimi-code" / "config.toml",
         kimi_sessions=home / ".kimi-code" / "sessions",
         gemini_env=home / ".gemini" / ".env",
         gemini_settings=home / ".gemini" / "settings.json",
+        gemini_rules_path=home / ".gemini" / "GEMINI.md",
         opencode_config=home / ".config" / "opencode" / "opencode.json",
+        copilot_mcp_path=home / ".copilot" / "mcp-config.json",
+        workbuddy_mcp_path=home / ".workbuddy" / "mcp.json",
+        workbuddy_skills_dir=home / ".workbuddy" / "skills",
+        workbuddy_rules_path=home / ".workbuddy" / "USER.md",
+        workbuddy_memory_md=home / ".workbuddy" / "MEMORY.md",
+        agents_skills_dir=home / ".agents" / "skills",
     )
+
+
+def get_aicli_mcp_cmd_path() -> Path:
+    """Return the absolute path to the `aicli-mcp.cmd` stdio launcher."""
+    return Path(__file__).resolve().parents[2] / "aicli-mcp.cmd"

@@ -218,6 +218,7 @@ class TestChatSecurityAndCLI(unittest.TestCase):
         self.assertEqual(vdata["mode"], "search")
         self.assertEqual(vdata["stats"]["session_count"], 1)
         self.assertEqual(vdata["detail"]["session"]["session_id"], "cc-sess-0001")
+        self.assertIn("suggested_scope", vdata["detail"])
         self.assertIn("Carlsberg", vdata["projects"])
 
         # cs.cmd passthrough (Windows)
@@ -242,7 +243,7 @@ class TestChatSecurityAndCLI(unittest.TestCase):
         self.assertNotIn("outerHTML", text)
         self.assertNotIn("document.write", text)
         self.assertIsNone(re.search(r"https?://(?!www\.w3\.org/2000/svg)", text))
-        for cmd_id in ("chat-index", "chat-export", "chat-open"):
+        for cmd_id in ("chat-index", "chat-export", "chat-open", "mem-add"):
             self.assertIn(cmd_id, text)
 
 

@@ -1,0 +1,9 @@
+{
+  "theme": "Default",
+  "mcpServers": {
+    "manual-gemini": {
+      "command": "uvx",
+      "args": ["demo-gemini-mcp"]
+    }
+  }
+}

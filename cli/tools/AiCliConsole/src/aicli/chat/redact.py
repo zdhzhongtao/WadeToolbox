@@ -18,8 +18,10 @@ _SENSITIVE_KEY = (
     r"(?:ANTHROPIC_AUTH_TOKEN|ANTHROPIC_API_KEY|OPENAI_API_KEY|ARK_API_KEY|"
     r"DEEPSEEK_API_KEY|ZHIPU_API_KEY|MIMO_API_KEY|GEMINI_API_KEY|"
     r"api_key|apiKey|auth_token|authToken|access_token|accessToken|"
+    r"access_key|accessKey|AccountKey|SharedAccessKey|SharedAccessSignature|SAS_TOKEN|"
     r"refresh_token|refreshToken|client_secret|clientSecret|"
     r"secret_key|secretKey|private_key|privateKey|"
+    r"connection_string|connectionString|conn_str|connStr|"
     r"password|passwd|pwd|"
     r"[A-Za-z0-9_]*(?:API_KEY|AUTH_TOKEN|ACCESS_TOKEN|CLIENT_SECRET|SECRET_KEY|PASSWORD|BEARER_TOKEN))"
 )
@@ -39,12 +41,17 @@ _QUOTED_ASSIGN_RE = re.compile(
 
 # Unquoted env/query assignment: password=secret, api_key=abc123
 _UNQUOTED_ASSIGN_RE = re.compile(
-    rf'(?P<pre>(?<![A-Za-z0-9_]){_SENSITIVE_KEY}\s*=\s*)(?P<val>[^\s"\'&,;<>#，；：。！？()\[\]{{}}]+)',
+    rf'(?P<pre>(?<![A-Za-z0-9_]){_SENSITIVE_KEY}\s*=\s*)(?!\$\{{[A-Za-z_][A-Za-z0-9_:.]*\}})(?P<val>[^\s"\'&,;<>#，；：。！？()\[\]{{}}]+)',
     re.IGNORECASE,
 )
 
 # Authorization Bearer token
 _BEARER_RE = re.compile(r"\b(Bearer\s+)([A-Za-z0-9_\-\.=+/]{8,})", re.IGNORECASE)
+
+# URI with embedded credentials: scheme://user:password@host, redis://:password@host
+_URI_CRED_RE = re.compile(
+    r"\b([a-zA-Z][a-zA-Z0-9+.\-]*://[^/\s:@]*:)([^/\s@]+)(@[^/\s\"'<>]+)"
+)
 
 # Common provider token prefixes (NOT bare UUIDs!)
 _TOKEN_PREFIX_RE = re.compile(
@@ -117,19 +124,32 @@ def redact_chat_text(text: str, *, enabled: bool = True) -> str:
     """Redact common secret patterns from chat text while preserving ordinary UUID/GUID values."""
     if not enabled or not text:
         return text
-    out = _PEM_BLOCK_RE.sub("[REDACTED PRIVATE KEY]", text)
-    out = _BEARER_RE.sub(lambda m: m.group(1) + mask_value(m.group(2)), out)
-    out = _JSON_SECRET_RE.sub(
-        lambda m: f"{m.group(1)}{_mask_token_if_needed(m.group(2))}{m.group(3)}",
-        out,
-    )
-    out = _QUOTED_ASSIGN_RE.sub(_replace_quoted_assign, out)
-    out = _UNQUOTED_ASSIGN_RE.sub(
-        lambda m: m.group("pre") + _mask_token_if_needed(m.group("val")),
-        out,
-    )
-    out = _TOKEN_PREFIX_RE.sub(lambda m: mask_value(m.group(1)), out)
-    out = _ZHIPU_KEY_RE.sub(_replace_zhipu, out)
+    out = text
+    if "-----BEGIN" in out:
+        out = _PEM_BLOCK_RE.sub("[REDACTED PRIVATE KEY]", out)
+    if "://" in out and "@" in out:
+        out = _URI_CRED_RE.sub(
+            lambda m: f"{m.group(1)}{_mask_token_if_needed(m.group(2))}{m.group(3)}",
+            out,
+        )
+    if "bearer" in out.lower():
+        out = _BEARER_RE.sub(lambda m: m.group(1) + mask_value(m.group(2)), out)
+    if '"' in out and ":" in out:
+        out = _JSON_SECRET_RE.sub(
+            lambda m: f"{m.group(1)}{_mask_token_if_needed(m.group(2))}{m.group(3)}",
+            out,
+        )
+    if ('"' in out or "'" in out) and ("=" in out or ":" in out):
+        out = _QUOTED_ASSIGN_RE.sub(_replace_quoted_assign, out)
+    if "=" in out:
+        out = _UNQUOTED_ASSIGN_RE.sub(
+            lambda m: m.group("pre") + _mask_token_if_needed(m.group("val")),
+            out,
+        )
+    if "-" in out or "_" in out or "AIza" in out:
+        out = _TOKEN_PREFIX_RE.sub(lambda m: mask_value(m.group(1)), out)
+    if "." in out:
+        out = _ZHIPU_KEY_RE.sub(_replace_zhipu, out)
     return out
 
 

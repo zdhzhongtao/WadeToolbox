@@ -7,16 +7,19 @@
 - **与旧切换脚本双轨并存**：不修改、不删除 `switch_cc_model.ps1` / `switch_codex_model.ps1` / `switch_kimi_model.bat`。
 - **密钥与隐私边界**：API Key 统一以 Windows DPAPI 加密存储在 `%APPDATA%\AiCliConsole\secrets.dat`；终端、diff 预览、日志、报告与审计中永不输出明文 API Key（统一掩码仅保留末 4 位）；WebUI 密码框提交以 `secret=` 前缀传输，自动触发脱敏。用量解析只提取时间、会话、项目 cwd、模型与 token 计数，绝不读取/存储提示词或回复正文。
 
-## WebUI 主工作台（6 项精简侧栏 + 标准列表 → 表单跳转）
+## WebUI 主工作台（3 组 9 项精简侧栏 + 标准列表 → 表单跳转）
 
-打开 WadeCliHub 的「AI CLI 控制台」后，左侧菜单保留 **2 组 6 项**：
+打开 WadeCliHub 的「AI CLI 控制台」后，左侧菜单保留 **3 组 9 项**：
 
 1. **Agent 工作台**（默认首页）：按 Agent 卡片快速切换模型/Key、顶栏「基准配置同步」以任意 Agent 为准覆盖其他支持工具、一键重置回官方默认登录账号；未配置 Agent 折叠收纳。
 2. **Key 档案**（列表页）：筛选/搜索全部 Key 档案，行内切换/启停/删除，点击「+ 新增 Key」或「编辑」跳转到表单页（密码框录入，提交后自动脱敏并 DPAPI 加密，可一键「← 返回」）。
 3. **模型管理**（列表页）：按 Agent 浏览全部模型预设，行内一键切换或移除自定义模型，顶部支持「+ 添加模型」跳转表单及「自动同步模型」。
 4. **用量与报表**：近 7/14/30/90 天 KPI、每日 Token 柱状图与构成分析，支持弹窗预览/下载生成的 **HTML 报表** / **CSV 报表**，并可跳转「配置单价」。
 5. **会话检索**（独立 `chat.db`）：按需建立 Claude Code / Codex / Kimi Code 本地会话全文索引（FTS5），支持中英文检索、筛选、展开轮次完整问答、导出 Markdown 及终端恢复会话。
-6. **环境体检**（维护组）：配置可解析性、护栏、备份、凭据到期与日志健康检查。
+6. **资产管家**（控制面组 · AgentConfigHub）：同步矩阵、MCP 开关/Profile 管理、一键预置 `aicli-memory` MCP、Skills Junction/镜像校验、Rules 受托管区块预览与按端备份回滚。
+7. **共享记忆**（控制面组 · MemoryBridge）：跨 Agent 本地记忆检索、作用域防火墙预览、草稿审阅/批准、编辑、归档与历史记忆只读导入。
+8. **上下文编译**（控制面组 · ContextPack）：仓库路径输入、8k/16k/32k 预算切换、`--task` 任务聚焦、压缩骨架预览、生成 `reports\pack-*.md` 报告与受托管 Rules 区块注入预演（dry-run）。
+9. **环境体检**（维护组）：配置可解析性、护栏、备份、凭据到期与日志健康检查。
 
 ## 快速开始（CLI）
 
@@ -275,6 +278,140 @@
 - 对话正文使用独立脱敏器 `src\aicli\chat\redact.py`：掩码 `sk-...`、`Bearer ...`、`password=`、`api_key=`、`client_secret=`、`ANTHROPIC_AUTH_TOKEN=` 等常见敏感值，**保留普通 UUID/GUID**（不调用 `format.redact_text`）；
 - 可在 `%APPDATA%\AiCliConsole\config.toml` 的可选 `[chat]` 段配置 `mask_sensitive`、`max_message_chars`、`max_file_mb`、`exclude_projects`、`exclude_dirs`、`exclude_keywords` 及 `[chat.open_commands]`。
 
+## AgentConfigHub 资产控制面（`aicli hub` · Phase 1）
+
+以 `%APPDATA%\AiCliConsole\hub\` 作为单一事实源，统一管理 **MCP Server**、**Skills** 与 **Rules**，安全编译到本机多套 AI CLI（全部子命令均支持 `--json`）：
+
+```powershell
+# H-01 幂等初始化 Hub 目录（skills/、rules/、mcp.toml、manifest.toml）
+.\aicli.cmd hub init
+
+# H-02 只读扫描本机各 CLI 资产；加 --import 收纳（敏感值自动转 ${env:VAR} 占位符）
+.\aicli.cmd hub discover --dry-run
+.\aicli.cmd hub discover --import --dry-run
+.\aicli.cmd hub discover --import --yes
+
+# H-03 / H-04 查看同步矩阵与脱敏 unified diff
+.\aicli.cmd hub status
+.\aicli.cmd hub diff --target claude
+
+# H-05 安全同步（预览 -> 备份 -> 原子替换 -> 回读校验 -> 失败回滚；外部修改需 --force）
+.\aicli.cmd hub sync --dry-run
+.\aicli.cmd hub sync --yes
+.\aicli.cmd hub sync --target codex --kind mcp --yes --force
+
+# H-06 管理 MCP（敏感 env/header 只允许 ${env:VAR}，拒落明文）
+.\aicli.cmd hub mcp list
+.\aicli.cmd hub mcp add --name ctx --command npx --arg=-y --arg demo-mcp --env DEMO_TOKEN=${env:DEMO_TOKEN}
+.\aicli.cmd hub mcp toggle ctx --disable
+.\aicli.cmd hub mcp remove ctx
+
+# H-07 / H-08 管理与校验 Skills、预览 Rules 受托管区块
+.\aicli.cmd hub skills list
+.\aicli.cmd hub skills check
+.\aicli.cmd hub skills link sample-skill --target claude --apply --dry-run
+.\aicli.cmd hub rules list
+.\aicli.cmd hub rules render --target claude
+
+# H-09 从 Hub 备份精准回滚单个目标端 MCP / Rules
+.\aicli.cmd hub restore claude --list
+.\aicli.cmd hub restore claude --dry-run
+.\aicli.cmd hub restore claude --yes
+```
+
+**目标端实测口径与安全护栏**：
+- **Claude Code**：MCP 写 `~/.claude.json` 顶层 `mcpServers`（不碰 `settings.json`）；Skills 走 `~/.claude/skills`；Rules 走 `~/.claude/CLAUDE.md`；
+- **Codex CLI**：MCP 写 `~/.codex/config.toml` `[mcp_servers.<name>]`（保留注释与无关表）；Skills 走 `~/.codex/skills`（忽略 `.system`）；Rules 走 `~/.codex/AGENTS.md`；
+- **Gemini CLI**：MCP 写 `~/.gemini/settings.json`（文件不存在时标为 `missing`，绝不凭空创建）；Rules 走 `~/.gemini/GEMINI.md`；无 Skills 目录；
+- **Copilot CLI**：仅支持 MCP（`~/.copilot/mcp-config.json`，stdio 使用 `type="local"` + `tools=["*"]`）；
+- **WorkBuddy**：MCP 写 `~/.workbuddy/mcp.json`（保留 `disabled`）；Skills 走 `~/.workbuddy/skills`（忽略迁移 `.json` 与无顶层 `SKILL.md` 目录）；Rules 走 `~/.workbuddy/USER.md`；
+- **通用 `.agents`**：仅管理共享 Skills 目录（`~/.agents/skills`）；
+- **Kimi Code**：本机无 `mcp.json` / `skills` / 规则文档，标为 `unsupported`；
+- **红线隔离**：`src\aicli\hub\` 严禁导入 `secrets.py` 或读取 `secrets.dat` / `keys.json`；Rules 只改 `<!-- aicli:hub:start -->` ~ `<!-- aicli:hub:end -->` 受托管区块；Skills 优先目录联接（Junction，无需管理员），跨卷或失败自动回退为带 `.aicli-hub-managed.json` 哈希标记的镜像副本，绝不删除非托管 Skill。
+
+## MemoryBridge 共享记忆与 MCP Server（`aicli mem` + `aicli mcp-serve` · Phase 2）
+
+零第三方依赖实现跨 Agent 共享的本地长期记忆层，采用「Markdown 事实源 + SQLite FTS5 索引」双层存储：
+
+- **人类可读事实源**：`%APPDATA%\AiCliConsole\hub\memories\<scope>\<id>.md`（YAML frontmatter：`id / title / scope / kind / tags / status / source / created / updated`），可用 Obsidian/编辑器手改后通过 `aicli mem sync` 回刷索引；
+- **检索索引库**：`%LOCALAPPDATA%\AiCliConsole\memory.db`（WAL + FTS5 + CJK 二元切分与英文子词分词），与 `usage.db`、`chat.db` 严格分库；
+- **作用域防火墙**：支持 `global`、`repo:<name>`、`client:<name>`，在 `%APPDATA%\AiCliConsole\config.toml` 配置 `[memory.scopes]`：
+
+```toml
+[memory.scopes]
+"C:\\1A.Work\\Carlsberg*" = "client:carlsberg"
+"C:\\1A.Work\\Miele*" = "client:miele"
+"C:\\1A.Work\\XGIMI*" = "client:xgimi"
+"C:\\1A.Work\\Schneider*" = "client:schneider"
+```
+
+按 `cwd` 检索时严格只返回 `global + 当前 repo + 当前 client`，防止跨客户串料。
+
+```powershell
+# 新增 / 检索 / 浏览 / 查看 / 编辑 / 批准 / 归档 / 删除
+.\aicli.cmd mem add --title "嘉士伯 OData 环境" --content "仅使用 test-002" --scope client:carlsberg --kind fact --tags dataverse,odata
+.\aicli.cmd mem search OData --cwd "C:\1A.Work\Carlsberg\Code\ChinaOnePlanGit"
+.\aicli.cmd mem list --status draft
+.\aicli.cmd mem show <id>
+.\aicli.cmd mem edit <id> --content "更新内容" --tags a,b
+.\aicli.cmd mem approve <id>
+.\aicli.cmd mem archive <id>
+.\aicli.cmd mem delete <id> --yes
+
+# 手改 Markdown 后增量/全量回刷索引 & 相似度去重建议
+.\aicli.cmd mem sync
+.\aicli.cmd mem sync --full
+.\aicli.cmd mem dedup --threshold 0.75
+
+# 只读扫描 Codex / WorkBuddy / Claude 历史记忆并导入为 draft 草稿（绝不修改源文件）
+.\aicli.cmd mem import-legacy --source all --dry-run
+.\aicli.cmd mem import-legacy --source all --yes
+
+# 启动零依赖 stdio MCP Server（自动嗅探 NDJSON 与 Content-Length 帧格式并同格式回包）
+.\aicli.cmd mcp-serve [--default-cwd <dir>] [--read-only]
+.\aicli-mcp.cmd
+
+# 通过 AgentConfigHub 一键预置 aicli-memory MCP 并同步到各 CLI
+.\aicli.cmd hub mcp preset aicli-memory --target claude --target codex
+.\aicli.cmd hub sync --target claude --target codex --kind mcp --dry-run
+```
+
+**安全护栏**：
+- 写入前统一走 `aicli.chat.redact`（保留 UUID/GUID，拦截 `sk-`、`Bearer`、`password=`、`api_key=`、`client_secret=`、连接串等）；命中敏感内容默认拒绝写入，可显式传 `--allow-redacted`（MCP 传 `allow_redacted: true`）以掩码形式写入；
+- `mcp-serve` 的 stdout 仅输出协议帧，日志写 stderr 与 `%LOCALAPPDATA%\AiCliConsole\logs\mcp_memory.log`；`--read-only` 仅注册 `memory_search` / `memory_get` / `memory_list`，不注册写工具；
+- `src\aicli\memory\` 与 `src\aicli\mcp_server\` 严禁导入 `secrets.py`、`keys.py`、`creds.py`、`usage.store` 或 `format.redact_text`。
+
+## ContextPack 上下文编译（`aicli pack` · Phase 3）
+
+零第三方依赖的静态仓库上下文编译器，按 Token 预算分层压缩架构骨架，支持只读生成 `REPO_MAP` 报告及安全注入受托管 Rules 区块（全部子命令支持 `--json`）：
+
+```powershell
+# 只读统计：语言构成、文件数、近 90 天 Git 变更热点与压缩比估算
+.\aicli.cmd pack stats C:\1A.Work\Tool.Code\WadeToolbox
+
+# 编译并输出报告至 %LOCALAPPDATA%\AiCliConsole\reports\pack-<repo>-<timestamp>.md（对目标仓库只读）
+.\aicli.cmd pack build C:\1A.Work\Tool.Code\WadeToolbox --budget 16000
+.\aicli.cmd pack build C:\1A.Work\Tool.Code\WadeToolbox --budget 8000 --task "AuthService 路由"
+
+# 安全注入受托管区块（必须先 --dry-run 看 diff，--yes 才会备份至 backups\pack\ 并原子写入）
+.\aicli.cmd pack inject <repo_path> --targets claude,codex,gemini --budget 8000 --dry-run
+.\aicli.cmd pack inject <repo_path> --targets claude,codex --budget 8000 --yes
+
+# 从 ContextPack 备份回滚目标规则文件
+.\aicli.cmd pack restore <repo_path> claude --list
+.\aicli.cmd pack restore <repo_path> claude --dry-run
+.\aicli.cmd pack restore <repo_path> claude --yes
+```
+
+**扫描边界、提取能力与安全护栏**：
+- **忽略目录**：`.git`、`node_modules`、`bin`、`obj`、`target`、`dist`、`.venv`、`__pycache__`、`packages`、`.vs` 等；
+- **敏感文件黑名单（绝不打开/读取）**：`.env*`、`*.pfx`、`*.pem`、`*.key`、`id_ed25519*`、`secrets.*`、`credentials.*`、`*.dat`；
+- **符号链接/联接与大文件**：自动跳过 symlink / Windows Junction；单文件 `> 1 MB` 仅记录元数据不读正文；不可读文件计入 `skipped_unreadable`；
+- **多语言提取**：Python 使用标准库 `ast`；C# / TypeScript / JavaScript / Rust / PowerShell / SQL 使用编译正则 + 大括号层级状态机（自动跳过 minified/打包 JS）；识别 `package.json`、`pyproject.toml`、`*.csproj`、`Cargo.toml`、`plugin.json`、`web_manifest.json` 与 `README.md` 摘要；提取文本统一过 `aicli.chat.redact`（保留 UUID/GUID，掩码密钥）；
+- **Git 热点与预算控制**：只读调用 `git -C <repo> log --since=90.days --name-only --pretty=format:`（无 shell、`CREATE_NO_WINDOW`、超时 10 秒，自动解码 Git 八进制中文路径，非仓库/无 git 优雅降级）；Token 估算按 CJK≈1.5/字、ASCII≈0.28/字符，留 10% 余量，分 Tier 1（概览/目录树/入口）/ Tier 2（核心模块与公开符号，`--task` 提权）/ Tier 3（Git 热点与依赖边界）填充，硬断言输出估算值 `<= budget`；
+- **注入保护**：仅修改 `CLAUDE.md` / `AGENTS.md` / `GEMINI.md` 中 `<!-- aicli:context-pack:start -->` ~ `<!-- aicli:context-pack:end -->` 区块（不存在则追加到文末），区块外内容**字节级不变**；异常/不成对标记拒绝修改；
+- **红线隔离**：`src\aicli\pack\` 严禁导入 `secrets.py`、`keys.py`、`creds.py`、`usage.store` 或 `format.redact_text`。
+
 ## 运行时数据落点
 
 | 路径 | 用途 |
@@ -283,13 +420,19 @@
 | `%APPDATA%\AiCliConsole\secrets.dat` | DPAPI 加密的密钥库（当前用户范围；Key 档案密钥为 `key:<id>` 项） |
 | `%APPDATA%\AiCliConsole\keys.json` | Key 档案元数据（别名、工具、提供方、预设、优先级、最近探测结果；不含明文密钥） |
 | `%APPDATA%\AiCliConsole\creds.json` | 凭据到期登记元数据（不含密钥、到期前提醒） |
+| `%APPDATA%\AiCliConsole\hub\` | AgentConfigHub 单一事实源（`skills/`、`rules/`、`mcp.toml`、`manifest.toml`、`memories/`，不含明文密钥） |
 | `%LOCALAPPDATA%\AiCliConsole\usage.db` | SQLite 用量缓存与增量读取偏移状态（纯元数据，无正文） |
 | `%LOCALAPPDATA%\AiCliConsole\chat.db` | 独立会话全文索引库（SQLite WAL + FTS5，按需建库，可删重建） |
+| `%LOCALAPPDATA%\AiCliConsole\memory.db` | 独立共享记忆检索库（SQLite WAL + FTS5，可由 `hub\memories\` 重建） |
+| `%LOCALAPPDATA%\AiCliConsole\logs\mcp_memory.log` | `aicli mcp-serve` 运行日志（不含记忆正文） |
 | `%LOCALAPPDATA%\AiCliConsole\chat_last.json` | 最近一次会话检索结果映射（供 `open <序号>` 使用） |
 | `%LOCALAPPDATA%\AiCliConsole\logs\chat_index.log` | 会话索引日志（仅计数、耗时与失败原因，不含正文） |
-| `%LOCALAPPDATA%\AiCliConsole\reports\` | 自包含离线 HTML 报告 / CSV 报表 / 会话 Markdown 导出 |
+| `%LOCALAPPDATA%\AiCliConsole\reports\` | 自包含离线 HTML 报告 / CSV 报表 / 会话 Markdown 导出 / ContextPack `pack-*.md` 报告 |
 | `%LOCALAPPDATA%\AiCliConsole\backups\<tool>\` | 改前/回滚前备份（每工具保留最近 20 份） |
+| `%LOCALAPPDATA%\AiCliConsole\backups\hub\<target>\` | Hub 同步/回滚前备份（每目标保留最近 20 份） |
+| `%LOCALAPPDATA%\AiCliConsole\backups\pack\<repo>\` | ContextPack 注入/回滚前规则文件备份（每仓库保留最近 20 份） |
 | `%LOCALAPPDATA%\AiCliConsole\state.json` | 上次写入的 mtime/size/SHA256 记录（用于外部修改检测） |
+| `%LOCALAPPDATA%\AiCliConsole\hub_state.json` | Hub 目标文件上次写入的 mtime/size/SHA256 记录（用于外部修改检测） |
 | `%LOCALAPPDATA%\AiCliConsole\history.jsonl` | 脱敏变更审计日志 |
 
 ## 防误扣费与上下文护栏
@@ -311,4 +454,4 @@
 python -X utf8 -W error::ResourceWarning -m unittest discover -s tests -v
 ```
 
-当前 109 项测试通过（含多 Key 档案/别名/自动切换/旧脚本导入、蚂蚁数科原生 1M 护栏、每日用量总览、CSV 导出、模型目录比对、凭据到期登记与续期校验、status --json 过期凭据契约与回归用例）。
+当前 171 项测试通过（含 Phase 3 ContextPack 多语言提取、敏感黑名单不读、>1MB 元数据保护、符号链接跳过、Git 热点降级与八进制中文路径解码、Token 预算硬上限、受托管区块字节级不变与回滚，以及 Phase 2 MemoryBridge 跨客户防串料、脱敏不误杀 UUID、Markdown 双向同步、历史记忆只读导入、stdio MCP 双帧协议端到端子进程测试，以及 Phase 1 AgentConfigHub 发现矩阵、局部合并、外部修改拦截、Junction 回退镜像、备份回滚与密钥红线测试，以及多 Key 档案/别名/自动切换/旧脚本导入、蚂蚁数科原生 1M 护栏、每日用量总览、CSV 导出、模型目录比对、凭据到期登记与续期校验、status --json 过期凭据契约与回归用例）。

@@ -489,6 +489,8 @@ namespace MdViewer
                         text = ReplaceAssetLinks(text, promotedMap);
                     }
 
+                    // 覆盖磁盘文件前把上一版正文记入本地时光机（与最新快照相同会自动去重）
+                    await Task.Run(() => CapturePreSaveSnapshot(target));
                     AtomicFile.WriteAllText(target, text, false);
                     _lastKnownDiskText = text;
                     HideImportBanner();

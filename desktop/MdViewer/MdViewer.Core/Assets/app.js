@@ -930,8 +930,34 @@
                 }
             });
 
+            var savePngBtn = document.createElement('button');
+            savePngBtn.type = 'button';
+            savePngBtn.className = 'lightbox-btn';
+            savePngBtn.textContent = '保存 PNG';
+            savePngBtn.addEventListener('click', function (e) {
+                e.stopPropagation();
+                var svg = svgStage ? svgStage.querySelector('svg') : null;
+                if (!svg) return;
+                savePngBtn.disabled = true;
+                savePngBtn.textContent = '生成中…';
+                svgToPngDataUrl(svg, 2, cssVar('--bg', '#FFFFFF')).then(function (dataUrl) {
+                    savePngBtn.disabled = false;
+                    savePngBtn.textContent = '保存 PNG';
+                    var comma = dataUrl ? dataUrl.indexOf(',') : -1;
+                    if (comma > 0) post('exportPng', dataUrl.slice(comma + 1));
+                    else post('notice', 'PNG 生成失败，请改用「保存 SVG」');
+                });
+            });
+
             svgActions.appendChild(saveSvgBtn);
             svgActions.appendChild(copySvgBtn);
+            svgActions.appendChild(savePngBtn);
+
+            var resetBtn = document.createElement('button');
+            resetBtn.type = 'button';
+            resetBtn.className = 'lightbox-btn';
+            resetBtn.textContent = '重置比例';
+            resetBtn.addEventListener('click', function (e) { e.stopPropagation(); reset(); });
 
             var closeBtn = document.createElement('button');
             closeBtn.type = 'button';
@@ -940,6 +966,7 @@
             closeBtn.addEventListener('click', function (e) { e.stopPropagation(); close(); });
 
             actions.appendChild(svgActions);
+            actions.appendChild(resetBtn);
             actions.appendChild(closeBtn);
             overlay.appendChild(actions);
 
@@ -954,7 +981,7 @@
 
             var hint = document.createElement('div');
             hint.className = 'lightbox-hint';
-            hint.textContent = '滚轮缩放 · 拖动平移 · 双击还原 · Esc 关闭';
+            hint.textContent = '滚轮缩放 · 拖动平移 · 双击或「重置比例」还原 · Esc 关闭';
             overlay.appendChild(hint);
             document.body.appendChild(overlay);
 
@@ -1210,6 +1237,9 @@
             document.body.setAttribute('data-mode', mode);
         }
         if (M.editor) M.editor.applyVditorTheme();
+
+        // 灯箱里展示的是旧主题配色的克隆图，换主题时直接关掉，避免图表和正文配色不一致
+        if (lightboxApi && lightboxApi.isOpen()) lightboxApi.close();
 
         // 图表是按主题配色画出来的 SVG，换主题要按 data-src 重画一遍。
         // 注意不能只找 `pre > code`：第一次渲染后代码块已经被换成 div.mermaid 了。
@@ -1712,6 +1742,350 @@
         }
     }
 
+    // ───────────────────────── 导出增强：SVG 栅格化 / 公众号内联 / 金句卡片 ─────────────────────────
+
+    function cssVar(name, fallback) {
+        try {
+            var value = (getComputedStyle(document.documentElement).getPropertyValue(name) || '').trim();
+            return value || fallback;
+        } catch (err) {
+            return fallback;
+        }
+    }
+
+    // 把 WebView2 虚拟域名（https://md1.local/...）还原成文档相对路径，复制/导出到外部编辑器才能用
+    function stripVirtualHostUrls(container) {
+        if (!container) return;
+        var mdHost = /^https:\/\/md(?:\d+|-doc)\.local\//i;
+        var els = container.querySelectorAll('[src], [href]');
+        for (var i = 0; i < els.length; i++) {
+            for (var a = 0; a < 2; a++) {
+                var attr = a === 0 ? 'src' : 'href';
+                var value = els[i].getAttribute(attr);
+                if (!value || !mdHost.test(value)) continue;
+                try {
+                    var rel = value.replace(mdHost, '')
+                        .replace(/\?_mdv=[^&#]*(?=&)/i, '?')
+                        .replace(/[?&]_mdv=[^&#]*/i, '');
+                    els[i].setAttribute(attr, decodeURIComponent(rel));
+                } catch (err) {
+                    // 路径里有过奇怪的 % 就保持原样
+                }
+            }
+        }
+    }
+
+    function escapeHtmlText(text) {
+        return String(text == null ? '' : text)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    function svgNsUri() {
+        return 'http' + '://www.w3.org/2000/svg';
+    }
+
+    // 把 Mermaid SVG 离屏栅格化成 PNG data URI（供 Word 导出 / 单图保存 PNG 共用）
+    function svgToPngDataUrl(svgEl, scale, bgColor) {
+        return new Promise(function (resolve) {
+            try {
+                if (!svgEl) { resolve(''); return; }
+                var clone = svgEl.cloneNode(true);
+                var vb = svgEl.viewBox && svgEl.viewBox.baseVal;
+                var rect = svgEl.getBoundingClientRect ? svgEl.getBoundingClientRect() : { width: 0, height: 0 };
+                var w = (vb && vb.width) || rect.width || parseFloat(svgEl.getAttribute('width')) || 800;
+                var h = (vb && vb.height) || rect.height || parseFloat(svgEl.getAttribute('height')) || 600;
+                w = Math.max(1, Math.ceil(w));
+                h = Math.max(1, Math.ceil(h));
+                if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', svgNsUri());
+                clone.setAttribute('width', String(w));
+                clone.setAttribute('height', String(h));
+                if (clone.style) clone.style.maxWidth = 'none';
+                var xml = new XMLSerializer().serializeToString(clone);
+                var img = new Image();
+                img.onload = function () {
+                    try {
+                        var canvas = document.createElement('canvas');
+                        var s = scale || 1;
+                        canvas.width = Math.max(1, Math.round(w * s));
+                        canvas.height = Math.max(1, Math.round(h * s));
+                        var ctx = canvas.getContext ? canvas.getContext('2d') : null;
+                        if (!ctx) { resolve(''); return; }
+                        if (bgColor) {
+                            ctx.fillStyle = bgColor;
+                            ctx.fillRect(0, 0, canvas.width, canvas.height);
+                        }
+                        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                        resolve(canvas.toDataURL('image/png'));
+                    } catch (err) {
+                        resolve('');
+                    }
+                };
+                img.onerror = function () { resolve(''); };
+                img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(xml);
+            } catch (err) {
+                resolve('');
+            }
+        });
+    }
+
+    // 微信公众号 / 知乎 / 掘金：把关键排版样式内联到每个节点（这些编辑器会剥离 <style> 与 CSS 变量）。
+    // 全程只操作 cloneNode 克隆体，绝不改动活文档 DOM。
+    function buildWechatInlineHtml(withLinkFootnotes) {
+        var sourceEl = document.querySelector('#vditor .vditor-reset') || root;
+        if (!sourceEl) return '';
+        var clone = sourceEl.cloneNode(true);
+
+        // 先建立「克隆节点 → 活节点」映射，用于读取 hljs 等真实计算色
+        var liveAll = sourceEl.querySelectorAll('*');
+        var cloneAll = clone.querySelectorAll('*');
+        var liveOf = typeof WeakMap === 'function' ? new WeakMap() : null;
+        if (liveOf) {
+            for (var li = 0; li < cloneAll.length && li < liveAll.length; li++) liveOf.set(cloneAll[li], liveAll[li]);
+        }
+
+        var junkSel = 'script, style, .code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .heading-anchor, .annot-pop, #back-top, .bubble, .vditor-ir__marker, .vditor-toolbar, .vditor-counter, .vditor-resize, .vditor-panel, .vditor-tip, .vditor-devtools, .katex-mathml, .lightbox, #readbar, #mini-toc, #goto-panel, #slash-menu, #slideshow, #wiki-backlinks, .source-pane, #split-grip, .ir-tip, #quote-card-stage';
+        var junk = clone.querySelectorAll(junkSel);
+        for (var j = 0; j < junk.length; j++) {
+            if (junk[j].parentNode) junk[j].parentNode.removeChild(junk[j]);
+        }
+
+        // 先还原虚拟域名，再做外链脚注判断（站内相对链接不应被当成外链）
+        stripVirtualHostUrls(clone);
+
+        var transient = clone.querySelectorAll('.md-changed-block, .md-changed-fading, .zoomable, .sortable, .tts-active');
+        for (var t = 0; t < transient.length; t++) {
+            transient[t].classList.remove('md-changed-block', 'md-changed-fading', 'zoomable', 'sortable', 'tts-active');
+            if (transient[t].tagName === 'TH') {
+                transient[t].removeAttribute('data-sort');
+                transient[t].removeAttribute('title');
+                transient[t].removeAttribute('tabindex');
+                transient[t].removeAttribute('aria-sort');
+            }
+        }
+
+        var fg = cssVar('--fg', '#1F2328');
+        var fgSoft = cssVar('--fg-soft', fg);
+        var fgMuted = cssVar('--fg-muted-aa', cssVar('--fg-muted', '#6E7781'));
+        var accent = cssVar('--accent-text', cssVar('--accent', '#0969DA'));
+        var codeBg = cssVar('--code-bg', '#F6F8FA');
+        var codeFg = cssVar('--code-fg', fg);
+        var line = cssVar('--line', '#D8DEE4');
+        var lineSoft = cssVar('--line-soft', line);
+        var quoteBg = cssVar('--quote-bg', '#F6F8FA');
+        var tableHead = cssVar('--table-head', '#F6F8FA');
+        var markBg = cssVar('--mark', '#FFF8C5');
+        var fontBody = cssVar('--font-body', "'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif");
+        var fontCode = cssVar('--font-code', "Consolas, 'Cascadia Mono', monospace");
+        var fontHeading = cssVar('--font-heading', fontBody);
+
+        function computedColor(el, fallback) {
+            if (!el || !liveOf) return fallback;
+            var live = liveOf.get(el);
+            if (!live) return fallback;
+            try {
+                var cs = getComputedStyle(live);
+                var color = cs && cs.color ? String(cs.color).trim() : '';
+                if (!color || !/^(rgb|#)/i.test(color)) return fallback;
+                if (color === 'rgba(0, 0, 0, 0)' || color === 'transparent') return fallback;
+                return color;
+            } catch (err) {
+                return fallback;
+            }
+        }
+
+        // 外链脚注：公众号正文不支持直接点击跳转外链
+        var footnotes = [];
+        var links = clone.querySelectorAll('a[href]');
+        for (var a = 0; a < links.length; a++) {
+            var link = links[a];
+            var href = link.getAttribute('href') || '';
+            if (withLinkFootnotes === false || !/^https?:\/\//i.test(href)) {
+                link.setAttribute('style', 'color:' + accent + ';text-decoration:none;border-bottom:1px solid ' + accent + ';');
+                continue;
+            }
+            var idx = -1;
+            for (var f = 0; f < footnotes.length; f++) {
+                if (footnotes[f].href === href) { idx = f; break; }
+            }
+            if (idx < 0) {
+                footnotes.push({ href: href, text: (link.textContent || '').trim() });
+                idx = footnotes.length - 1;
+            }
+            var span = document.createElement('span');
+            span.setAttribute('style', 'color:' + accent + ';');
+            span.textContent = (link.textContent || href) + '[' + (idx + 1) + ']';
+            if (link.parentNode) link.parentNode.replaceChild(span, link);
+        }
+
+        var headings = clone.querySelectorAll('h1, h2, h3, h4, h5, h6');
+        var headingSizes = { H1: '26px', H2: '22px', H3: '18px', H4: '16px', H5: '15px', H6: '15px' };
+        for (var hi = 0; hi < headings.length; hi++) {
+            var heading = headings[hi];
+            var tag = heading.tagName;
+            var hStyle = 'margin:1.5em 0 .7em;font-weight:600;line-height:1.35;font-family:' + fontHeading + ';color:' + fg + ';font-size:' + (headingSizes[tag] || '16px') + ';';
+            if (tag === 'H1') hStyle += 'padding-bottom:10px;border-bottom:1px solid ' + line + ';';
+            else if (tag === 'H2') hStyle += 'padding-bottom:6px;border-bottom:1px solid ' + lineSoft + ';';
+            else if (tag === 'H4') hStyle += 'color:' + fgSoft + ';';
+            else if (tag === 'H5' || tag === 'H6') hStyle += 'color:' + fgMuted + ';';
+            heading.setAttribute('style', hStyle);
+        }
+
+        var quotes = clone.querySelectorAll('blockquote');
+        for (var b = 0; b < quotes.length; b++) {
+            quotes[b].setAttribute('style', 'margin:1.2em 0;padding:10px 16px;border-left:4px solid ' + accent + ';background:' + quoteBg + ';color:' + fgSoft + ';border-radius:0 6px 6px 0;');
+        }
+
+        var paragraphs = clone.querySelectorAll('p');
+        for (var pi = 0; pi < paragraphs.length; pi++) {
+            var p = paragraphs[pi];
+            var inQuote = p.closest ? p.closest('blockquote') : null;
+            var inLi = p.closest ? p.closest('li') : null;
+            var pStyle = 'margin:0 0 ' + (inQuote || inLi ? '8px' : '16px') + ';line-height:1.75;';
+            if (!inQuote) pStyle += 'color:' + fg + ';';
+            p.setAttribute('style', pStyle);
+        }
+
+        var inlineCodes = clone.querySelectorAll('code');
+        for (var ci = 0; ci < inlineCodes.length; ci++) {
+            var code = inlineCodes[ci];
+            if (code.closest && code.closest('pre')) continue;
+            code.setAttribute('style', 'font-family:' + fontCode + ';font-size:.9em;background:' + codeBg + ';color:' + codeFg + ';padding:2px 6px;border-radius:4px;border:1px solid ' + lineSoft + ';word-break:break-word;');
+        }
+
+        var pres = clone.querySelectorAll('pre');
+        for (var pr = 0; pr < pres.length; pr++) {
+            var pre = pres[pr];
+            pre.setAttribute('style', 'margin:0 0 16px;background:' + codeBg + ';border:1px solid ' + line + ';border-radius:6px;padding:14px 16px;overflow-x:auto;font-family:' + fontCode + ';font-size:13px;line-height:1.6;color:' + codeFg + ';white-space:pre-wrap;word-break:break-word;');
+            var preCodes = pre.querySelectorAll('code');
+            for (var pc = 0; pc < preCodes.length; pc++) {
+                preCodes[pc].setAttribute('style', 'font-family:' + fontCode + ';font-size:13px;line-height:1.6;color:' + codeFg + ';background:transparent;border:0;padding:0;white-space:pre-wrap;word-break:break-word;');
+            }
+            var tokens = pre.querySelectorAll('span[class*="hljs-"], span.cl');
+            for (var tk = 0; tk < tokens.length; tk++) {
+                var token = tokens[tk];
+                if (token.classList.contains('cl')) {
+                    token.setAttribute('style', 'display:block;');
+                    continue;
+                }
+                var tokenColor = computedColor(token, '');
+                if (tokenColor) token.setAttribute('style', 'color:' + tokenColor + ';');
+            }
+        }
+
+        var lists = clone.querySelectorAll('ul, ol');
+        for (var ul = 0; ul < lists.length; ul++) {
+            lists[ul].setAttribute('style', 'margin:0 0 16px;padding-left:24px;color:' + fg + ';');
+        }
+        var items = clone.querySelectorAll('li');
+        for (var il = 0; il < items.length; il++) {
+            var isTask = items[il].classList && items[il].classList.contains('task-list-item');
+            items[il].setAttribute('style', 'margin:4px 0;line-height:1.75;color:' + fg + ';' + (isTask ? 'list-style:none;margin-left:-20px;' : ''));
+        }
+
+        var tableWraps = clone.querySelectorAll('.table-wrap');
+        for (var tw = 0; tw < tableWraps.length; tw++) {
+            tableWraps[tw].setAttribute('style', 'margin:0 0 16px;overflow-x:auto;');
+        }
+        var tables = clone.querySelectorAll('table');
+        for (var tb = 0; tb < tables.length; tb++) {
+            var wrapped = tables[tb].closest ? tables[tb].closest('.table-wrap') : null;
+            tables[tb].setAttribute('style', 'border-collapse:collapse;width:100%;' + (wrapped ? 'margin:0;' : 'margin:0 0 16px;') + 'font-size:14px;');
+        }
+        var cells = clone.querySelectorAll('th, td');
+        for (var ce = 0; ce < cells.length; ce++) {
+            var isTh = cells[ce].tagName === 'TH';
+            cells[ce].setAttribute('style', 'border:1px solid ' + line + ';padding:7px 10px;text-align:left;vertical-align:top;color:' + fg + ';' + (isTh ? 'background:' + tableHead + ';font-weight:600;' : ''));
+        }
+
+        var hrs = clone.querySelectorAll('hr');
+        for (var hr = 0; hr < hrs.length; hr++) {
+            hrs[hr].setAttribute('style', 'border:0;border-top:1px solid ' + line + ';margin:24px 0;');
+        }
+
+        var images = clone.querySelectorAll('img');
+        for (var im = 0; im < images.length; im++) {
+            var img = images[im];
+            var solo = img.parentNode && img.parentNode.tagName === 'P' && img.parentNode.children.length === 1;
+            img.setAttribute('style', 'max-width:100%;height:auto;border-radius:4px;' + (solo ? 'display:block;margin:16px auto;' : 'vertical-align:middle;'));
+        }
+
+        var marks = clone.querySelectorAll('mark');
+        for (var mk = 0; mk < marks.length; mk++) {
+            marks[mk].setAttribute('style', 'background:' + markBg + ';color:' + fg + ';padding:0 2px;border-radius:3px;');
+        }
+        var strongs = clone.querySelectorAll('strong, b');
+        for (var st = 0; st < strongs.length; st++) strongs[st].setAttribute('style', 'font-weight:600;color:' + fg + ';');
+        var dels = clone.querySelectorAll('del, s');
+        for (var dl = 0; dl < dels.length; dl++) dels[dl].setAttribute('style', 'color:' + fgMuted + ';');
+
+        var footHtml = '';
+        if (footnotes.length > 0) {
+            footHtml += '<p style="margin:24px 0 8px;font-size:13px;font-weight:600;line-height:1.6;color:' + fgMuted + ';">参考链接</p>';
+            for (var fn = 0; fn < footnotes.length; fn++) {
+                var item = footnotes[fn];
+                var label = item.text && item.text !== item.href ? item.text + '：' : '';
+                footHtml += '<p style="margin:0 0 4px;font-size:12px;line-height:1.6;color:' + fgMuted + ';word-break:break-all;">[' + (fn + 1) + '] ' + escapeHtmlText(label + item.href) + '</p>';
+            }
+        }
+
+        return '<section style="font-family:' + fontBody + ';font-size:15px;line-height:1.75;color:' + fg + ';word-break:break-word;">'
+            + clone.innerHTML + footHtml + '</section>';
+    }
+
+    // 金句卡片：把选中文本套进当前主题的卡片容器，返回用于 CDP 截图的区域坐标（JSON 字符串）
+    function renderQuoteCard(text, title) {
+        removeQuoteCard();
+        var quote = String(text == null ? '' : text).replace(/\r\n/g, '\n').trim();
+        if (!quote) return '';
+        if (quote.length > 600) quote = quote.slice(0, 600).trim() + '…';
+
+        var fg = cssVar('--fg', '#1F2328');
+        var fgMuted = cssVar('--fg-muted-aa', cssVar('--fg-muted', '#6E7781'));
+        var accent = cssVar('--accent-text', cssVar('--accent', '#0969DA'));
+        var line = cssVar('--line', '#D8DEE4');
+        var bg = cssVar('--bg', '#FFFFFF');
+        var card = cssVar('--card', '#F6F8FA');
+        var fontBody = cssVar('--font-body', "'Microsoft YaHei UI', sans-serif");
+        var fontHeading = cssVar('--font-heading', fontBody);
+
+        var stage = document.createElement('div');
+        stage.id = 'quote-card-stage';
+        stage.setAttribute('style', 'position:absolute;left:0;top:0;z-index:9999;width:750px;padding:40px;background:' + bg + ';box-sizing:border-box;');
+        var box = document.createElement('div');
+        box.setAttribute('style', 'width:670px;box-sizing:border-box;padding:52px 56px 44px;background:' + card + ';border:1px solid ' + line + ';border-radius:18px;font-family:' + fontBody + ';color:' + fg + ';');
+        var mark = document.createElement('div');
+        mark.textContent = '\u201C';
+        mark.setAttribute('style', 'font-family:Georgia,serif;font-size:72px;line-height:52px;height:52px;color:' + accent + ';');
+        box.appendChild(mark);
+        var body = document.createElement('div');
+        body.textContent = quote;
+        body.setAttribute('style', 'margin-top:18px;font-family:' + fontHeading + ';font-size:30px;line-height:1.65;font-weight:600;color:' + fg + ';white-space:pre-wrap;word-break:break-word;');
+        box.appendChild(body);
+        if (title) {
+            var foot = document.createElement('div');
+            foot.textContent = '\u2014 ' + title;
+            foot.setAttribute('style', 'margin-top:32px;padding-top:18px;border-top:1px solid ' + line + ';font-family:' + fontBody + ';font-size:16px;color:' + fgMuted + ';text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;');
+            box.appendChild(foot);
+        }
+        stage.appendChild(box);
+        document.body.appendChild(stage);
+        var rect = stage.getBoundingClientRect();
+        return JSON.stringify({
+            x: rect.left + (window.scrollX || 0),
+            y: rect.top + (window.scrollY || 0),
+            width: Math.ceil(rect.width),
+            height: Math.ceil(rect.height)
+        });
+    }
+
+    function removeQuoteCard() {
+        var old = document.getElementById('quote-card-stage');
+        if (old && old.parentNode) old.parentNode.removeChild(old);
+    }
+
     // 宿主通过 ExecuteScriptAsync 调这里
     window.__mdviewer = {
         getScroll: function () {
@@ -1754,6 +2128,7 @@
             for (var i = 0; i < junk.length; i++) {
                 if (junk[i].parentNode) junk[i].parentNode.removeChild(junk[i]);
             }
+            stripVirtualHostUrls(clone);
             var s = getComputedStyle(document.documentElement);
             var fg = (s.getPropertyValue('--fg') || '#1F2328').trim();
             var accent = (s.getPropertyValue('--accent') || '#0969DA').trim();
@@ -1780,9 +2155,67 @@
             return '<div style="font-family:\'Microsoft YaHei UI\',sans-serif;font-size:15px;line-height:1.72;color:' + fg + ';">'
                 + clone.innerHTML + '</div>';
         },
+        // 复制为公众号 / 知乎 / 掘金兼容的内联样式 HTML（不含 <style> 与 CSS 变量）
+        exportInlineHtmlForWechat: function (withLinkFootnotes) {
+            return buildWechatInlineHtml(withLinkFootnotes);
+        },
+        // 金句卡片：返回卡片区域坐标 JSON（宿主随后用 CDP 截取 2x PNG）
+        buildQuoteCard: function (text, title) {
+            return renderQuoteCard(text, title);
+        },
+        removeQuoteCard: function () {
+            removeQuoteCard();
+        },
         // 导出 HTML：直接快照当前已经渲染好的 DOM —— 公式是 KaTeX 生成的节点、
         // 图表是内联 SVG、代码是 hljs 着色后的 span，不再依赖任何外部脚本。
         exportHtml: function (epubRoot) {
+            var clone = window.__mdviewer.buildExportHtmlClone(epubRoot);
+            return '<!DOCTYPE html>\n' + clone.outerHTML;
+        },
+        // Word 导出：在导出快照副本上把 Mermaid SVG 栅格化为 2x PNG data URI，确保 Word/WPS 打开不丢图
+        exportHtmlForWord: function (epubRoot) {
+            var clone = window.__mdviewer.buildExportHtmlClone(epubRoot);
+            var sourceEl = document.querySelector('#vditor .vditor-reset') || root;
+            var bg = cssVar('--bg', '#FFFFFF');
+            var jobs = [];
+
+            if (sourceEl) {
+                var liveBoxes = sourceEl.querySelectorAll('div.mermaid');
+                var cloneBoxes = clone.querySelectorAll('div.mermaid');
+                for (var i = 0; i < cloneBoxes.length && i < liveBoxes.length; i++) {
+                    (function (cloneBox, liveBox) {
+                        var svg = liveBox.querySelector('svg');
+                        if (!svg) return;
+                        jobs.push(svgToPngDataUrl(svg, 2, bg).then(function (dataUrl) {
+                            if (dataUrl) {
+                                cloneBox.innerHTML = '<img src="' + dataUrl + '" alt="Mermaid 图表" style="max-width:100%;height:auto;display:block;margin:12px auto;">';
+                            }
+                        }));
+                    })(cloneBoxes[i], liveBoxes[i]);
+                }
+
+                // Vditor 即时渲染自带渲染的图表：.vditor-ir__preview 内的 svg
+                var liveSvgs = sourceEl.querySelectorAll('.vditor-ir__preview svg');
+                var cloneSvgs = clone.querySelectorAll('.vditor-ir__preview svg');
+                for (var j = 0; j < cloneSvgs.length && j < liveSvgs.length; j++) {
+                    (function (cloneSvg, liveSvg) {
+                        jobs.push(svgToPngDataUrl(liveSvg, 2, bg).then(function (dataUrl) {
+                            if (!dataUrl || !cloneSvg.parentNode) return;
+                            var img = document.createElement('img');
+                            img.setAttribute('src', dataUrl);
+                            img.setAttribute('alt', 'Mermaid 图表');
+                            img.setAttribute('style', 'max-width:100%;height:auto;display:block;margin:12px auto;');
+                            cloneSvg.parentNode.replaceChild(img, cloneSvg);
+                        }));
+                    })(cloneSvgs[j], liveSvgs[j]);
+                }
+            }
+
+            return Promise.all(jobs).then(function () {
+                return '<!DOCTYPE html>\n' + clone.outerHTML;
+            });
+        },
+        buildExportHtmlClone: function (epubRoot) {
             var clone = document.documentElement.cloneNode(true);
 
             // IR：去掉编辑态壳与 Markdown 源码标记，保留 .vditor-ir__preview（代码块/公式/Mermaid 的渲染结果）
@@ -1802,7 +2235,7 @@
             }
 
             var junk = clone.querySelectorAll(
-                'script, link[rel="stylesheet"], .bubble, .annot-pop, #readbar, #back-top, #goto-panel, #mini-toc, #slash-menu, #slideshow, #wiki-backlinks, .heading-anchor, .code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .lightbox, .source-pane, #split-grip, .ir-tip, #source.ir-source, #source.ir-fallback-source');
+                'script, link[rel="stylesheet"], .bubble, .annot-pop, #readbar, #back-top, #goto-panel, #mini-toc, #slash-menu, #slideshow, #wiki-backlinks, .heading-anchor, .code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .lightbox, .source-pane, #split-grip, .ir-tip, #source.ir-source, #source.ir-fallback-source, #quote-card-stage');
             for (var i = 0; i < junk.length; i++) {
                 if (junk[i].parentNode) junk[i].parentNode.removeChild(junk[i]);
             }
@@ -1866,11 +2299,11 @@
 
             var body = clone.querySelector('body');
             if (body) {
-                body.classList.remove('zen', 'capturing', 'tts-active', 'mode-split', 'mode-ir', 'focus-reading', 'slideshow-open');
+                body.classList.remove('zen', 'capturing', 'capturing-mobile', 'tts-active', 'mode-split', 'mode-ir', 'focus-reading', 'slideshow-open');
                 body.classList.add('for-export');
             }
 
-            return '<!DOCTYPE html>\n' + clone.outerHTML;
+            return clone;
         }
     };
 

@@ -6,6 +6,8 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using MdViewer.Core;
 
 namespace MdViewer
@@ -354,87 +356,133 @@ namespace MdViewer
             }
             if (string.IsNullOrEmpty(_currentPath)) return;
 
+            var layout = new PngExportDialog(this);
+            if (layout.ShowDialog() != true) return;
+            bool mobile = layout.Mobile;
+
             var dialog = new Microsoft.Win32.SaveFileDialog
             {
-                Title = "导出长图",
+                Title = mobile ? "导出长图（手机版式）" : "导出长图（桌面版式）",
                 Filter = "PNG 图片|*.png",
-                FileName = Path.GetFileNameWithoutExtension(_currentPath) + ".png",
+                FileName = Path.GetFileNameWithoutExtension(_currentPath) + (mobile ? "-手机长图" : string.Empty) + ".png",
                 InitialDirectory = Directory.Exists(App.Settings.LastDir) ? App.Settings.LastDir : null
             };
             if (dialog.ShowDialog(this) != true) return;
 
-            StatusRight.Text = "正在生成长图…";
-            bool ok = await ExportPngAsync(dialog.FileName);
+            StatusRight.Text = mobile ? "正在生成手机版式长图…" : "正在生成长图…";
+            bool ok = await ExportPngAsync(dialog.FileName, mobile, msg => StatusRight.Text = msg);
             if (ok)
             {
-                StatusRight.Text = "已导出长图：" + Path.GetFileName(dialog.FileName);
-                ShowToast("已导出长图", Path.GetFileName(dialog.FileName), dialog.FileName);
+                StatusRight.Text = "已导出长图" + (mobile ? "（手机版式）" : string.Empty) + "：" + Path.GetFileName(dialog.FileName);
+                ShowToast("已导出长图" + (mobile ? "（手机版式 · 2x）" : string.Empty), Path.GetFileName(dialog.FileName), dialog.FileName);
             }
             else
             {
                 StatusRight.Text = string.Empty;
-                AppDialog.Error(this, "生成失败，可能是文档太长超出截图上限。可以先减小字号再试。", "导出长图");
+                AppDialog.Error(this, "生成失败，可能是页面还在加载或截图被中断。可以等页面稳定后再试一次。", "导出长图");
             }
         }
 
         /// <summary>
         /// 整页 PNG。WebView2 的 CapturePreviewAsync 只能截可视区域，
         /// 所以走 DevTools 协议的 Page.captureScreenshot + captureBeyondViewport。
+        /// 超长文档按 PngExportPlan 分片截取后在 C# 侧拼接成一张高清长图；
+        /// mobile = true 时临时挂 capturing-mobile 走 420px 窄栏 + 2x 高清。
         /// </summary>
-        private async Task<bool> ExportPngAsync(string path)
+        private async Task<bool> ExportPngAsync(string path, bool mobile = false, Action<string> progress = null)
         {
             if (!_webReady || _web.Core == null) return false;
 
             try
             {
                 await WaitForImagesAsync();
-                await _web.ExecuteScriptAsync(
-                    "document.body.classList.add('capturing')");
+                // 记下当前滚动位置：切换 capturing / 手机版式会改变布局高度，导出结束后要还原阅读位置
+                await _web.ExecuteScriptAsync("window.__mdviewerExportScrollY = window.scrollY || 0");
+                if (mobile)
+                    await _web.ExecuteScriptAsync("document.body.classList.add('capturing','capturing-mobile')");
+                else
+                    await _web.ExecuteScriptAsync("document.body.classList.add('capturing')");
 
-                string metricsJson = await _web.Core.CallDevToolsProtocolMethodAsync(
-                    "Page.getLayoutMetrics", "{}");
-
-                double width = 1200, height = 900;
-                using (JsonDocument doc = JsonDocument.Parse(metricsJson))
+                // 等两帧，确保 capturing / capturing-mobile 的布局与样式已经生效
+                try
                 {
-                    JsonElement root = doc.RootElement;
-                    JsonElement size;
-                    if (root.TryGetProperty("cssContentSize", out size) || root.TryGetProperty("contentSize", out size))
+                    await _web.ExecuteScriptAsync(
+                        "new Promise(function (resolve) {"
+                        + "if (typeof requestAnimationFrame !== 'function') { resolve('ok'); return; }"
+                        + "requestAnimationFrame(function () { requestAnimationFrame(function () { resolve('ok'); }); });"
+                        + "})");
+                }
+                catch (Exception) { }
+
+                double width = 1200, height = 900, originX = 0;
+                if (mobile)
+                {
+                    string rectRaw = await _web.ExecuteScriptAsync(
+                        "(function () { var b = document.body; var r = b.getBoundingClientRect();"
+                        + "return JSON.stringify({ x: Math.round(r.left + (window.scrollX || 0)),"
+                        + "width: Math.ceil(r.width),"
+                        + "height: Math.max(Math.ceil(b.scrollHeight), Math.ceil(r.height)) }); })()");
+                    if (!string.IsNullOrEmpty(rectRaw) && rectRaw != "\"\"")
                     {
-                        if (size.TryGetProperty("width", out var w)) width = w.GetDouble();
-                        if (size.TryGetProperty("height", out var h)) height = h.GetDouble();
+                        string inner = JsonSerializer.Deserialize<string>(rectRaw);
+                        if (!string.IsNullOrWhiteSpace(inner))
+                        {
+                            using (JsonDocument rectDoc = JsonDocument.Parse(inner))
+                            {
+                                JsonElement rect = rectDoc.RootElement;
+                                if (rect.TryGetProperty("x", out var rx)) originX = rx.GetDouble();
+                                if (rect.TryGetProperty("width", out var rw)) width = rw.GetDouble();
+                                if (rect.TryGetProperty("height", out var rh)) height = rh.GetDouble();
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    string metricsJson = await _web.Core.CallDevToolsProtocolMethodAsync(
+                        "Page.getLayoutMetrics", "{}");
+                    using (JsonDocument doc = JsonDocument.Parse(metricsJson))
+                    {
+                        JsonElement root = doc.RootElement;
+                        JsonElement size;
+                        if (root.TryGetProperty("cssContentSize", out size) || root.TryGetProperty("contentSize", out size))
+                        {
+                            if (size.TryGetProperty("width", out var w)) width = w.GetDouble();
+                            if (size.TryGetProperty("height", out var h)) height = h.GetDouble();
+                        }
                     }
                 }
 
-                width = Math.Max(320, Math.Min(8000, width));
-                height = Math.Max(200, height);
+                PngExportPlan plan = PngExportPlan.Compute(width, height, mobile);
 
-                // Chromium 的截图有尺寸上限（约 16384px），太长就整体缩一点，
-                // 宁可出图小一点，也不要整张失败。
-                double scale = 1.0;
-                const double maxSide = 16000;
-                if (height * scale > maxSide) scale = maxSide / height;
-                if (scale < 0.25) scale = 0.25;
-
-                string clip = string.Format(
-                    System.Globalization.CultureInfo.InvariantCulture,
-                    "{{\"x\":0,\"y\":0,\"width\":{0:0.##},\"height\":{1:0.##},\"scale\":{2:0.###}}}",
-                    width, height, scale);
-
-                string args = "{\"format\":\"png\",\"captureBeyondViewport\":true,\"fromSurface\":true,\"clip\":" + clip + "}";
-                string result = await _web.Core.CallDevToolsProtocolMethodAsync(
-                    "Page.captureScreenshot", args);
-
-                string base64 = null;
-                using (JsonDocument doc = JsonDocument.Parse(result))
+                if (!plan.Sliced)
                 {
-                    JsonElement data;
-                    if (doc.RootElement.TryGetProperty("data", out data)) base64 = data.GetString();
+                    byte[] bytes = await CapturePngSliceAsync(originX, 0, plan.Width, plan.Height, plan.Scale);
+                    if (bytes == null) return false;
+                    File.WriteAllBytes(path, bytes);
+                    return true;
                 }
-                if (string.IsNullOrEmpty(base64)) return false;
 
-                byte[] bytes = Convert.FromBase64String(base64);
-                File.WriteAllBytes(path, bytes);
+                // 超长文档：按 Y 轴分片截图，逐片释放缓冲，再拼成一张完整长图
+                var slices = new List<byte[]>(plan.Slices.Count);
+                int total = plan.Slices.Count;
+                for (int i = 0; i < total; i++)
+                {
+                    PngExportSlice slice = plan.Slices[i];
+                    if (progress != null)
+                    {
+                        progress(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                            "正在生成长图…（{0}/{1}）", i + 1, total));
+                    }
+                    byte[] bytes = await CapturePngSliceAsync(originX, slice.Y, plan.Width, slice.Height, plan.Scale);
+                    if (bytes == null) return false;
+                    slices.Add(bytes);
+                    await Task.Yield();
+                }
+
+                byte[] stitched = StitchPngSlices(slices, plan);
+                if (stitched == null) return false;
+                File.WriteAllBytes(path, stitched);
                 return true;
             }
             catch (Exception ex)
@@ -447,12 +495,189 @@ namespace MdViewer
                 try
                 {
                     if (_webReady)
-                        await _web.ExecuteScriptAsync("document.body.classList.remove('capturing')");
+                        await _web.ExecuteScriptAsync(
+                            "document.body.classList.remove('capturing','capturing-mobile');"
+                            + "if (typeof window.__mdviewerExportScrollY === 'number') {"
+                            + "var __y = window.__mdviewerExportScrollY; window.__mdviewerExportScrollY = null;"
+                            + "if (Math.abs((window.scrollY || 0) - __y) > 1) window.scrollTo(0, __y); }");
                 }
                 catch (Exception)
                 {
                     // 收尾失败无所谓
                 }
+            }
+        }
+
+        /// <summary>截取单个区域（CSS 像素坐标）并返回 PNG 字节；失败返回 null。</summary>
+        private async Task<byte[]> CapturePngSliceAsync(double x, double y, double width, double height, double scale)
+        {
+            string clip = string.Format(
+                System.Globalization.CultureInfo.InvariantCulture,
+                "{{\"x\":{0:0.##},\"y\":{1:0.##},\"width\":{2:0.##},\"height\":{3:0.##},\"scale\":{4:0.######}}}",
+                x, y, width, height, scale);
+
+            string args = "{\"format\":\"png\",\"captureBeyondViewport\":true,\"fromSurface\":true,\"clip\":" + clip + "}";
+            string result = await _web.Core.CallDevToolsProtocolMethodAsync(
+                "Page.captureScreenshot", args);
+
+            string base64 = null;
+            using (JsonDocument doc = JsonDocument.Parse(result))
+            {
+                JsonElement data;
+                if (doc.RootElement.TryGetProperty("data", out data)) base64 = data.GetString();
+            }
+            if (string.IsNullOrEmpty(base64)) return null;
+            return Convert.FromBase64String(base64);
+        }
+
+        /// <summary>把按 Y 轴分片截到的 PNG 拼成一张完整长图（WPF 解码 → DrawingVisual 绘制 → PNG 编码）。</summary>
+        private static byte[] StitchPngSlices(IList<byte[]> slices, PngExportPlan plan)
+        {
+            if (slices == null || slices.Count == 0 || plan == null) return null;
+            int pixelWidth = plan.PixelWidth;
+            int pixelHeight = plan.PixelHeight;
+            if (pixelWidth <= 0 || pixelHeight <= 0) return null;
+
+            var images = new List<BitmapSource>(slices.Count);
+            foreach (byte[] bytes in slices)
+            {
+                using (var stream = new MemoryStream(bytes))
+                {
+                    BitmapDecoder decoder = BitmapDecoder.Create(stream,
+                        BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                    images.Add(decoder.Frames[0]);
+                }
+            }
+
+            var visual = new DrawingVisual();
+            using (DrawingContext dc = visual.RenderOpen())
+            {
+                for (int i = 0; i < images.Count && i < plan.Slices.Count; i++)
+                {
+                    PngExportSlice slice = plan.Slices[i];
+                    int top = (int)Math.Round(slice.Y * plan.Scale);
+                    int bottom = (int)Math.Round((slice.Y + slice.Height) * plan.Scale);
+                    dc.DrawImage(images[i], new Rect(0, top, pixelWidth, Math.Max(1, bottom - top)));
+                }
+            }
+
+            var bitmap = new RenderTargetBitmap(pixelWidth, pixelHeight, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(visual);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using (var output = new MemoryStream())
+            {
+                encoder.Save(output);
+                return output.ToArray();
+            }
+        }
+
+        // ───────────────────────── 金句卡片 PNG ─────────────────────────
+
+        /// <summary>阅读态划词后生成金句卡片 PNG（750px 宽卡片 · 2x 高清，沿用当前主题配色）。</summary>
+        private async Task ExportQuoteCardAsync()
+        {
+            if (!_webReady || !_web.IsReady || !_session.HasDocument)
+            {
+                StatusRight.Text = "先打开一篇文档再生成金句卡片";
+                return;
+            }
+            if (_currentMode != ModeRead)
+            {
+                StatusRight.Text = "切到阅读模式并选中一段文字后再生成金句卡片";
+                return;
+            }
+
+            string selectedText = null;
+            try
+            {
+                string raw = await _web.ExecuteScriptAsync(
+                    "window.__mdviewer && window.__mdviewer.getSelectionContext ? window.__mdviewer.getSelectionContext() : ''");
+                if (!string.IsNullOrEmpty(raw) && raw != "\"\"" && raw != "null")
+                {
+                    string inner = JsonSerializer.Deserialize<string>(raw);
+                    if (!string.IsNullOrWhiteSpace(inner))
+                    {
+                        using (JsonDocument doc = JsonDocument.Parse(inner))
+                        {
+                            if (doc.RootElement.TryGetProperty("text", out var t)) selectedText = t.GetString();
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("读取选区失败", ex);
+            }
+
+            if (string.IsNullOrWhiteSpace(selectedText))
+            {
+                AppDialog.Info(this, "请先在正文里选中一段文字，再生成金句卡片。", "生成金句卡片");
+                return;
+            }
+
+            var dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "生成金句卡片",
+                Filter = "PNG 图片|*.png",
+                FileName = (string.IsNullOrEmpty(_currentPath) ? "quote-card" : Path.GetFileNameWithoutExtension(_currentPath) + "-金句卡片") + ".png",
+                InitialDirectory = Directory.Exists(App.Settings.LastDir) ? App.Settings.LastDir : null
+            };
+            if (dialog.ShowDialog(this) != true) return;
+
+            string title = string.IsNullOrEmpty(_currentPath) ? string.Empty : Path.GetFileNameWithoutExtension(_currentPath);
+            try
+            {
+                await _web.ExecuteScriptAsync("window.__mdviewerQuoteScrollY = window.scrollY || 0");
+                string rectRaw = await _web.ExecuteScriptAsync(
+                    "window.__mdviewer && window.__mdviewer.buildQuoteCard ? window.__mdviewer.buildQuoteCard("
+                    + JsonSerializer.Serialize(selectedText) + ", " + JsonSerializer.Serialize(title) + ") : ''");
+                string rectInner = null;
+                if (!string.IsNullOrEmpty(rectRaw) && rectRaw != "\"\"" && rectRaw != "null")
+                    rectInner = JsonSerializer.Deserialize<string>(rectRaw);
+                if (string.IsNullOrWhiteSpace(rectInner))
+                {
+                    AppDialog.Error(this, "金句卡片生成失败：页面没有返回卡片区域。", "生成金句卡片");
+                    return;
+                }
+
+                double x = 0, y = 0, w = 750, h = 400;
+                using (JsonDocument rectDoc = JsonDocument.Parse(rectInner))
+                {
+                    JsonElement rect = rectDoc.RootElement;
+                    if (rect.TryGetProperty("x", out var rx)) x = rx.GetDouble();
+                    if (rect.TryGetProperty("y", out var ry)) y = ry.GetDouble();
+                    if (rect.TryGetProperty("width", out var rw)) w = rw.GetDouble();
+                    if (rect.TryGetProperty("height", out var rh)) h = rh.GetDouble();
+                }
+
+                byte[] bytes = await CapturePngSliceAsync(x, y, w, h, 2.0);
+                if (bytes == null)
+                {
+                    AppDialog.Error(this, "金句卡片截图失败，请稍后再试。", "生成金句卡片");
+                    return;
+                }
+                File.WriteAllBytes(dialog.FileName, bytes);
+                StatusRight.Text = "已生成金句卡片：" + Path.GetFileName(dialog.FileName);
+                ShowToast("已生成金句卡片（2x 高清）", Path.GetFileName(dialog.FileName), dialog.FileName);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("生成金句卡片失败", ex);
+                AppDialog.Error(this, "生成金句卡片失败：" + ex.Message, "出错了");
+            }
+            finally
+            {
+                try
+                {
+                    if (_webReady)
+                        await _web.ExecuteScriptAsync(
+                            "if (window.__mdviewer && window.__mdviewer.removeQuoteCard) window.__mdviewer.removeQuoteCard();"
+                            + "if (typeof window.__mdviewerQuoteScrollY === 'number') {"
+                            + "var __qy = window.__mdviewerQuoteScrollY; window.__mdviewerQuoteScrollY = null;"
+                            + "if (Math.abs((window.scrollY || 0) - __qy) > 1) window.scrollTo(0, __qy); }");
+                }
+                catch (Exception) { }
             }
         }
     }

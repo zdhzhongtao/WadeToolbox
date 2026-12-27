@@ -435,8 +435,11 @@
                                     <Button x:Name="ClearHistoryButton" Content="清除历史记录" Style="{StaticResource GhostButton}"
                                             Padding="16,6" Margin="8,0,0,0" Click="ClearHistory_Click"
                                             ToolTip="清空最近打开、阅读位置和上次打开的标签，不影响主题/字体/文件关联" />
+                                    <Button x:Name="ClearSnapshotsButton" Content="清理历史版本快照" Style="{StaticResource GhostButton}"
+                                            Padding="16,6" Margin="8,0,0,0" Click="ClearSnapshots_Click"
+                                            ToolTip="清空本地时光机保存的全部正文历史快照，不影响文档正文、设置与最近打开" />
                                 </StackPanel>
-                                <TextBlock Text="恢复默认设置仅重置外观、排版、阅读偏好与更新配置，保留历史记录与窗口尺寸，并在重置前自动备份原配置。"
+                                <TextBlock Text="恢复默认设置仅重置外观、排版、阅读偏好与更新配置，保留历史记录与窗口尺寸，并在重置前自动备份原配置。历史版本快照保存在数据目录的 snapshots 子目录。"
                                            Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,10,0,0" />
                             </StackPanel>
                         </Border>

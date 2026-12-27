@@ -685,6 +685,13 @@ namespace MdViewer
                             : null;
                         ExportSvg(svg);
                     }
+                    else if (kind == "exportPng")
+                    {
+                        string png = json.RootElement.TryGetProperty("payload", out var pngProp)
+                            ? pngProp.GetString()
+                            : null;
+                        ExportDiagramPng(png);
+                    }
                     else if (kind == "notice")
                     {
                         string message = json.RootElement.TryGetProperty("payload", out var np)

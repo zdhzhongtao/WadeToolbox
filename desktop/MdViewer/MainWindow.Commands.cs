@@ -495,7 +495,7 @@ namespace MdViewer
 
             try
             {
-                string page = await BuildExportPageAsync();
+                string page = await BuildExportPageAsync(forWord: true);
                 if (string.IsNullOrEmpty(page))
                 {
                     AppDialog.Error(this, "导出页生成失败：页面还没准备好。", "导出 Word");
@@ -505,7 +505,7 @@ namespace MdViewer
                 byte[] docx = DocxExport.Build(page, Path.GetFileNameWithoutExtension(_currentPath));
                 File.WriteAllBytes(dialog.FileName, docx);
                 StatusRight.Text = "已导出 Word 文档：" + Path.GetFileName(dialog.FileName);
-                ShowToast("已导出 Word 文档（.docx）", "Word 打开时会导入正文；图片仍是相对路径。", dialog.FileName);
+                ShowToast("已导出 Word 文档（.docx）", "Word 打开时会导入正文；本地图片与 Mermaid 图表已内联，离线发送不丢图。", dialog.FileName);
             }
             catch (Exception ex)
             {
@@ -514,8 +514,11 @@ namespace MdViewer
             }
         }
 
-        /// <summary>生成导出用的完整 HTML 快照；HTML / Word 两个入口共用。</summary>
-        private async Task<string> BuildExportPageAsync()
+        /// <summary>
+        /// 生成导出用的完整 HTML 快照；HTML / Word 两个入口共用。
+        /// forWord = true 时额外做媒体内联预处理：Mermaid SVG 栅格化为 PNG、本地相对路径图片转 Base64 data URI。
+        /// </summary>
+        private async Task<string> BuildExportPageAsync(bool forWord = false)
         {
             string page = null;
 
@@ -528,8 +531,10 @@ namespace MdViewer
                     epubRoot = "file:///" + _epub.RootDir.Replace('\\', '/').TrimEnd('/') + "/";
 
                 string argument = epubRoot == null ? "null" : JsonSerializer.Serialize(epubRoot);
+                string exportFn = forWord ? "exportHtmlForWord" : "exportHtml";
                 string raw = await _web.ExecuteScriptAsync(
-                    "window.__mdviewer ? window.__mdviewer.exportHtml(" + argument + ") : ''");
+                    "window.__mdviewer && window.__mdviewer." + exportFn
+                    + " ? window.__mdviewer." + exportFn + "(" + argument + ") : ''");
 
                 if (!string.IsNullOrEmpty(raw) && raw != "\"\"")
                     page = JsonSerializer.Deserialize<string>(raw);
@@ -577,6 +582,22 @@ namespace MdViewer
             // 导出页里公式是 KaTeX 的 DOM，必须把 KaTeX 的样式（含字体的 data URI）一起带上
             if (HasMathInCurrentDocument())
                 page = InjectKatexCss(page);
+
+            // Word（altChunk）离线打开时相对路径图片会丢：把本地图片读成 Base64 data URI 内联
+            if (forWord && !string.IsNullOrEmpty(page))
+            {
+                string baseDir = null;
+                if (_currentKind == KindEpub && _epub != null && !string.IsNullOrWhiteSpace(_epub.RootDir))
+                    baseDir = _epub.RootDir;
+                else if (!string.IsNullOrEmpty(_currentPath))
+                    baseDir = Path.GetDirectoryName(_currentPath);
+
+                if (!string.IsNullOrEmpty(baseDir))
+                {
+                    try { page = ExportMediaInliner.InlineLocalImages(page, baseDir); }
+                    catch (Exception ex) { Log.Error("内联 Word 导出图片失败", ex); }
+                }
+            }
 
             return page;
         }
@@ -666,6 +687,7 @@ namespace MdViewer
                 if (string.IsNullOrEmpty(raw) || raw == "\"\"" || raw == "null") return;
                 string fragment = JsonSerializer.Deserialize<string>(raw);
                 if (string.IsNullOrWhiteSpace(fragment)) return;
+                fragment = InlineLocalImagesForCurrentDocument(fragment);
 
                 string cfHtml = BuildCfHtml(fragment);
                 string plain = HtmlSanitizer.ToPlainText(fragment);
@@ -683,6 +705,63 @@ namespace MdViewer
             {
                 Log.Error("复制富文本失败", ex);
                 StatusRight.Text = "复制富文本失败：" + ex.Message;
+            }
+        }
+
+        /// <summary>复制为微信公众号 / 知乎 / 掘金兼容的内联样式 HTML（无 &lt;style&gt;、无 CSS 变量，外链整理为文末脚注）。</summary>
+        private async Task CopyForWechatAsync()
+        {
+            if (!_webReady || !_web.IsReady || !_session.HasDocument)
+            {
+                StatusRight.Text = "先打开一篇文档再复制公众号格式";
+                return;
+            }
+            try
+            {
+                string raw = await _web.ExecuteScriptAsync(
+                    "window.__mdviewer && window.__mdviewer.exportInlineHtmlForWechat ? window.__mdviewer.exportInlineHtmlForWechat() : ''");
+                if (string.IsNullOrEmpty(raw) || raw == "\"\"" || raw == "null") return;
+                string fragment = JsonSerializer.Deserialize<string>(raw);
+                if (string.IsNullOrWhiteSpace(fragment)) return;
+                fragment = InlineLocalImagesForCurrentDocument(fragment);
+
+                string cfHtml = BuildCfHtml(fragment);
+                string plain = HtmlSanitizer.ToPlainText(fragment);
+
+                var data = new DataObject();
+                data.SetData(DataFormats.Html, cfHtml);
+                data.SetData(DataFormats.UnicodeText, plain);
+                data.SetData(DataFormats.Text, plain);
+                Clipboard.SetDataObject(data, true);
+
+                StatusRight.Text = "已复制公众号内联样式，可直接粘贴到公众号 / 知乎 / 掘金";
+                ShowToast("已复制为公众号格式", "标题、引用、代码块与表格样式已内联，外链整理为文末脚注", null);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("复制公众号格式失败", ex);
+                StatusRight.Text = "复制公众号格式失败：" + ex.Message;
+            }
+        }
+
+        /// <summary>复制富文本 / 公众号格式前，把相对路径的本地图片读成 Base64 data URI，粘贴到外部编辑器才看得见图。</summary>
+        private string InlineLocalImagesForCurrentDocument(string fragment)
+        {
+            if (string.IsNullOrEmpty(fragment)) return fragment;
+            string baseDir = null;
+            if (_currentKind == KindEpub && _epub != null && !string.IsNullOrWhiteSpace(_epub.RootDir))
+                baseDir = _epub.RootDir;
+            else if (!string.IsNullOrEmpty(_currentPath))
+                baseDir = Path.GetDirectoryName(_currentPath);
+            if (string.IsNullOrEmpty(baseDir)) return fragment;
+            try
+            {
+                return ExportMediaInliner.InlineLocalImages(fragment, baseDir);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("内联复制内容里的本地图片失败", ex);
+                return fragment;
             }
         }
 
@@ -731,6 +810,42 @@ namespace MdViewer
                 AppDialog.Error(this, "保存 SVG 失败：" + ex.Message, "出错了");
             }
         }
+        /// <summary>Mermaid 灯箱点击「保存 PNG」时写出 2x 位图。</summary>
+        private void ExportDiagramPng(string base64)
+        {
+            if (string.IsNullOrWhiteSpace(base64)) return;
+            byte[] bytes;
+            try
+            {
+                bytes = Convert.FromBase64String(base64);
+            }
+            catch (FormatException)
+            {
+                return;
+            }
+
+            var dialog = new SaveFileDialog
+            {
+                Title = "保存 Mermaid 图表 (PNG)",
+                Filter = "PNG 图片|*.png",
+                FileName = (string.IsNullOrEmpty(_currentPath) ? "diagram" : Path.GetFileNameWithoutExtension(_currentPath) + "-diagram") + ".png",
+                InitialDirectory = Directory.Exists(App.Settings.LastDir) ? App.Settings.LastDir : null
+            };
+            if (dialog.ShowDialog(this) != true) return;
+
+            try
+            {
+                AtomicFile.WriteAllBytes(dialog.FileName, bytes, false);
+                StatusRight.Text = "已保存 PNG：" + Path.GetFileName(dialog.FileName);
+                ShowToast("已保存 PNG 图表", Path.GetFileName(dialog.FileName), dialog.FileName);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("保存 PNG 失败", ex);
+                AppDialog.Error(this, "保存 PNG 失败：" + ex.Message, "出错了");
+            }
+        }
+
         // ───────────────────────── 文件关联 ─────────────────────────
 
         private void Assoc_Click(object sender, RoutedEventArgs e)

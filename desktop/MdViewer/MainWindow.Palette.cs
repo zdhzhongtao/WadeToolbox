@@ -409,6 +409,7 @@ namespace MdViewer
                 Cmd("最近打开的文件", "文件", "Ctrl+E", () => Recent_Click(null, new RoutedEventArgs())),
                 Cmd("保存当前文档", "文件", "Ctrl+S", () => _ = SaveAsync(false)),
                 Cmd("另存为…", "文件", "", () => _ = SaveAsync(true)),
+                Cmd("历史版本（时光机）…", "文件", "", () => _ = ShowHistoryDialogAsync()),
                 Cmd("重新打开刚关闭的标签", "标签", "Ctrl+Shift+T", () => _ = ReopenLastClosedTabAsync()),
                 Cmd("关闭当前标签", "标签", "Ctrl+W", () => _ = CloseCurrentTabAsync()),
 
@@ -441,13 +442,15 @@ namespace MdViewer
                 Cmd("页内查找", "搜索", "Ctrl+F", () => ShowFindBar(false)),
                 Cmd("查找与替换", "搜索", "Ctrl+H", () => ShowFindBar(true)),
                 Cmd("复制为富文本（贴 Word / 飞书 / 微信）", "编辑", "Ctrl+Shift+C", () => _ = CopyRichTextAsync()),
+                Cmd("复制为公众号格式（内联样式，贴公众号 / 知乎 / 掘金）", "编辑", "", () => _ = CopyForWechatAsync()),
                 Cmd("复制为 AI 上下文（带 Token 估算）", "编辑", "", () => _ = CopyForLlmAsync(selectionOnly: false)),
                 Cmd("粘贴为纯文本（绕过富文本转换）", "编辑", "Ctrl+Shift+V", PastePlainText),
                 Cmd("用外部程序编辑当前文件", "编辑", "Ctrl+Shift+E", () => OpenInExternalEditor()),
                 Cmd("重新读取当前文件", "文件", "F5", () => _ = ReloadCurrentAsync(false)),
 
                 Cmd("导出 PDF", "导出", "Ctrl+P", () => ExportPdf_Click(null, new RoutedEventArgs())),
-                Cmd("导出长图（PNG）", "导出", "Ctrl+Shift+S", () => ExportPng_Click(null, new RoutedEventArgs())),
+                Cmd("导出长图（PNG）…", "导出", "Ctrl+Shift+S", () => ExportPng_Click(null, new RoutedEventArgs())),
+                Cmd("生成金句卡片（PNG）…", "导出", "", () => _ = ExportQuoteCardAsync()),
                 Cmd("导出 HTML", "导出", "", () => ExportHtml_Click(null, new RoutedEventArgs())),
                 Cmd("导出 Word 文档（.docx）", "导出", "", () => ExportWord_Click(null, new RoutedEventArgs())),
                 Cmd("导出笔记与批注为 Markdown", "导出", "", () => ExportNotesMarkdown()),
@@ -904,6 +907,8 @@ namespace MdViewer
                 if (hasSelection && !isEditable)
                 {
                     items.Add(MakeWebMenuItem(env, "复制为富文本", () => _ = CopyRichTextAsync()));
+                    items.Add(MakeWebMenuItem(env, "复制为公众号格式", () => _ = CopyForWechatAsync()));
+                    items.Add(MakeWebMenuItem(env, "生成金句卡片 (PNG)…", () => _ = ExportQuoteCardAsync()));
                     items.Add(MakeWebMenuItem(env, "复制选区给 AI", () => _ = CopyForLlmAsync(selectionOnly: true)));
                     items.Add(MakeWebMenuItem(env, "高亮选中文字", () =>
                         _ = _web.ExecuteScriptAsync("(function(){var b=document.querySelector('.bubble .swatch[data-color=\"yellow\"]');if(b)b.click();})()")));
@@ -913,6 +918,7 @@ namespace MdViewer
                 else if (!isEditable && _session.HasDocument)
                 {
                     items.Add(MakeWebMenuItem(env, "复制全文给 AI", () => _ = CopyForLlmAsync(selectionOnly: false)));
+                    items.Add(MakeWebMenuItem(env, "复制全文为公众号格式", () => _ = CopyForWechatAsync()));
                     items.Add(env.CreateContextMenuItem(string.Empty, null, CoreWebView2ContextMenuItemKind.Separator));
                 }
 

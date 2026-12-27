@@ -938,6 +938,20 @@ namespace MdViewer
                 owner.ShowToast("已清除历史记录", "最近打开、阅读位置、标签已清空", App.DataDir);
             }
         }
+        private void ClearSnapshots_Click(object sender, RoutedEventArgs e)
+        {
+            if (!AppDialog.Confirm(this,
+                "会删除本地时光机保存的全部文档历史版本快照（数据目录的 snapshots 子目录）。\n\n"
+                + "文档正文、最近打开、主题与排版设置都不受影响。确定清空吗？",
+                "清理历史版本快照", "清空快照", "取消", AppDialogIcon.Warning, isDanger: true))
+                return;
+
+            int removed = VersionSnapshotStore.ClearAll(App.DataDir);
+            var owner = Owner as MainWindow;
+            if (owner != null)
+                owner.ShowToast("已清理历史版本快照", "共删除 " + removed + " 份快照", null);
+        }
+
         /// <summary>
         /// 恢复默认设置。改的是本窗口背后那一个 App.Settings 实例（整体替换），
         /// 所以重置完必须重新 LoadValues，否则界面上还是旧值。

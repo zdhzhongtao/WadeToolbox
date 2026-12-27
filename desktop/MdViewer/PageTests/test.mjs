@@ -970,3 +970,169 @@ test('点击正文 mousedown 不抛 ReferenceError 且分屏 restore / 多次 Pa
 
 
 
+
+test('exportInlineHtmlForWechat 内联关键样式、剥离控件并把外链整理为脚注', () => {
+  const dom = makePage(
+    'read',
+    '<div class="markdown-body">' +
+      '<h1>文章标题</h1>' +
+      '<p>正文 <a href="https://example.com/a">外链</a> 和 <code>inline()</code></p>' +
+      '<blockquote><p>引用内容</p></blockquote>' +
+      '<div class="code-block"><div class="code-toolbar"><button class="copy-btn">复制</button></div>' +
+      '<pre><code class="language-js"><span class="hljs-keyword">const</span> a = 1;</code></pre></div>' +
+      '<div class="table-wrap"><table><thead><tr><th>A</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table></div>' +
+      '<img class="zoomable" src="a.png" alt="图">' +
+    '</div>'
+  );
+  const html = dom.window.__mdviewer.exportInlineHtmlForWechat();
+
+  assert.match(html, /^<section style="font-family:/);
+  assert.match(html, /<h1 style="[^"]*font-size:26px/);
+  assert.match(html, /<blockquote style="[^"]*border-left:4px solid/);
+  assert.match(html, /<pre style="[^"]*background:/);
+  assert.match(html, /<code style="[^"]*font-family:/);
+  assert.match(html, /<th style="[^"]*background:/);
+  assert.match(html, /<td style="[^"]*border:1px solid/);
+  assert.match(html, /<img[^>]*style="[^"]*max-width:100%/);
+  assert.doesNotMatch(html, /code-toolbar/);
+  assert.doesNotMatch(html, /copy-btn/);
+  assert.doesNotMatch(html, /<style/);
+  assert.doesNotMatch(html, /var\(--/);
+  assert.doesNotMatch(html, /<a /);
+  assert.match(html, /外链\[1\]/);
+  assert.match(html, /参考链接/);
+  assert.match(html, /https:\/\/example\.com\/a/);
+  assert.doesNotMatch(html, /zoomable/);
+});
+
+test('exportInlineHtmlForWechat 关闭脚注时保留原链接', () => {
+  const dom = makePage('read', '<div class="markdown-body"><p><a href="https://example.com/x">外链</a></p></div>');
+  const html = dom.window.__mdviewer.exportInlineHtmlForWechat(false);
+  assert.match(html, /<a href="https:\/\/example\.com\/x" style="[^"]*color:/);
+  assert.doesNotMatch(html, /参考链接/);
+});
+
+test('exportHtmlForWord 把 Mermaid SVG 栅格化为内联 PNG 图片', async () => {
+  const dom = makePage(
+    'read',
+    '<div class="markdown-body"><div class="mermaid" data-src="graph TD; A--&gt;B;">' +
+      '<svg viewBox="0 0 100 50" width="100" height="50"><text>A</text></svg></div><p>正文</p></div>',
+    '',
+    (w) => {
+      w.Image = function () {
+        const self = this;
+        Object.defineProperty(self, 'src', {
+          set(v) {
+            self._src = v;
+            setTimeout(() => { if (typeof self.onload === 'function') self.onload(); }, 0);
+          }
+        });
+      };
+      w.HTMLCanvasElement.prototype.getContext = function () {
+        return { fillStyle: '', fillRect() {}, drawImage() {} };
+      };
+      w.HTMLCanvasElement.prototype.toDataURL = function () { return 'data:image/png;base64,AAAA'; };
+    }
+  );
+  const html = await dom.window.__mdviewer.exportHtmlForWord(null);
+  assert.match(html, /<img src="data:image\/png;base64,AAAA" alt="Mermaid 图表"/);
+  assert.doesNotMatch(html, /<svg/);
+  assert.match(html, /正文/);
+});
+
+test('Mermaid 灯箱工具条含保存 SVG / 复制 SVG / 保存 PNG / 重置比例并可导出 PNG', async () => {
+  const dom = makePage(
+    'read',
+    '<div class="markdown-body"><pre><code class="language-mermaid">graph TD; A--&gt;B;</code></pre></div>',
+    '',
+    (w) => {
+      w.mermaid = {
+        initialize() {},
+        run({ nodes }) {
+          for (const n of nodes) n.innerHTML = '<svg viewBox="0 0 100 50" width="100" height="50"><text>A</text></svg>';
+          return Promise.resolve();
+        }
+      };
+      w.Image = function () {
+        const self = this;
+        Object.defineProperty(self, 'src', {
+          set(v) {
+            self._src = v;
+            setTimeout(() => { if (typeof self.onload === 'function') self.onload(); }, 0);
+          }
+        });
+      };
+      w.HTMLCanvasElement.prototype.getContext = function () {
+        return { fillStyle: '', fillRect() {}, drawImage() {} };
+      };
+      w.HTMLCanvasElement.prototype.toDataURL = function () { return 'data:image/png;base64,AAAA'; };
+    }
+  );
+  const w = dom.window;
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  const box = w.document.querySelector('.mermaid');
+  assert.ok(box, '应渲染出 Mermaid 容器');
+  box.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+
+  const overlay = w.document.querySelector('.lightbox');
+  assert.ok(overlay && overlay.classList.contains('on'), '点击 Mermaid 应打开灯箱');
+  const labels = Array.from(overlay.querySelectorAll('.lightbox-btn')).map((b) => b.textContent);
+  assert.ok(labels.includes('保存 SVG'));
+  assert.ok(labels.includes('复制 SVG'));
+  assert.ok(labels.includes('保存 PNG'));
+  assert.ok(labels.includes('重置比例'));
+
+  const pngBtn = Array.from(overlay.querySelectorAll('.lightbox-btn')).find((b) => b.textContent === '保存 PNG');
+  pngBtn.click();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const sent = messages(w, 'exportPng');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].payload, 'AAAA');
+
+  // 切换主题时灯箱自动关闭（避免残留旧主题配色的克隆图）
+  sendHostMessage(w, { kind: 'theme', payload: { id: 'github-dark', mode: 'dark' } });
+  assert.equal(overlay.classList.contains('on'), false);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+});
+
+test('金句卡片生成主题容器并可移除，导出 HTML 时不残留', () => {
+  const dom = makePage('read', '<div class="markdown-body"><p>正文</p></div>');
+  const w = dom.window;
+  const rectRaw = w.__mdviewer.buildQuoteCard('金句一句', '文档标题');
+  assert.ok(rectRaw && rectRaw !== '');
+  const rect = JSON.parse(rectRaw);
+  assert.ok(typeof rect.width === 'number' && typeof rect.height === 'number');
+
+  const stage = w.document.getElementById('quote-card-stage');
+  assert.ok(stage, '应创建金句卡片容器');
+  assert.match(stage.textContent, /金句一句/);
+  assert.match(stage.textContent, /— 文档标题/);
+  assert.match(stage.getAttribute('style'), /width:750px/);
+
+  const html = w.__mdviewer.exportHtml(null);
+  assert.doesNotMatch(html, /quote-card-stage/);
+
+  w.__mdviewer.removeQuoteCard();
+  assert.equal(w.document.getElementById('quote-card-stage'), null);
+  assert.equal(w.__mdviewer.buildQuoteCard('   ', '标题'), '');
+});
+
+test('复制富文本与公众号格式会把虚拟域名还原为相对路径', () => {
+  const dom = makePage(
+    'read',
+    '<div class="markdown-body"><p><img src="https://md1.local/img/demo.png?_mdv=7" alt="图"></p>' +
+      '<p><a href="https://md1.local/sub/other.md">站内链接</a></p></div>'
+  );
+  const w = dom.window;
+
+  const rich = w.__mdviewer.copyRichHtml();
+  assert.match(rich, /src="img\/demo\.png"/);
+  assert.doesNotMatch(rich, /md1\.local/);
+
+  const wechat = w.__mdviewer.exportInlineHtmlForWechat();
+  assert.match(wechat, /src="img\/demo\.png"/);
+  assert.doesNotMatch(wechat, /md1\.local/);
+  assert.doesNotMatch(wechat, /参考链接/, '站内相对链接不应被当成外链脚注');
+  assert.match(wechat, /<a href="sub\/other\.md" style=/);
+});

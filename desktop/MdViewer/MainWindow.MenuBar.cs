@@ -130,6 +130,7 @@ namespace MdViewer
             saveAs.IsEnabled = open;
             if (bindFields) SaveAsMenuItem = saveAs;
             items.Add(saveAs);
+            items.Add(NewMenuLeaf("历史版本（时光机）…", null, MenuHistory_Click));
             items.Add(new Separator());
             var back = NewMenuLeaf("上一份", "Alt+←", MenuBack_Click);
             back.IsEnabled = _historyIndex > 0;
@@ -172,6 +173,9 @@ namespace MdViewer
             var rich = NewMenuLeaf("复制为富文本", "Ctrl+Shift+C", MenuCopyRich_Click);
             rich.ToolTip = "复制为富文本，可直接粘贴到 Word / 飞书 / 邮件";
             items.Add(rich);
+            var wechat = NewMenuLeaf("复制为公众号格式（内联样式）", null, MenuCopyWechat_Click);
+            wechat.ToolTip = "标题、引用、代码块与表格样式内联，可直接粘贴到公众号 / 知乎 / 掘金编辑器";
+            items.Add(wechat);
             var llmCopy = NewMenuLeaf("复制为 AI 上下文", null, MenuCopyLlm_Click);
             llmCopy.ToolTip = "格式化 Markdown 并附带路径元信息与 Token 估算，方便贴给大模型";
             items.Add(llmCopy);
@@ -276,7 +280,8 @@ namespace MdViewer
         private void PopulateExportMenu(ItemCollection items)
         {
             items.Add(NewMenuLeaf("导出 PDF", "Ctrl+P", MenuExportPdf_Click));
-            items.Add(NewMenuLeaf("导出长图（PNG）", "Ctrl+Shift+S", MenuExportPng_Click));
+            items.Add(NewMenuLeaf("导出长图（PNG）…", "Ctrl+Shift+S", MenuExportPng_Click));
+            items.Add(NewMenuLeaf("生成金句卡片（PNG）…", null, MenuExportQuoteCard_Click));
             items.Add(NewMenuLeaf("导出 HTML", null, MenuExportHtml_Click));
             items.Add(NewMenuLeaf("导出 Word 文档（.docx）", null, MenuExportWord_Click));
             items.Add(new Separator());
@@ -364,6 +369,7 @@ namespace MdViewer
         private void MenuGotoLine_Click(object sender, RoutedEventArgs e) => HandleShortcut("gotoLine");
         private void MenuDiscard_Click(object sender, RoutedEventArgs e) => _ = DiscardCurrentChangesAsync();
         private void MenuCopyRich_Click(object sender, RoutedEventArgs e) => _ = CopyRichTextAsync();
+        private void MenuCopyWechat_Click(object sender, RoutedEventArgs e) => _ = CopyForWechatAsync();
         private void MenuCopyLlm_Click(object sender, RoutedEventArgs e) => _ = CopyForLlmAsync(selectionOnly: false);
         private void MenuPastePlain_Click(object sender, RoutedEventArgs e) => PastePlainText();
         private void MenuExternal_Click(object sender, RoutedEventArgs e) => OpenInExternalEditor();
@@ -423,6 +429,7 @@ namespace MdViewer
         // ── 导出 ──
         private void MenuExportPdf_Click(object sender, RoutedEventArgs e) => ExportPdf_Click(null, e);
         private void MenuExportPng_Click(object sender, RoutedEventArgs e) => ExportPng_Click(null, e);
+        private void MenuExportQuoteCard_Click(object sender, RoutedEventArgs e) => _ = ExportQuoteCardAsync();
         private void MenuExportHtml_Click(object sender, RoutedEventArgs e) => ExportHtml_Click(null, e);
         private void MenuExportWord_Click(object sender, RoutedEventArgs e) => ExportWord_Click(null, e);
         private void MenuExportNotes_Click(object sender, RoutedEventArgs e) => ExportNotesMarkdown();

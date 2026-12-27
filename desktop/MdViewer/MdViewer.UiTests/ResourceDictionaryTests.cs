@@ -150,8 +150,15 @@ namespace MdViewer.UiTests
                         && settingsWin.FindName("ShowBreadcrumbBox") != null
                         && settingsWin.FindName("QuietStatusBarBox") != null
                         && settingsWin.FindName("SmartHtmlPasteBox") != null
-                        && settingsWin.FindName("MarkItDownPathBox") != null;
+                        && settingsWin.FindName("MarkItDownPathBox") != null
+                        && settingsWin.FindName("ClearSnapshotsButton") != null;
                     settingsWin.Close();
+
+                    // 本地时光机列表弹窗 / 导出长图版式弹窗：构造阶段就要能解析主题资源且不抛异常
+                    var historyDlg = new MdViewer.HistoryDialog(null, "a.md",
+                        new System.Collections.Generic.List<MdViewer.Core.SnapshotEntry>());
+                    var pngDlg = new MdViewer.PngExportDialog(null);
+                    loaded = loaded && historyDlg != null && pngDlg != null;
 
                     MethodInfo showFind = typeof(MdViewer.MainWindow).GetMethod(
                         "ShowFindBar", BindingFlags.NonPublic | BindingFlags.Instance);

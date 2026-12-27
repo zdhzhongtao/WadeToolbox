@@ -466,13 +466,16 @@ namespace MdViewer
 
             _conflictDiskText = diskText;
             _conflictDiff = await Task.Run(() => TextDiff.Compute(localText, diskText, contextLines: 3));
+            // 冲突发现时自动把本地稿留一份 conflict 快照：即使之后误点「采纳磁盘版本」也能从历史版本找回
+            await CaptureConflictSnapshotAsync(path, localText);
+            if (!NoteStore.SamePath(path, _currentPath)) return;
             ShowExternalConflictBanner(_conflictDiff);
         }
 
         private void ShowExternalConflictBanner(TextDiffSummary diff)
         {
             if (ExternalConflictBanner == null || ExternalConflictText == null || diff == null) return;
-            ExternalConflictText.Text = string.Format("文件已被外部程序修改（检测到 +{0} / -{1} 行变动）",
+            ExternalConflictText.Text = string.Format("文件已被外部程序修改（检测到 +{0} / -{1} 行变动）· 已自动备份本地稿",
                 diff.AddedLines, diff.RemovedLines);
             ExternalConflictBanner.Visibility = Visibility.Visible;
         }
@@ -510,6 +513,9 @@ namespace MdViewer
 
         private async Task AdoptDiskVersionAsync()
         {
+            if (string.IsNullOrEmpty(_currentPath) || !File.Exists(_currentPath)) return;
+            // 覆盖本地编辑区之前强制留一份 adopt 快照，避免误点「采纳磁盘版本」后本地稿找不回来
+            if (_editDirty) await CaptureAdoptSnapshotAsync(_currentPath);
             if (string.IsNullOrEmpty(_currentPath) || !File.Exists(_currentPath)) return;
             string disk = _conflictDiskText ?? await Task.Run(() => TextLoader.ReadAllText(_currentPath));
             HideExternalConflictBanner();

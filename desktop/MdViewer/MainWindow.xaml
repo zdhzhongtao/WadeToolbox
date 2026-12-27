@@ -1303,6 +1303,8 @@
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
                                 <Button Content="对比差异" Style="{StaticResource PrimaryButton}"
                                         Padding="10,3" FontSize="11.5" Click="ConflictCompare_Click" />
+                                <Button Content="历史版本" Style="{StaticResource GhostButton}"
+                                        Padding="9,3" FontSize="11.5" Margin="6,0,0,0" Click="ConflictHistory_Click" />
                                 <Button Content="重新加载磁盘版本" Style="{StaticResource GhostButton}"
                                         Padding="9,3" FontSize="11.5" Margin="6,0,0,0" Click="ConflictReload_Click" />
                                 <Button Content="保留当前编辑" Style="{StaticResource GhostButton}"

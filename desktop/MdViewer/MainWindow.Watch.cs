@@ -222,6 +222,22 @@ namespace MdViewer
                 return;
             }
 
+            // 外部修改把旧正文从磁盘覆盖掉之前，先给旧正文留一份 conflict 快照
+            if (changed)
+            {
+                try
+                {
+                    string previousText = _currentText;
+                    await Task.Run(() => VersionSnapshotStore.Capture(
+                        App.DataDir, path, previousText ?? string.Empty, VersionSnapshotStore.ReasonConflict));
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("外部更新前快照失败：" + path, ex);
+                }
+                if (seq != _openSeq) return;
+            }
+
             List<DiffLineRange> changedRanges = null;
             if (auto && changed && _currentMode == ModeRead)
             {

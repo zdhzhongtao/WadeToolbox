@@ -376,6 +376,7 @@ namespace MdViewer
             }
             SaveFolderRoots(roots);
             ScheduleWorkspaceIndexRefresh();
+            SyncFolderWatchers();
             _folderTreePending = FileTree == null;
             if (FileTree != null) ReloadFolderTree();
             SwitchSidebarTab("files");
@@ -395,6 +396,7 @@ namespace MdViewer
             if (removed == 0) return;
             SaveFolderRoots(roots);
             ScheduleWorkspaceIndexRefresh();
+            SyncFolderWatchers();
             if (roots.Count == 0 && FolderSearchBox != null) FolderSearchBox.Text = string.Empty;
             ReloadFolderTree();
             UpdateFolderHint();
@@ -407,6 +409,7 @@ namespace MdViewer
             if (EffectiveFolderRoots().Count == 0) return;
             SaveFolderRoots(new List<string>());
             ScheduleWorkspaceIndexRefresh();
+            SyncFolderWatchers();
             if (FolderSearchBox != null) FolderSearchBox.Text = string.Empty;
             ReloadFolderTree();
             UpdateFolderHint();
@@ -748,6 +751,16 @@ namespace MdViewer
         }
 
         // ───────────────────────── 目录变化监听 ─────────────────────────
+
+        /// <summary>
+        /// 书库根目录变化后立刻同步目录监听句柄。
+        /// 文件树面板是懒加载的：FileTree 还没实例化时 ReloadFolderTree 只会打标记，
+        /// 不会走到 StartFolderWatcher，旧根目录的监听就会一直挂着不释放。
+        /// </summary>
+        private void SyncFolderWatchers()
+        {
+            StartFolderWatcher(EffectiveFolderRoots().Where(Directory.Exists));
+        }
 
         private void StartFolderWatcher(IEnumerable<string> roots)
         {

@@ -11,16 +11,49 @@ using MdViewer.Core;
 namespace MdViewer
 {
     /// <summary>
+    /// DiffDialog 的可定制文案：外部冲突对比与历史版本（时光机）恢复共用同一个弹窗。
+    /// </summary>
+    public sealed class DiffDialogOptions
+    {
+        public string Title { get; set; }
+        public string HeaderText { get; set; }
+        public string LeftLabel { get; set; } = "本地未保存版本（-）";
+        public string RightLabel { get; set; } = "磁盘新版本（+）";
+        public string PrimaryText { get; set; } = "采纳磁盘版本";
+        public string SecondaryText { get; set; } = "保留当前编辑";
+        public TextDiffSummary Diff { get; set; }
+    }
+
+    /// <summary>
     /// 轻量主题化只读 Diff 对比对话框：
-    /// 编辑态发生外部文件修改冲突时，直观展示本地编辑版本 vs 磁盘新版本的增删行，支持一键采纳磁盘版本。
+    /// 编辑态发生外部文件修改冲突时，直观展示本地编辑版本 vs 磁盘新版本的增删行，支持一键采纳磁盘版本；
+    /// 也可复用为历史版本快照与当前内容的逐行对比。
     /// </summary>
     public sealed class DiffDialog : Window
     {
         public bool AdoptDiskVersion { get; private set; }
 
         public DiffDialog(Window owner, string fileName, TextDiffSummary diff)
+            : this(owner, new DiffDialogOptions
+            {
+                Title = "对比外部修改差异 — " + (fileName ?? string.Empty),
+                HeaderText = "外部修改差异对比：" + (fileName ?? string.Empty),
+                Diff = diff
+            })
         {
-            Title = "对比外部修改差异 — " + (fileName ?? string.Empty);
+        }
+
+        public DiffDialog(Window owner, DiffDialogOptions options)
+        {
+            options = options ?? new DiffDialogOptions();
+            TextDiffSummary diff = options.Diff;
+            string headerText = string.IsNullOrWhiteSpace(options.HeaderText)
+                ? (options.Title ?? "版本对比")
+                : options.HeaderText;
+            string leftLabel = string.IsNullOrWhiteSpace(options.LeftLabel) ? "旧版本（-）" : options.LeftLabel;
+            string rightLabel = string.IsNullOrWhiteSpace(options.RightLabel) ? "新版本（+）" : options.RightLabel;
+
+            Title = string.IsNullOrWhiteSpace(options.Title) ? headerText : options.Title;
             Width = 760;
             Height = 540;
             MinWidth = 540;
@@ -106,7 +139,7 @@ namespace MdViewer
             var titleStack = new StackPanel();
             var titleBlock = new TextBlock
             {
-                Text = "外部修改差异对比：" + (fileName ?? string.Empty),
+                Text = headerText,
                 FontSize = 14,
                 FontWeight = FontWeights.SemiBold
             };
@@ -115,8 +148,8 @@ namespace MdViewer
 
             var subBlock = new TextBlock
             {
-                Text = string.Format("本地未保存版本（-）对比 磁盘新版本（+） · 共 +{0} / -{1} 行",
-                    diff?.AddedLines ?? 0, diff?.RemovedLines ?? 0),
+                Text = string.Format("{0} 对比 {1} · 共 +{2} / -{3} 行",
+                    leftLabel, rightLabel, diff?.AddedLines ?? 0, diff?.RemovedLines ?? 0),
                 FontSize = 12,
                 Margin = new Thickness(0, 4, 0, 0)
             };
@@ -156,7 +189,7 @@ namespace MdViewer
             };
             var keepBtn = new Button
             {
-                Content = "保留当前编辑",
+                Content = string.IsNullOrWhiteSpace(options.SecondaryText) ? "取消" : options.SecondaryText,
                 Padding = new Thickness(16, 6, 16, 6),
                 Margin = new Thickness(0, 0, 10, 0),
                 IsCancel = true,
@@ -166,7 +199,7 @@ namespace MdViewer
 
             var adoptBtn = new Button
             {
-                Content = "采纳磁盘版本",
+                Content = string.IsNullOrWhiteSpace(options.PrimaryText) ? "确定" : options.PrimaryText,
                 Padding = new Thickness(16, 6, 16, 6),
                 IsDefault = true,
                 Style = Application.Current?.TryFindResource("PrimaryButton") as Style

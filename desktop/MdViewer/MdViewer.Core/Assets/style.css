@@ -1248,13 +1248,61 @@ body.slideshow-open { overflow: hidden; }
 body.capturing #slideshow,
 body.for-export #slideshow { display: none !important; }
 
-/* 导出 PNG 时先藏掉临时 UI */
+/* 导出 PNG 时先藏掉临时 UI（代码块工具条 / 标题锚点 / 迷你大纲 / 双链区块等一律不进长图） */
 body.capturing #readbar,
 body.capturing #back-top,
 body.capturing #goto-panel,
+body.capturing #mini-toc,
+body.capturing #wiki-backlinks,
+body.capturing #slideshow,
 body.capturing .heading-anchor,
 body.capturing .annot-pop,
-body.capturing .bubble { display: none !important; }
+body.capturing .bubble,
+body.capturing .code-toolbar,
+body.capturing .copy-btn,
+body.capturing .wrap-btn,
+body.capturing .fold-btn,
+body.capturing .code-lang,
+body.capturing .ir-tip,
+body.capturing .source-pane,
+body.capturing #split-grip,
+body.capturing .vditor-toolbar,
+body.capturing .vditor-counter,
+body.capturing .vditor-ir__marker { display: none !important; }
+body.capturing .code-block > pre { padding: 14px 16px; }
+body.capturing .code-block.folded > pre {
+    max-height: none;
+    -webkit-mask-image: none;
+    mask-image: none;
+}
+
+/* 手机版式长图：导出期间临时给 body 挂 capturing-mobile（固定 420px 窄栏，2x 高清截图）。
+   选择器带上 mode-split / mode-ir 提高优先级，压过后面分屏与即时渲染模式对 body 的布局重置。 */
+body.capturing-mobile,
+body.capturing-mobile.mode-split,
+body.capturing-mobile.mode-ir {
+    width: 420px;
+    max-width: 420px;
+    min-width: 0;
+    margin: 0 auto;
+    padding: 22px 18px 36px;
+    font-size: 15px;
+}
+body.capturing-mobile .markdown-body,
+body.capturing-mobile.mode-split .markdown-body,
+body.capturing-mobile .editor-ir,
+body.capturing-mobile.mode-ir .editor-ir,
+body.capturing-mobile.mode-ir.wide .editor-ir { padding: 0; max-width: none; }
+body.capturing-mobile.mode-split .editor-split { min-height: 0; }
+body.capturing-mobile img { max-width: 100%; height: auto; }
+body.capturing-mobile table { font-size: 0.86em; }
+body.capturing-mobile th,
+body.capturing-mobile td { padding: 6px 8px; }
+body.capturing-mobile .table-wrap table,
+body.capturing-mobile.wide .table-wrap table { width: 100%; min-width: 0; }
+body.capturing-mobile pre { white-space: pre-wrap; overflow-x: visible; }
+body.capturing-mobile pre code { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+body.capturing-mobile .katex-display { overflow-x: auto; overflow-y: hidden; }
 
 /* 「跳转到行」浮层（Ctrl+G） */
 #goto-panel {

@@ -17,6 +17,7 @@ namespace MdViewer.Core
     [JsonSerializable(typeof(List<PageAnnotationDto>))]
     [JsonSerializable(typeof(List<MarkdownThemeFile>))]
     [JsonSerializable(typeof(WorkspaceIndexSnapshot))]
+    [JsonSerializable(typeof(SnapshotIndex))]
     internal partial class MdViewerJsonContext : JsonSerializerContext
     {
     }

@@ -6,8 +6,12 @@ const MAX_TOASTS = 4
 export function toast(msg: string): void {
   let host = document.getElementById('toast-host')
   if (!host) {
+    // index.html 里已常驻 #toast-host；这里兜底（如测试环境）也要带上 live region 语义
     host = document.createElement('div')
     host.id = 'toast-host'
+    host.setAttribute('role', 'status')
+    host.setAttribute('aria-live', 'polite')
+    host.setAttribute('aria-atomic', 'false')
     document.body.appendChild(host)
   }
   const node = document.createElement('div')

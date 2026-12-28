@@ -82,12 +82,32 @@ function writeIds(key: string, ids: string[]): void {
 function toggleFav(id: string): void {
   const favs = getFavs()
   const favSet = getFavsSet()
-  const next = favSet.has(id) ? favs.filter((x) => x !== id) : [id, ...favs]
+  const wasFav = favSet.has(id)
+  let fallbackId: string | null = null
+  if (filter === 'fav' && wasFav) {
+    const currentIds = filtered().map((t) => t.id)
+    const idx = currentIds.indexOf(id)
+    if (idx >= 0) fallbackId = currentIds[idx + 1] ?? currentIds[idx - 1] ?? null
+  }
+  const next = wasFav ? favs.filter((x) => x !== id) : [id, ...favs]
   favsCache = next
   favsSetCache = new Set(next)
   writeIds(FAV_KEY, next)
   renderGrid()
   syncSideCounts()
+  if (!gridHost) return
+  const sameBtn = gridHost.querySelector<HTMLElement>(`.card-fav[data-fav-id="${CSS.escape(id)}"]`)
+  if (sameBtn) {
+    sameBtn.focus()
+  } else if (fallbackId) {
+    gridHost.querySelector<HTMLElement>(`.card-fav[data-fav-id="${CSS.escape(fallbackId)}"]`)?.focus()
+  } else {
+    const empty = gridHost.querySelector<HTMLElement>('.empty')
+    if (empty) {
+      empty.setAttribute('tabindex', '-1')
+      empty.focus()
+    }
+  }
 }
 
 function pushRecent(id: string): void {
@@ -118,47 +138,30 @@ function makeCard(tool: ToolEntry, favs: Set<string>): HTMLElement {
 
   const favBtn = el('button', {
     class: `card-fav${on ? ' on' : ''}`,
+    type: 'button',
+    dataset: { favId: tool.id },
     title: on ? '取消收藏' : '收藏',
-    'aria-label': on ? `取消收藏 ${tool.name}` : `收藏 ${tool.name}`,
+    'aria-label': `收藏 ${tool.name}`,
     'aria-pressed': on ? 'true' : 'false',
     text: on ? '★' : '☆',
-    onclick: (e: Event) => {
-      e.preventDefault()
-      e.stopPropagation()
-      toggleFav(tool.id)
-    },
+    onclick: () => toggleFav(tool.id),
   })
 
-  const go = (): void => {
-    location.hash = `#/t/${tool.id}`
-  }
-
-  // 用 div + role=link，而不是 <a> 套 <button>（那个嵌套是非法的，读屏和键盘都过不去）
+  // 链接与收藏按钮是并列的兄弟节点：既不能用 <a> 套 <button>，也不能把按钮塞进
+  // role=link 容器（键盘 Enter/Space 会冒泡到卡片上，把「收藏」误触成「进入工具」）
   return el(
     'div',
-    {
-      class: 'card',
-      role: 'link',
-      tabindex: 0,
-      title: tool.desc,
-      onclick: (e: Event) => {
-        if ((e.target as HTMLElement).closest('.card-fav')) return
-        go()
-      },
-      onkeydown: (e: Event) => {
-        const key = (e as KeyboardEvent).key
-        if (key === 'Enter' || key === ' ') {
-          e.preventDefault()
-          go()
-        }
-      },
-    },
-    el('span', { class: 'card-ico' }, icon(tool.icon)),
+    { class: 'card', title: tool.desc },
     el(
-      'div',
-      { class: 'card-main' },
-      el('div', { class: 'card-name', text: tool.name }),
-      el('div', { class: 'card-desc', text: tool.desc }),
+      'a',
+      { class: 'card-link', href: `#/t/${tool.id}` },
+      el('span', { class: 'card-ico' }, icon(tool.icon)),
+      el(
+        'div',
+        { class: 'card-main' },
+        el('div', { class: 'card-name', text: tool.name }),
+        el('div', { class: 'card-desc', text: tool.desc }),
+      ),
     ),
     favBtn,
   )
@@ -196,7 +199,7 @@ function renderGrid(): void {
   if (!items.length) {
     const hint =
       filter === 'fav'
-        ? '还没有收藏。把鼠标移到卡片上，点右上角 ☆ 收藏常用工具。'
+        ? '还没有收藏。点卡片右上角的 ☆ 收藏常用工具。'
         : filter === 'recent'
           ? '还没有使用记录。打开任意工具后会出现在这里。'
           : '没有匹配的工具，换个关键词试试。'
@@ -232,7 +235,7 @@ function syncSideCounts(): void {
 }
 
 function buildSide(): HTMLElement {
-  const side = el('aside', { class: 'side' })
+  const side = el('aside', { class: 'side', 'aria-label': '工具分类与筛选' })
   const recents = getRecents()
   const favs = getFavs()
   const snippets = listSnippets()
@@ -242,10 +245,14 @@ function buildSide(): HTMLElement {
       'button',
       {
         class: `side-item${filter === id ? ' active' : ''}`,
+        type: 'button',
+        'aria-pressed': filter === id ? 'true' : 'false',
         dataset: { sideId: id },
         onclick: () => {
           filter = id
           renderHome()
+          // 侧栏是整块重建的：把焦点还给新的同项按钮，键盘用户不用每次从顶部重新 Tab
+          view.querySelector<HTMLElement>(`.side-item[data-side-id="${id}"]`)?.focus()
         },
       },
       el('span', { class: 'side-ico' }, icon(icoKey)),
@@ -261,8 +268,11 @@ function buildSide(): HTMLElement {
   addItem('recent', '最近使用', 'history', recents.length)
   side.append(
     el(
-      'button',
-      { class: 'side-item', onclick: () => { location.hash = '#/snippets' } },
+      'a',
+      {
+        class: 'side-item',
+        href: '#/snippets',
+      },
       el('span', { class: 'side-ico' }, icon('file')),
       el('span', { text: '片段库' }),
       snippets.length ? el('span', { class: 'count', text: String(snippets.length) }) : null,
@@ -605,6 +615,7 @@ export function renderApp(root: HTMLElement): void {
 
   searchInput = el('input', {
     type: 'search',
+    'aria-label': '搜索工具',
     placeholder: '搜索工具…（Ctrl / ⌘ + K）',
     autocomplete: 'off',
     spellcheck: false,
@@ -625,12 +636,20 @@ export function renderApp(root: HTMLElement): void {
     'header',
     { class: 'topbar' },
     brand,
-    el('div', { class: 'search' }, searchInput),
+    el('div', { class: 'search', role: 'search' }, searchInput),
     el(
-      'button',
-      { class: 'btn ghost kb-btn', title: `快捷键（${SHORTCUTS.length} 条）`, text: '?', onclick: () => openShortcuts() },
+      'div',
+      { class: 'top-actions' },
+      el('div', { class: 'topmeta', text: `${TOOLS.length} 个工具 · 全部本地运行 · 不上传数据` }),
+      el('button', {
+        class: 'btn ghost kb-btn',
+        type: 'button',
+        title: `快捷键（${SHORTCUTS.length} 条）`,
+        'aria-label': '快捷键',
+        text: '?',
+        onclick: () => openShortcuts(),
+      }),
     ),
-    el('div', { class: 'topmeta', text: `${TOOLS.length} 个工具 · 全部本地运行 · 不上传数据` }),
   )
 
   view = el('main', { class: 'view' })

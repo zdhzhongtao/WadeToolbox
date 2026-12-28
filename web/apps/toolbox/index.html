@@ -12,6 +12,8 @@
   </head>
   <body>
     <div id="app"></div>
+    <!-- 常驻 live region：首次 toast 也能被读屏播报 -->
+    <div id="toast-host" role="status" aria-live="polite" aria-atomic="false"></div>
     <script type="module" src="./src/main.ts"></script>
   </body>
 </html>

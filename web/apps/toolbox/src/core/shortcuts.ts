@@ -18,10 +18,23 @@ export function openShortcuts(): void {
     closeCurrent()
     return
   }
+  const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  const appRoot = document.getElementById('app')
+  const prevInert = appRoot?.inert ?? false
+
+  const closeBtn = el('button', {
+    class: 'btn ghost modal-close',
+    type: 'button',
+    'aria-label': '关闭快捷键面板',
+    title: '关闭（Esc）',
+    text: '×',
+    onclick: () => close(),
+  })
+
   const panel = el(
     'div',
-    { class: 'modal-card' },
-    el('div', { class: 'modal-head' }, el('strong', { text: '快捷键' }), el('span', { class: 'spacer' })),
+    { class: 'modal-card', role: 'dialog', 'aria-modal': 'true', 'aria-label': '快捷键', tabindex: -1 },
+    el('div', { class: 'modal-head' }, el('strong', { text: '快捷键' }), el('span', { class: 'spacer' }), closeBtn),
     el(
       'div',
       { class: 'shortcut-list' },
@@ -37,21 +50,38 @@ export function openShortcuts(): void {
       if (e.target === host) close()
     },
   }, panel)
+  if (appRoot) appRoot.inert = true
   document.body.appendChild(host)
+  panel.focus()
 
   const onKey = (e: KeyboardEvent) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault()
+      e.stopPropagation()
+      return
+    }
     if (e.key === 'Escape') {
       e.preventDefault()
+      e.stopPropagation()
       close()
+      return
+    }
+    // 面板内只有一个可聚焦控件（关闭按钮）：把 Tab 锁在面板内，防止焦点穿到遮罩背后的页面上
+    if (e.key === 'Tab') {
+      e.preventDefault()
+      closeBtn.focus()
     }
   }
-  window.addEventListener('keydown', onKey)
+  // 使用捕获阶段注册，确保先于 app.ts 的冒泡阶段 window keydown 监听执行，stopPropagation 才真正拦截 Ctrl/⌘+K
+  window.addEventListener('keydown', onKey, true)
 
   function close(): void {
-    window.removeEventListener('keydown', onKey)
+    window.removeEventListener('keydown', onKey, true)
     host?.remove()
     host = null
     closeCurrent = null
+    if (appRoot) appRoot.inert = prevInert
+    if (previousFocus && document.contains(previousFocus)) previousFocus.focus()
   }
   closeCurrent = close
 }

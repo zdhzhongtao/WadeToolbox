@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "id": "dupscan",
+  "name": "重复文件扫描",
+  "package": "dupscan",
+  "src_dir": "src",
+  "entry": "dupscan.cmd",
+  "description": "只读扫描目录内重复文件：先按大小分组再用 SHA-256 哈希比对，输出重复分组与可节省空间，并生成离线 HTML 报告（不删除、不修改任何文件）",
+  "icon": "layers",
+  "color": "#8b5cf6",
+  "order": 40,
+  "artifact_dirs": [
+    "%LOCALAPPDATA%/DupScan/reports"
+  ],
+  "groups": [
+    { "id": "scan", "label": "扫描与报告", "commands": ["scan", "report"] }
+  ],
+  "commands": [
+    {
+      "id": "scan",
+      "argv": ["scan"],
+      "label": "只读扫描重复文件",
+      "description": "按大小分组 + SHA-256 哈希比对，输出重复文件分组与可节省空间；全程只读，不修改、不删除文件",
+      "mode": "read",
+      "output": "json",
+      "async": true,
+      "timeout": 600,
+      "params": [
+        {
+          "name": "root",
+          "label": "扫描根目录",
+          "kind": "positional",
+          "position": 0,
+          "type": "path",
+          "required": true,
+          "path_root": ["%USERPROFILE%/Desktop", "%USERPROFILE%/Documents", "%USERPROFILE%/Downloads"]
+        },
+        { "name": "no_recursive", "label": "仅顶层目录", "kind": "flag", "flag": "--no-recursive", "type": "bool" },
+        { "name": "exclude", "label": "排除目录名", "kind": "option", "flag": "--exclude", "type": "string", "multiple": true },
+        { "name": "ext", "label": "限定扩展名", "kind": "option", "flag": "--ext", "type": "string", "multiple": true },
+        { "name": "min_size", "label": "最小字节数", "kind": "option", "flag": "--min-size", "type": "int" }
+      ]
+    },
+    {
+      "id": "report",
+      "argv": ["report"],
+      "label": "生成重复文件报告",
+      "description": "生成 findings.json 与单文件离线 HTML 重复文件报告",
+      "mode": "write",
+      "confirm": false,
+      "output": "json",
+      "async": true,
+      "timeout": 600,
+      "params": [
+        {
+          "name": "root",
+          "label": "扫描根目录",
+          "kind": "positional",
+          "position": 0,
+          "type": "path",
+          "required": true,
+          "path_root": ["%USERPROFILE%/Desktop", "%USERPROFILE%/Documents", "%USERPROFILE%/Downloads"]
+        },
+        { "name": "no_recursive", "label": "仅顶层目录", "kind": "flag", "flag": "--no-recursive", "type": "bool" },
+        { "name": "exclude", "label": "排除目录名", "kind": "option", "flag": "--exclude", "type": "string", "multiple": true },
+        { "name": "ext", "label": "限定扩展名", "kind": "option", "flag": "--ext", "type": "string", "multiple": true },
+        { "name": "min_size", "label": "最小字节数", "kind": "option", "flag": "--min-size", "type": "int" },
+        { "name": "out_dir", "label": "out_dir", "kind": "option", "flag": "--out-dir", "type": "string", "hidden": true }
+      ],
+      "artifacts": [
+        { "path": "html", "label": "离线 HTML 报告" },
+        { "path": "json", "label": "findings.json" }
+      ]
+    }
+  ]
+}

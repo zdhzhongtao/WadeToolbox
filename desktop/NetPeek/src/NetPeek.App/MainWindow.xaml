@@ -95,6 +95,7 @@
                         <Button Style="{StaticResource Button.Ghost}" Content="历史" Command="{Binding ShowHistoryCommand}" />
                         <Button Style="{StaticResource Button.Ghost}" Content="诊断" Command="{Binding ToggleDiagnosticsCommand}" />
                         <Button Style="{StaticResource Button.Ghost}" Content="清缓存" Command="{Binding ClearCacheCommand}" ToolTip="清理本地 SQLite 缓存、FTS5 索引与内存反编译缓存" />
+                        <Button Style="{StaticResource Button.Ghost}" Content="帮助" Click="OpenHelp_Click" ToolTip="使用帮助与 Dataverse 工作流指南 (F1)" />
                     </StackPanel>
                 </DockPanel>
             </Border>
@@ -277,6 +278,7 @@
                             <RowDefinition Height="*" />
                             <RowDefinition Height="4" />
                             <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
                         <Border Grid.Row="0" Padding="8,8,8,4">
@@ -379,6 +381,50 @@
                                 </ListBox.ItemTemplate>
                             </ListBox>
                         </DockPanel>
+
+                        <DockPanel Grid.Row="5" MaxHeight="210"
+                                   Visibility="{Binding HasDataverseStepDiffs, Converter={StaticResource BoolVis}}">
+                            <Border DockPanel.Dock="Top" Padding="10,6" Background="{DynamicResource Brush.Surface.Card}"
+                                    BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="0,1">
+                                <TextBlock Style="{StaticResource Text.Secondary}" FontWeight="SemiBold" Text="Dataverse 步骤配置差异（独立于代码）" />
+                            </Border>
+                            <ListBox ItemsSource="{Binding DataverseStepDifferences}"
+                                     ItemContainerStyle="{StaticResource ListBoxItem.Nav}"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     Background="Transparent" BorderThickness="0"
+                                     VirtualizingStackPanel.IsVirtualizing="True"
+                                     VirtualizingStackPanel.VirtualizationMode="Recycling">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Padding="8,6">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="3" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <Border Grid.Column="0" CornerRadius="1"
+                                                        Background="{Binding DifferenceType, Converter={StaticResource DiffBrush}}" />
+                                                <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                                                    <DockPanel LastChildFill="True">
+                                                        <TextBlock DockPanel.Dock="Right" Style="{StaticResource Text.Mono}"
+                                                                   Foreground="{Binding Confidence, Converter={StaticResource DiffBrush}}"
+                                                                   Text="{Binding Confidence}" Margin="6,0,0,0" />
+                                                        <TextBlock Text="{Binding ChangeField}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                    </DockPanel>
+                                                    <TextBlock Style="{StaticResource Text.Muted}" Text="{Binding StepName}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Text.Secondary}"
+                                                               TextWrapping="Wrap">
+                                                        <Run Text="{Binding OldValue, Mode=OneWay}" />
+                                                        <Run Text=" → " />
+                                                        <Run Text="{Binding NewValue, Mode=OneWay}" />
+                                                    </TextBlock>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </DockPanel>
                     </Grid>
 
                     <!-- MODE 4: P6 Dataverse Solution & Plugin Explorer -->
@@ -396,18 +442,35 @@
                                 <TextBlock FontWeight="SemiBold" Text="Dataverse 插件与解决方案" />
                                 <TextBlock Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Text.Muted}"
                                            Text="{Binding DataverseSummaryText}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                <WrapPanel Margin="0,8,0,0"
+                                           Visibility="{Binding HasDataverseSolution, Converter={StaticResource BoolVis}}">
+                                    <Button Style="{StaticResource Button.Primary}" Height="24" Padding="8,0"
+                                            Content="载入程序集树"
+                                            ToolTip="将方案包中的插件 DLL 载入「程序集」树并建立 FTS5 索引（支持查引用与导出源码）"
+                                            Command="{Binding LoadDataverseAssembliesToTreeCommand}" />
+                                    <Button Style="{StaticResource Button.Secondary}" Height="24" Padding="8,0" Margin="4,0,0,0"
+                                            Content="提取 DLL"
+                                            ToolTip="安全提取插件 DLL、solution.xml 与 customizations.xml 到本地目录"
+                                            Click="ExtractDataverseArtifacts_Click" />
+                                    <Button Style="{StaticResource Button.Secondary}" Height="24" Padding="8,0" Margin="4,0,0,0"
+                                            Content="方案比对"
+                                            ToolTip="以当前方案作为 Source A 打开比对对话框"
+                                            Click="CompareCurrentDataverse_Click" />
+                                </WrapPanel>
                             </StackPanel>
                         </Border>
 
                         <!-- Plugin Types List -->
                         <DockPanel Grid.Row="1">
                             <Border DockPanel.Dock="Top" Padding="10,4" Background="{DynamicResource Brush.Surface.Deep}">
-                                <TextBlock Style="{StaticResource Text.Secondary}" FontWeight="SemiBold" Text="识别到的插件类型（IPlugin / Activity）" />
+                                <TextBlock Style="{StaticResource Text.Secondary}" FontWeight="SemiBold" Text="识别到的插件类型（点击反编译 C#）" />
                             </Border>
-                            <ListBox ItemsSource="{Binding DataversePluginTypes}"
+                            <ListBox x:Name="DataversePluginList"
+                                     ItemsSource="{Binding DataversePluginTypes}"
                                      ItemContainerStyle="{StaticResource ListBoxItem.Nav}"
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                      Background="Transparent" BorderThickness="0"
+                                     SelectionChanged="DataversePluginList_SelectionChanged"
                                      VirtualizingStackPanel.IsVirtualizing="True"
                                      VirtualizingStackPanel.VirtualizationMode="Recycling">
                                 <ListBox.ItemTemplate>
@@ -434,12 +497,14 @@
                         <DockPanel Grid.Row="3">
                             <Border DockPanel.Dock="Top" Padding="10,4" Background="{DynamicResource Brush.Surface.Card}"
                                     BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="0,1">
-                                <TextBlock Style="{StaticResource Text.Secondary}" FontWeight="SemiBold" Text="注册步骤（配置已脱敏）" />
+                                <TextBlock Style="{StaticResource Text.Secondary}" FontWeight="SemiBold" Text="注册步骤（点击查看插件代码与脱敏配置）" />
                             </Border>
-                            <ListBox ItemsSource="{Binding DataverseSteps}"
+                            <ListBox x:Name="DataverseStepsList"
+                                     ItemsSource="{Binding DataverseSteps}"
                                      ItemContainerStyle="{StaticResource ListBoxItem.Nav}"
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                      Background="Transparent" BorderThickness="0"
+                                     SelectionChanged="DataverseStepsList_SelectionChanged"
                                      VirtualizingStackPanel.IsVirtualizing="True"
                                      VirtualizingStackPanel.VirtualizationMode="Recycling">
                                 <ListBox.ItemTemplate>
@@ -452,6 +517,8 @@
                                                     <TextBlock Text="{Binding MessageName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                                 </DockPanel>
                                                 <TextBlock Style="{StaticResource Text.Muted}" Text="{Binding PrimaryEntity}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Text.Muted}"
+                                                           Text="{Binding PluginTypeName}" TextTrimming="CharacterEllipsis" />
                                                 <TextBlock Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Text.Muted}"
                                                            Text="{Binding ModeName}" TextTrimming="CharacterEllipsis" />
                                             </StackPanel>
@@ -590,41 +657,65 @@
 
                         <!-- Document Canvas -->
                         <Grid Grid.Row="2">
-                            <ctrl:CodeViewerControl x:Name="PrimaryCSharpEditor"
-                                                    CodeText="{Binding ActiveTab.CSharpCode}"
-                                                    LanguageMode="CSharp"
-                                                    IsDarkTheme="{Binding IsDarkTheme}"
-                                                    WordWrapEnabled="{Binding WordWrap}"
-                                                    CodeFontSize="{Binding EditorFontSize, Mode=TwoWay}"
-                                                    Visibility="{Binding ActiveTab.IsCSharpOnly, Converter={StaticResource BoolVis}}" />
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
 
-                            <ctrl:CodeViewerControl x:Name="PrimaryIlEditor"
-                                                    CodeText="{Binding ActiveTab.IlCode}"
-                                                    LanguageMode="IL"
-                                                    IsDarkTheme="{Binding IsDarkTheme}"
-                                                    WordWrapEnabled="{Binding WordWrap}"
-                                                    CodeFontSize="{Binding EditorFontSize, Mode=TwoWay}"
-                                                    Visibility="{Binding ActiveTab.IsIlOnly, Converter={StaticResource BoolVis}}" />
+                                <!-- Dataverse Plugin / Step Context Banner -->
+                                <Border Grid.Row="0" Padding="12,8"
+                                        Background="{DynamicResource Brush.Surface.Card}"
+                                        BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="0,0,0,1"
+                                        Visibility="{Binding ActiveTab.HasDataverseBanner, Converter={StaticResource BoolVis}}">
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Diff.Modified}"
+                                                   Text="{Binding ActiveTab.DataverseStepDetail}" TextWrapping="Wrap"
+                                                   Visibility="{Binding ActiveTab.DataverseStepDetail, Converter={StaticResource NullVis}}" />
+                                        <TextBlock Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Accent}"
+                                                   Text="{Binding ActiveTab.DataverseContextSummary}" TextWrapping="Wrap" Margin="0,2,0,0"
+                                                   Visibility="{Binding ActiveTab.DataverseContextSummary, Converter={StaticResource NullVis}}" />
+                                    </StackPanel>
+                                </Border>
 
-                            <Grid Visibility="{Binding ActiveTab.IsSplitMode, Converter={StaticResource BoolVis}}">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="4" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <ctrl:CodeViewerControl Grid.Column="0"
-                                                        CodeText="{Binding ActiveTab.CSharpCode}"
-                                                        LanguageMode="CSharp"
-                                                        IsDarkTheme="{Binding IsDarkTheme}"
-                                                        WordWrapEnabled="{Binding WordWrap}"
-                                                        CodeFontSize="{Binding EditorFontSize, Mode=TwoWay}" />
-                                <GridSplitter Grid.Column="1" Width="4" HorizontalAlignment="Stretch" />
-                                <ctrl:CodeViewerControl Grid.Column="2"
-                                                        CodeText="{Binding ActiveTab.IlCode}"
-                                                        LanguageMode="IL"
-                                                        IsDarkTheme="{Binding IsDarkTheme}"
-                                                        WordWrapEnabled="{Binding WordWrap}"
-                                                        CodeFontSize="{Binding EditorFontSize, Mode=TwoWay}" />
+                                <Grid Grid.Row="1">
+                                    <ctrl:CodeViewerControl x:Name="PrimaryCSharpEditor"
+                                                            CodeText="{Binding ActiveTab.CSharpCode}"
+                                                            LanguageMode="CSharp"
+                                                            IsDarkTheme="{Binding IsDarkTheme}"
+                                                            WordWrapEnabled="{Binding WordWrap}"
+                                                            CodeFontSize="{Binding EditorFontSize, Mode=TwoWay}"
+                                                            Visibility="{Binding ActiveTab.IsCSharpOnly, Converter={StaticResource BoolVis}}" />
+
+                                    <ctrl:CodeViewerControl x:Name="PrimaryIlEditor"
+                                                            CodeText="{Binding ActiveTab.IlCode}"
+                                                            LanguageMode="IL"
+                                                            IsDarkTheme="{Binding IsDarkTheme}"
+                                                            WordWrapEnabled="{Binding WordWrap}"
+                                                            CodeFontSize="{Binding EditorFontSize, Mode=TwoWay}"
+                                                            Visibility="{Binding ActiveTab.IsIlOnly, Converter={StaticResource BoolVis}}" />
+
+                                    <Grid Visibility="{Binding ActiveTab.IsSplitMode, Converter={StaticResource BoolVis}}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="4" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <ctrl:CodeViewerControl Grid.Column="0"
+                                                                CodeText="{Binding ActiveTab.CSharpCode}"
+                                                                LanguageMode="CSharp"
+                                                                IsDarkTheme="{Binding IsDarkTheme}"
+                                                                WordWrapEnabled="{Binding WordWrap}"
+                                                                CodeFontSize="{Binding EditorFontSize, Mode=TwoWay}" />
+                                        <GridSplitter Grid.Column="1" Width="4" HorizontalAlignment="Stretch" />
+                                        <ctrl:CodeViewerControl Grid.Column="2"
+                                                                CodeText="{Binding ActiveTab.IlCode}"
+                                                                LanguageMode="IL"
+                                                                IsDarkTheme="{Binding IsDarkTheme}"
+                                                                WordWrapEnabled="{Binding WordWrap}"
+                                                                CodeFontSize="{Binding EditorFontSize, Mode=TwoWay}" />
+                                    </Grid>
+                                </Grid>
                             </Grid>
 
                             <ctrl:SideBySideDiffControl DataContext="{Binding ActiveTab}"

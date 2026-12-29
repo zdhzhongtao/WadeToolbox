@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Text;
 using NetPeek.Analysis.Adapters.Dataverse;
 using NetPeek.Analysis.Archives;
+using NetPeek.Analysis.Decompiler;
 using NetPeek.Analysis.Diff;
 using NetPeek.Analysis.Metadata;
 using NetPeek.Core.Models;
@@ -114,6 +115,108 @@ public sealed class DataverseAnalyzerTests
         var step = Assert.Single(model.Steps);
         Assert.Equal(AnalysisConfidence.Unknown, step.Confidence);
         Assert.StartsWith("Unknown (", step.MessageName);
+    }
+
+    [Fact]
+    public async Task AnalyzeSolution_KeepExtractedFiles_AllowsDecompilingPluginCSharp()
+    {
+        using var ws = new TempWorkspace();
+        var dll = await TestAssemblyCompiler.CompileLibraryAsync(ws.PathOf("DemoPlugins.dll"), StubPluginSource);
+        var sol = CreateSyntheticSolutionZip(ws.PathOf("SolKeep.zip"), dll, "1.0.0.1", "qcm_status", "cfg", "9ebdbb1b-ea3e-db11-86a7-000a3a5473e8");
+
+        var extractor = new SafeArchiveExtractor();
+        var engine = new AssemblyComparisonEngine(new StaticMetadataReaderService(), extractor);
+        var dv = new DataverseAnalyzer(extractor, engine);
+        var decompiler = new IcsDecompilerService();
+
+        var model = await dv.AnalyzeSolutionAsync(sol, archiveOptions: null, keepExtractedFiles: true);
+        try
+        {
+            Assert.NotNull(model.ExtractedWorkspaceDirectory);
+            Assert.True(Directory.Exists(model.ExtractedWorkspaceDirectory));
+
+            var plugin = Assert.Single(model.AnalyzedPluginTypes, t => t.FullName == "Demo.Plugins.OrderValidationPlugin");
+            Assert.True(File.Exists(plugin.ModulePath));
+
+            var res = await decompiler.DecompileTypeAsync(plugin.ModulePath, plugin.MetadataToken, DecompileLanguage.CSharp);
+            Assert.True(res.Succeeded);
+            Assert.Contains("class OrderValidationPlugin", res.Code);
+            Assert.Contains("qcm_order", res.Code);
+        }
+        finally
+        {
+            if (model.ExtractedWorkspaceDirectory is not null && Directory.Exists(model.ExtractedWorkspaceDirectory))
+                Directory.Delete(model.ExtractedWorkspaceDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ExtractSolutionArtifacts_ExportsDllsAndXmlsToTargetFolder()
+    {
+        using var ws = new TempWorkspace();
+        var dll = await TestAssemblyCompiler.CompileLibraryAsync(ws.PathOf("DemoPlugins.dll"), StubPluginSource);
+        var sol = CreateSyntheticSolutionZip(ws.PathOf("SolExport.zip"), dll, "1.0.0.1", "qcm_status", "cfg", "9ebdbb1b-ea3e-db11-86a7-000a3a5473e8");
+        var outDir = ws.PathOf("extracted");
+
+        var extractor = new SafeArchiveExtractor();
+        var engine = new AssemblyComparisonEngine(new StaticMetadataReaderService(), extractor);
+        var dv = new DataverseAnalyzer(extractor, engine);
+
+        var result = await dv.ExtractSolutionArtifactsAsync(sol, outDir);
+        Assert.Equal(1, result.ExtractedDllCount);
+        Assert.True(result.SolutionXmlExtracted);
+        Assert.True(result.CustomizationsXmlExtracted);
+        Assert.True(File.Exists(Path.Combine(outDir, "solution.xml")));
+        Assert.True(File.Exists(Path.Combine(outDir, "customizations.xml")));
+        Assert.True(File.Exists(Path.Combine(outDir, "PluginAssemblies", "DemoPlugins.dll")));
+    }
+
+    [Fact]
+    public async Task CompareSolutions_KeepExtractedArchives_AllowsOnDemandSideBySideDecompile()
+    {
+        using var ws = new TempWorkspace();
+        var srcV2 = StubPluginSource.Replace("\"qcm_status\"", "\"qcm_status_v2\"");
+        var dllA = await TestAssemblyCompiler.CompileLibraryAsync(ws.PathOf("A/DemoPlugins.dll"), StubPluginSource);
+        var dllB = await TestAssemblyCompiler.CompileLibraryAsync(ws.PathOf("B/DemoPlugins.dll"), srcV2);
+
+        var solA = CreateSyntheticSolutionZip(ws.PathOf("SolV1.zip"), dllA, "1.0.0.1", "qcm_status", "cfgA", "9ebdbb1b-ea3e-db11-86a7-000a3a5473e8");
+        var solB = CreateSyntheticSolutionZip(ws.PathOf("SolV2.zip"), dllB, "1.0.0.2", "qcm_status_v2", "cfgB", "9ebdbb1b-ea3e-db11-86a7-000a3a5473e8");
+
+        var extractor = new SafeArchiveExtractor();
+        var engine = new AssemblyComparisonEngine(new StaticMetadataReaderService(), extractor);
+        var dv = new DataverseAnalyzer(extractor, engine);
+        var decompiler = new IcsDecompilerService();
+
+        var report = await dv.CompareSolutionsAsync(solA, solB, new ComparisonOptions { UseCache = false, KeepExtractedArchives = true });
+        try
+        {
+            Assert.NotNull(report.AssemblyCodeReport.RetainedTempDirectories);
+            Assert.Equal(2, report.AssemblyCodeReport.RetainedTempDirectories.Count);
+
+            var modDiff = report.AssemblyCodeReport.Assemblies
+                .SelectMany(a => a.Differences)
+                .FirstOrDefault(d => d.DifferenceType == DifferenceType.Modified && d.ModulePathA is not null && d.ModulePathB is not null && d.TokenA is > 0 && d.TokenB is > 0);
+            Assert.NotNull(modDiff);
+            Assert.True(File.Exists(modDiff.ModulePathA));
+            Assert.True(File.Exists(modDiff.ModulePathB));
+
+            var left = await decompiler.DecompileMemberAsync(modDiff.ModulePathA!, modDiff.TokenA!.Value, DecompileLanguage.CSharp);
+            var right = await decompiler.DecompileMemberAsync(modDiff.ModulePathB!, modDiff.TokenB!.Value, DecompileLanguage.CSharp);
+            Assert.True(left.Succeeded);
+            Assert.True(right.Succeeded);
+            Assert.Contains("qcm_status", left.Code);
+            Assert.Contains("qcm_status_v2", right.Code);
+        }
+        finally
+        {
+            if (report.AssemblyCodeReport.RetainedTempDirectories is not null)
+            {
+                foreach (var dir in report.AssemblyCodeReport.RetainedTempDirectories)
+                {
+                    if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+                }
+            }
+        }
     }
 
     private static string CreateSyntheticSolutionZip(

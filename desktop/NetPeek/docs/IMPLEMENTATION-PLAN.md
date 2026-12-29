@@ -1,24 +1,25 @@
 # NetPeek 分阶段实施计划与风险清单 (IMPLEMENTATION-PLAN.md)
 
-> Version: 1.0 (Task 0)
-> 首个可用版本范围：**P0 ～ P3**（完成后先交付用户实测，再决定 P4～P7 优先级）。
-> 强制纪律：每阶段必须完成 **编译 0 Warning / 0 Error → 单元测试 → 集成测试 → UI/性能验收 → 用户确认**，未经用户确认不进入下一阶段、不执行 `git commit`。
+> Version: 0.1.0 (已定稿，与代码对齐)
+> 当前定稿范围：**Task 0 + P0 ～ P4 + P6 + P7（34/34 单元测试通过，0 Warning / 0 Error）**。
+> 后续暂缓项：**P5（D365 F&O 专属适配器）** 与 **P8（可选扩展项）**。
 
 ---
 
 ## 1. 阶段路线图总览
 
-| 阶段 | 核心目标 | 交付物 | 验收门槛 |
+| 阶段 | 核心目标 | 交付物 | 状态（v0.1.0） |
 | --- | --- | --- | --- |
-| **Task 0** *(当前)* | 架构设计 + 3 项技术原型验证 | `spikes/` 验证结论 + 全部 `docs/*.md` | 用户审批架构、UI 与算法方案 |
-| **P0** | 基础工程、元数据加载、依赖解析、WPF 骨架与程序集树 | `Core` + `Analysis.Metadata` + `App` 主框架 + 虚拟化树 + 双主题基础 | 加载 .NET Fx 4.x / .NET 8 / 10、损坏/非托管拦截、取消流畅 |
-| **P1** | C#/IL 按需反编译、AvalonEdit 多标签阅读器、联动与缓存 | `Analysis.Decompiler` + 多标签/面包屑/前进后退/跳转定义/C#-IL 分栏 | 大类型不卡 UI、单成员异常隔离、内存 LRU 有效、视觉审查通过 |
-| **P2** | 逐层差异引擎、Normalized IL、SQLite 基础缓存、双栏 Diff UI | `Analysis.IL` + `Analysis.Diff` + `Storage` (SQLite WAL) + Diff 视图 | 10 项差异回归 Golden Tests 全绿、二次编译 0 误报、缓存命中提速显著 |
-| **P3** | 目录/ZIP/NUPKG 批量比对、ZIP 安全、CLI `compare`、HTML/CSV 报告 | `Analysis.Archives` + `NetPeek.Cli` + HTML/CSV 导出 | 500v500 性能达标、ZIP Slip/Bomb 拦截、CLI/GUI 结果与退出码 100% 一致 |
-| **P4** | SQLite FTS5 全文搜索、字符串搜索、引用/调用关系分析 | `Storage.SearchIndex` + `Analysis.References` + 搜索/引用面板 | 增量索引、秒级检索定位、文件变更局部更新 |
-| **P5** | D365 Finance & Operations 专项支持 | `Adapters.D365FO`（Package/Model 浏览、CoC/Handler 识别、X++ XML 并排） | **前置：需用户提供真实 F&O 样例**；不将 C# 伪装为 X++ |
-| **P6** | Dataverse 插件与解决方案 ZIP 专项支持 | `Adapters.Dataverse`（IPlugin/CodeActivity、Step/Image 解析与脱敏比对） | **前置：需用户提供真实插件/Solution ZIP 样例** |
-| **P7** | 代码导出 (.sln/.csproj)、嵌入式资源预览、历史 Session、CLI 补全 | 导出器 + 资源查看器 + `decompile/search/export` CLI | 导出失败单类型隔离、资源可预览另存、历史会话可回放 |
+| **Task 0** | 架构设计 + 3 项技术原型验证 | `spikes/` 验证结论 + 全部 `docs/*.md` | **已完成** |
+| **P0** | 基础工程、元数据加载、依赖解析、WPF 骨架与程序集树 | `Core` + `Analysis.Metadata` + `App` 主框架 + 虚拟化树 + 双主题（默认浅色） | **已完成** |
+| **P1** | C#/IL 按需反编译、AvalonEdit 多标签阅读器、联动与缓存 | `Analysis.Decompiler` + 多标签/面包屑/前进后退/C#-IL 分栏 + 128 MB LRU | **已完成** |
+| **P2** | 逐层差异引擎、Normalized IL、SQLite 基础缓存、双栏 Diff UI | `Analysis.IL` + `Analysis.Diff` + `Storage` (SQLite WAL) + `MyersTextDiffService` | **已完成** |
+| **P3** | 目录/ZIP/NUPKG 批量比对、ZIP 安全、CLI `compare`、HTML/CSV 报告 | `Analysis.Archives` + `NetPeek.Cli` + HTML/CSV 导出 | **已完成** |
+| **P4** | SQLite FTS5 全文搜索、字符串搜索、引用/调用关系分析 | `Storage` Schema v2 + `StaticReferenceAnalyzer` + 搜索/引用面板 | **已完成** |
+| **P5** | D365 Finance & Operations 专属支持 | `Adapters.D365FO`（Package/Model 浏览、CoC/Handler 识别、X++ XML 并排） | **暂缓**（待真实 F&O 样例） |
+| **P6** | Dataverse 插件与解决方案 ZIP 专项支持 | `DataverseAnalyzer` + 交互式 `DV` 面板（点击反编译/载入树/提取 DLL/方案比对/步骤配置脱敏） | **已完成** |
+| **P7** | 代码导出 (.sln/.csproj)、资源预览、偏好、帮助、历史 Session、CLI 补全 | 导出器 + 资源查看器 + `HelpWindow` / `USER-GUIDE.md` + 完整 CLI | **已完成** |
+| **P8** | 进阶可选扩展 | 编辑器内 `F12` 符号跳转、Portable PDB 对照、`BenchmarkDotNet`、安装包/CI 模板、磁盘配额淘汰 | **后续按需推进** |
 
 ---
 

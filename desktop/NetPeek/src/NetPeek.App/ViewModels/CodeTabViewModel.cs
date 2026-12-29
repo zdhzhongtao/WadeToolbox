@@ -33,6 +33,15 @@ public sealed partial class CodeTabViewModel : ObservableObject
     // Resource tab state (P7)
     [ObservableProperty] private ResourcePayload? _resourcePayload;
 
+    // Dataverse context banner (P6 interactive inspection)
+    [ObservableProperty] private string _dataverseContextSummary = "";
+    [ObservableProperty] private string _dataverseStepDetail = "";
+
+    public bool HasDataverseBanner => !string.IsNullOrEmpty(DataverseContextSummary) || !string.IsNullOrEmpty(DataverseStepDetail);
+
+    partial void OnDataverseContextSummaryChanged(string value) => OnPropertyChanged(nameof(HasDataverseBanner));
+    partial void OnDataverseStepDetailChanged(string value) => OnPropertyChanged(nameof(HasDataverseBanner));
+
     // Diff tab specific state
     [ObservableProperty] private SideBySideDiffModel? _diffModel;
     [ObservableProperty] private DifferenceType _diffType = DifferenceType.Modified;

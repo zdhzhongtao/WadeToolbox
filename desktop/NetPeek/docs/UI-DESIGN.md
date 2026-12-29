@@ -1,7 +1,7 @@
 # NetPeek UI 视觉与交互设计规范 (UI-DESIGN.md)
 
-> Version: 1.0 (Task 0)
-> 目标：**操作习惯对齐 Telerik JustDecompile，视觉达到原生专业工程工作台水准（零 AI 模板感、全状态完备、万级节点 60fps 流畅滚动）。**
+> Version: 0.1.0 (已定稿，与代码对齐)
+> 目标：**操作习惯对齐 Telerik JustDecompile，视觉达到原生专业工程工作台水准（默认浅色主题、零 AI 模板感、全状态完备、万级节点流畅滚动）。**
 
 ---
 
@@ -25,33 +25,30 @@
 采用经典三区工程工作台布局（无臃肿 Ribbon，主工作区占比 >= 82%）：
 
 ```
-┌────────────────────────────────────────────────────────────────────────────┐
-│ [NetPeek]  打开DLL  打开目录  新建比对  │ 视图: C# ▾ │ 搜索 Ctrl+T │ ☀/☾  ─ □ × │ 36px WindowChrome
-├───────────────────────────┬────────────────────────────────────────────────┤
-│ [程序集浏览] [差异结果]     │ Tab1: OrderProcessor.cs  │ Tab2: Diff: A↔B × │ 32px TabStrip
-│ ┌───────────────────────┐ │ ← →  Demo.dll › Demo.Analysis › OrderProcessor │ 28px Breadcrumb
-│ │ 过滤类型/成员... (Ctrl+F)│ ├────────────────────────────────────────────────┤
-│ └───────────────────────┘ │                                                │
-│ [全部][修改][新增][未知]    │   AvalonEdit 代码/IL 视图 或 Side-by-Side Diff  │
-│ ▸ Demo.Assembly (net10)   │   ┌────────────────────┬────────────────────┐  │
-│   ├ References (14)       │   │ 1  public class ...│ IL_0000: ldarg.0   │  │
-│   ├ Resources (2)         │   │ 2  {               │ IL_0001: call ...  │  │
-│   └ Demo.Analysis         │   │ 3    ...           │ IL_0006: ret       │  │
-│     ▾ OrderProcessor<T>   │   └────────────────────┴────────────────────┘  │
-│       ▪ ComputeScore()    │                                                │
-│       ▪ FormatAsync()     ├────────────────────────────────────────────────┤
-│                           │ [引用分析] [搜索结果] [依赖日志] [失败项 (0)]  ▾  │ 可折叠 160~240px
-├───────────────────────────┴────────────────────────────────────────────────┤
-│ 就绪 │ 12 程序集 │ 缓存命中 96% │ [████░░ 取消] │ 内存 142 MB │ .NET 10    │ 24px StatusBar
-└────────────────────────────────────────────────────────────────────────────┘
+┌───────────────────────────────────────────────────────────────────────────────────────┐
+│ [NetPeek] 打开 DLL/EXE 打开目录 Dataverse [新建比对] 导出代码 HTML CSV │ 历史 诊断 清缓存 帮助 │ ☀/☾ ─ □ × │ 36px WindowChrome
+├─────────────────────────────┬─────────────────────────────────────────────────────────┤
+│ [程序集] [搜索] [差异] [DV]   │ Tab1: OrderValidationGuard ×  │ Tab2: Diff: A↔B ×       │ 32px TabStrip
+│ ┌─────────────────────────┐ │ ← →  Dataverse › DemoPlugins › OrderValidationGuard     │ 28px Breadcrumb
+│ │ 过滤程序集 / 类型 / 方法...│ ├─────────────────────────────────────────────────────────┤
+│ └─────────────────────────┘ │ [可选 DV 步骤与静态上下文横幅：Message/Stage/脱敏 SHA256] │
+│ ▸ Demo.Assembly (net10)     │                                                         │
+│   ├ References (14)         │   AvalonEdit 代码/IL 视图 / C#|IL 分栏 / 资源预览        │
+│   ├ Resources (2)           │   或 Side-by-Side 双栏同步 Diff 视图                     │
+│   └ Demo.Analysis           │                                                         │
+│     ▾ OrderProcessor<T>     ├─────────────────────────────────────────────────────────┤
+│       ▪ ComputeScore()      │ [依赖日志] [引用分析] [历史会话] [失败与安全]          ▾ │ 可折叠 200px
+├─────────────────────────────┴─────────────────────────────────────────────────────────┤
+│ 就绪 │ 缓存: X 哈希 / Y 程序集 (Z MB) │ [████░░ 取消] │ 内存 142 MB │ .NET 10         │ 24px StatusBar
+└───────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ### 2.1 尺寸与 4px 网格规范
 - 全部 `Margin`、`Padding`、控件高度严格落在 `4 / 8 / 12 / 16 / 20 / 24 / 32 / 36` 网格上（1px `BorderThickness` 例外）。
 - **WindowChrome 标题栏**：高 `36`，`ResizeBorderThickness="6"`，`GlassFrameThickness="0"`，保留原生 Aero Snap 与拖拽体验；最大化时通过 `WindowState=Maximized` Trigger 补齐外框防裁切边距。
-- **左侧导航面板**：默认宽 `280`，`MinWidth="220"`，`MaxWidth="560"`，通过 4px 可拖拽 `GridSplitter` 与右侧分隔。
+- **左侧导航面板**：默认宽 `312`，`MinWidth="240"`，`MaxWidth="600"`，包含 4 段切换（`程序集` / `搜索` / `差异` / `DV`），通过 4px 可拖拽 `GridSplitter` 与右侧分隔。
 - **树形与列表行高**：紧凑工程密度 `28`（TreeViewItem）/ `32`（结果表格行），行间距 `2`。
-- **按钮高度**：工具栏图标按钮 `28`，常规操作按钮 `32`，圆角 `CornerRadius="4"`（小按钮/徽标）与 `6`（输入框/对话框）。
+- **按钮高度**：工具栏按钮 `26`～`28`，常规对话框操作按钮 `32`，圆角 `CornerRadius="4"`（小按钮/徽标）与 `6`～`8`（输入框/卡片/对话框）。
 
 ---
 
@@ -61,20 +58,20 @@
 
 ### 3.1 表面与文本色阶
 
-| Token Key | Dark Theme（默认） | Light Theme | 用途 |
+| Token Key | Light Theme（默认白天主题） | Dark Theme（可选切换） | 用途 |
 | --- | --- | --- | --- |
-| `Color.Surface.Deep` | `#0E1013` | `#F1F3F6` | 左侧程序集树背景、状态栏 |
-| `Color.Surface.Window` | `#131518` | `#F7F8FA` | 主窗口底色、标题栏、标签栏底 |
-| `Color.Surface.Editor` | `#15181C` | `#FFFFFF` | 代码编辑器与 Diff 画布背景 |
-| `Color.Surface.Card` | `#191D22` | `#FFFFFF` | 悬浮面板、弹窗、摘要条、工具栏卡片 |
-| `Color.Surface.Raised` | `#22272E` | `#EAECEF` | Hover 态、激活标签、输入框底 |
-| `Color.Border.Hairline` | `#14E8EDF2` | `#1415191E` | 1px 细腻分割线与边框 |
-| `Color.Border.Strong` | `#28E8EDF2` | `#2615191E` | 焦点框外缘、选中边框 |
-| `Color.Text.Primary` | `#E8EDF2` | `#15191E` | 主正文、类名、激活标签 |
-| `Color.Text.Secondary` | `#9CA6B2` | `#4E5866` | 次要信息、命名空间、参数类型 |
-| `Color.Text.Muted` | `#76818F` | `#6E7887` | 行号、路径、元数据计数 |
-| `Color.Accent` | `#3B82F6` | `#2563EB` | 选中高亮、主操作按钮、跳转链接 |
-| `Color.Accent.Subtle` | `#243B82F6` | `#1A2563EB` | 树选中行底色、焦点背景 |
+| `Color.Surface.Deep` | `#F1F3F6` | `#0E1013` | 左侧程序集树背景、状态栏 |
+| `Color.Surface.Window` | `#F7F8FA` | `#131518` | 主窗口底色、标题栏、标签栏底 |
+| `Color.Surface.Editor` | `#FFFFFF` | `#15181C` | 代码编辑器与 Diff 画布背景 |
+| `Color.Surface.Card` | `#FFFFFF` | `#191D22` | 悬浮面板、弹窗、摘要条、工具栏卡片 |
+| `Color.Surface.Raised` | `#EAECEF` | `#22272E` | Hover 态、激活标签、输入框底 |
+| `Color.Border.Hairline` | `#1415191E` | `#14E8EDF2` | 1px 细腻分割线与边框 |
+| `Color.Border.Strong` | `#2615191E` | `#28E8EDF2` | 焦点框外缘、选中边框 |
+| `Color.Text.Primary` | `#15191E` | `#E8EDF2` | 主正文、类名、激活标签 |
+| `Color.Text.Secondary` | `#4E5866` | `#9CA6B2` | 次要信息、命名空间、参数类型 |
+| `Color.Text.Muted` | `#6E7887` | `#76818F` | 行号、路径、元数据计数 |
+| `Color.Accent` | `#2563EB` | `#3B82F6` | 选中高亮、主操作按钮、跳转链接 |
+| `Color.Accent.Subtle` | `#1A2563EB` | `#243B82F6` | 树选中行底色、焦点背景 |
 
 ### 3.2 差异与诊断语义色（与主强调色严格区分）
 
@@ -107,7 +104,7 @@
 - `TextBox` & `ComboBox`：Normal / MouseOver / KeyboardFocused / Disabled / ValidationError。
 - `TabItem`：Normal / MouseOver / Selected（底部 2px Accent 指示条）+ 关闭按钮独立 Hover。
 - `ScrollBar`：纤细 8px 轨道、无上下冗余箭头按钮、Hover 自动加宽至 10px。
-- 所有纯图标按钮必须配置 `ToolTip` 与 `AutomationProperties.Name`；核心命令均绑定标准快捷键（`Ctrl+O` 打开、`Ctrl+Shift+D` 比对、`Ctrl+T` 跳转类型、`Ctrl+F` 页内查找、`Alt+Left/Right` 前进后退、`F12` 跳转定义）。
+- 所有纯图标按钮必须配置 `ToolTip` 与 `AutomationProperties.Name`；当前已绑定的快捷键：`Ctrl+O` 打开、`Ctrl+T` 过滤程序集树、`Ctrl+F` 页内查找、`Ctrl+Shift+F` 全局 FTS5 搜索、`Ctrl+Shift+D` 新建比对、`Alt+Left/Right` 前进后退、`F1` 打开内置帮助窗口（编辑器内 `F12` 符号跳转定义为后续可选增强）。
 
 ---
 

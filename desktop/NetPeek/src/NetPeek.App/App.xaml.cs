@@ -69,6 +69,7 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _serviceProvider?.GetService<MainViewModel>()?.CleanupAllTemporaryWorkspaces();
         _serviceProvider?.Dispose();
         base.OnExit(e);
     }

@@ -1,6 +1,6 @@
 # NetPeek 性能设计与基准方案 (PERFORMANCE.md)
 
-> Version: 1.0 (Task 0)
+> Version: 0.1.0 (已定稿，与代码对齐)
 > 核心原则：**严禁前置全量反编译；按需解析、有界并行、流式 I/O、基于实测数据持续优化，绝不以牺牲准确性换取速度。**
 
 ---
@@ -43,10 +43,9 @@
 
 ## 3. 关键性能工程机制
 
-### 3.1 分级并发与内存准入控制（`BoundedAnalysisScheduler`）
-- **I/O + SHA-256 + Metadata + IL 池**：默认并发度 `Math.Clamp(Environment.ProcessorCount, 2, 8)`（可在 UI 设置与 CLI `--parallel` 配置）。
-- **大程序集重型反编译池**：独立 `SemaphoreSlim(2)`；单文件 > 15MB 的反编译任务获取 2 个许可（强制串行），防止多个大 DLL 同时展开 AST 触发 LOH 暴涨。
-- **内存水位保护**：当 `GC.GetTotalMemory(false)` 超过配额阈值（默认 2 GB）时，自动降低活动工作槽并清空非活跃反编译缓存条目。
+### 3.1 分级并发与内存控制（v0.1.0 实现）
+- **I/O + SHA-256 + Metadata + IL 池**：`AssemblyComparisonEngine` 使用 `Parallel.ForEachAsync` + `MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 8)`（可在 CLI `--parallel` 配置）。
+- **大程序集重型反编译池**：`IcsDecompilerService` 内置 `SemaphoreSlim(2, 2)`；单文件 > 15 MB 的反编译任务获取 2 个许可（强制串行），并配合 128 MB 字节计费内存 LRU 缓存控制驻留内存。
 
 ### 3.2 热路径算法优化（已通过 Spike 实测验证）
 1. **Per-Module Token Memoization**：单模块内缓存 `EntityHandle(int) → CanonicalName(string)`，Spike 实测使单方法 IL 标准化 CPU 成本从 `109 µs` 降至 `64 µs`（直接提速 **1.7×**）。
@@ -61,8 +60,8 @@
 
 ---
 
-## 4. P2+ BenchmarkDotNet 持续回归
-进入 P2 后建立 `benchmarks/NetPeek.Benchmarks`（BenchmarkDotNet `0.15.8`），固化以下微基准与端到端脚本：
+## 4. P8 BenchmarkDotNet 持续回归（后续规划）
+`benchmarks/NetPeek.Benchmarks`（`BenchmarkDotNet` 独立基准项目）延后至 P8 按需建立，届时固化以下微基准与端到端脚本：
 - `IlNormalizerBenchmarks`：小/中/大方法 IL 标准化吞吐与字节分配（Allocation/op）。
 - `MetadataReaderBenchmarks`：不同规模程序集元数据解析耗时。
 - `EndToEndCompareScript`：PowerShell 一键 500v500 冷/热/部分变化回归脚本，自动输出 CPU/RAM/OS/Runtime 及分阶段耗时 Markdown 表格。

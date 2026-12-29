@@ -1,7 +1,7 @@
 # NetPeek 核心领域模型与 SQLite 数据模型 (DATA-MODEL.md)
 
-> Version: 1.0 (Task 0)
-> 覆盖范围：`NetPeek.Core` 统一领域模型 + `NetPeek.Storage` SQLite 持久化与 FTS5 索引 Schema。
+> Version: 0.1.0 (已定稿，与代码对齐)
+> 覆盖范围：`NetPeek.Core` 统一领域模型 + `NetPeek.Storage` SQLite Schema v2 持久化与 FTS5 索引。
 
 ---
 
@@ -163,13 +163,19 @@ public sealed record DifferenceModel(
     AnalysisStatus AnalysisStatus);
 ```
 
+### 1.5 差异引擎选项与 P4 / P6 / P7 扩展模型
+- **`ComparisonModels.cs`**：`ComparisonOptions` 包含 `KeepExtractedArchives`（GUI 默认 `true`，CLI 默认 `false`，不参与缓存键哈希）；`ComparisonReportModel` 包含 `RetainedTempDirectories` 用于交互式按需 C# / IL 双栏 Diff。
+- **`SearchAndAnalysisModels.cs`（P4）**：`SearchEntityKind`、`SearchQuery`、`SearchHit`、`ReferenceKind`、`SymbolReferenceRecord`、`SymbolReferenceHit`、`AssemblyIndexDocument`、`ReferenceAnalysisResult`。
+- **`DataverseModels.cs`（P6）**：`DataversePluginRole`、`DataverseStaticUsage`、`DataversePluginTypeInfo`、`DataverseStepImageInfo`、`DataversePluginStepInfo`（含 `MaskedUnsecureConfig` / `MaskedSecureConfig` SHA-256 脱敏属性）、`DataversePluginAssemblyInfo`、`DataverseSolutionModel`（含 `ExtractedWorkspaceDirectory`）、`DataverseArtifactExtractionResult`、`DataverseStepDiffItem`、`DataverseSolutionComparisonReport`。
+- **`ExportAndResourceModels.cs`（P7）**：`CodeExportScope`、`CodeExportOptions`、`CodeExportFailure`、`CodeExportResult`、`ResourcePreviewKind`、`ResourcePayload`、`ComparisonSessionSummary`、`RecentComparisonEntry`、`UserPreferences`。
+
 ---
 
-## 2. SQLite 持久化数据库模型（`NetPeek.Storage`）
+## 2. SQLite 持久化数据库模型（`NetPeek.Storage/SqliteAnalysisCacheStore.cs` · Schema v2）
 
 数据库文件位置：`%LOCALAPPDATA%\NetPeek\Cache\netpeek-cache.db`（WAL 模式）。
 
-### 2.1 P2 基础缓存与会话表（首个可用版本即建立）
+### 2.1 核心缓存与会话表（Schema Migration v1）
 
 ```sql
 -- 1. Schema 迁移记录
@@ -179,7 +185,7 @@ CREATE TABLE IF NOT EXISTS SchemaMigrations (
     Description     TEXT NOT NULL
 );
 
--- 2. 文件哈希与分析快照（L1）
+-- 2. 文件哈希缓存（L1）
 CREATE TABLE IF NOT EXISTS FileHashCache (
     FilePath            TEXT NOT NULL,
     FileSize            INTEGER NOT NULL,
@@ -190,150 +196,89 @@ CREATE TABLE IF NOT EXISTS FileHashCache (
 );
 CREATE INDEX IF NOT EXISTS IX_FileHashCache_Sha256 ON FileHashCache(Sha256);
 
--- 3. 程序集元数据主表（L2）
-CREATE TABLE IF NOT EXISTS Assemblies (
-    AssemblyCacheId         INTEGER PRIMARY KEY AUTOINCREMENT,
-    FileHash                TEXT NOT NULL,
-    CompositeHash           TEXT,
-    EngineVersion           TEXT NOT NULL,
-    AnalysisVersion         TEXT NOT NULL,
-    OptionsHash             TEXT NOT NULL,
-    Name                    TEXT NOT NULL,
-    FullName                TEXT NOT NULL,
-    Version                 TEXT NOT NULL,
-    PublicKeyToken          TEXT NOT NULL,
-    Mvid                    TEXT NOT NULL,
-    TargetFramework         TEXT,
-    ModuleCount             INTEGER NOT NULL,
-    HasMissingModules       INTEGER NOT NULL,
-    LoadStatus              INTEGER NOT NULL,
-    DiagnosticMessage       TEXT,
-    MetadataPayloadJson     BLOB,       -- Zstd/GZip 压缩的 References/Resources/Attributes
-    CreatedAtUtc            TEXT NOT NULL,
-    LastAccessedAtUtc       TEXT NOT NULL,
-    UNIQUE (FileHash, EngineVersion, AnalysisVersion, OptionsHash)
-);
-
--- 4. 模块清单（含 .netmodule）
-CREATE TABLE IF NOT EXISTS Modules (
-    ModuleId            INTEGER PRIMARY KEY AUTOINCREMENT,
-    AssemblyCacheId     INTEGER NOT NULL REFERENCES Assemblies(AssemblyCacheId) ON DELETE CASCADE,
-    Name                TEXT NOT NULL,
-    FileHash            TEXT,
-    Mvid                TEXT,
-    IsMainModule        INTEGER NOT NULL,
-    IsMissing           INTEGER NOT NULL
-);
-
--- 5. 类型定义表
-CREATE TABLE IF NOT EXISTS Types (
-    TypeId              INTEGER PRIMARY KEY AUTOINCREMENT,
-    AssemblyCacheId     INTEGER NOT NULL REFERENCES Assemblies(AssemblyCacheId) ON DELETE CASCADE,
-    ModuleId            INTEGER NOT NULL REFERENCES Modules(ModuleId) ON DELETE CASCADE,
-    MetadataToken       INTEGER NOT NULL,
-    FullName            TEXT NOT NULL,
-    Namespace           TEXT NOT NULL,
-    Name                TEXT NOT NULL,
-    TypeKind            INTEGER NOT NULL,
-    Visibility          INTEGER NOT NULL,
-    BaseType            TEXT,
-    SignatureHash       TEXT NOT NULL,
-    IsCompilerGenerated INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS IX_Types_Asm_FullName ON Types(AssemblyCacheId, FullName);
-CREATE INDEX IF NOT EXISTS IX_Types_Name ON Types(Name);
-
--- 6. 成员与标准化 IL 指纹表（L3）
-CREATE TABLE IF NOT EXISTS Members (
-    MemberId            INTEGER PRIMARY KEY AUTOINCREMENT,
-    AssemblyCacheId     INTEGER NOT NULL REFERENCES Assemblies(AssemblyCacheId) ON DELETE CASCADE,
-    TypeId              INTEGER NOT NULL REFERENCES Types(TypeId) ON DELETE CASCADE,
-    MetadataToken       INTEGER NOT NULL,
-    MemberKind          INTEGER NOT NULL, -- Method/Field/Property/Event/Constructor
-    Name                TEXT NOT NULL,
-    SignatureKey        TEXT NOT NULL,
-    LogicalOwnerKey     TEXT,             -- 编译器生成成员归并目标
-    Visibility          INTEGER NOT NULL,
-    MetadataHash        TEXT NOT NULL,
-    NormalizedIlHash    TEXT,
-    Confidence          INTEGER NOT NULL,
-    DiagnosticMessage   TEXT
-);
-CREATE INDEX IF NOT EXISTS IX_Members_Asm_Sig ON Members(AssemblyCacheId, SignatureKey);
-
--- 7. 通用键值分析缓存（含 L4 反编译缓存与扩展适配器缓存）
-CREATE TABLE IF NOT EXISTS AnalysisCache (
-    CacheKey            TEXT PRIMARY KEY, -- sha256(FileHash+Scope+EngineVer+AnalysisVer+Opts)
-    CacheCategory       TEXT NOT NULL,    -- DecompileCSharp / DecompileIL / MethodBody
+-- 3. 程序集元数据与 Normalized IL 压缩快照缓存（L2 + L3）
+CREATE TABLE IF NOT EXISTS AssemblyCache (
     FileHash            TEXT NOT NULL,
-    Payload             BLOB NOT NULL,    -- GZip 压缩载荷
+    EngineVersion       TEXT NOT NULL,
+    AnalysisVersion     TEXT NOT NULL,
+    OptionsHash         TEXT NOT NULL,
+    AssemblyName        TEXT NOT NULL,
+    PayloadGzip         BLOB NOT NULL,
     PayloadBytes        INTEGER NOT NULL,
     CreatedAtUtc        TEXT NOT NULL,
-    LastAccessedAtUtc   TEXT NOT NULL
+    LastAccessedAtUtc   TEXT NOT NULL,
+    PRIMARY KEY (FileHash, EngineVersion, AnalysisVersion, OptionsHash)
 );
-CREATE INDEX IF NOT EXISTS IX_AnalysisCache_LRU ON AnalysisCache(LastAccessedAtUtc);
+CREATE INDEX IF NOT EXISTS IX_AssemblyCache_LRU ON AssemblyCache(LastAccessedAtUtc);
 
--- 8. 历史比对会话（P2/P3/P7）
+-- 4. 历史比对会话（P2/P3/P7）
 CREATE TABLE IF NOT EXISTS ComparisonSessions (
     SessionId           TEXT PRIMARY KEY,
     SourceAPath         TEXT NOT NULL,
     SourceBPath         TEXT NOT NULL,
-    SourceAType         TEXT NOT NULL,    -- File / Folder / Zip / Nupkg / SolutionZip
-    SourceBType         TEXT NOT NULL,
     EngineVersion       TEXT NOT NULL,
     AnalysisVersion     TEXT NOT NULL,
-    OptionsJson         TEXT NOT NULL,
     SummaryJson         TEXT NOT NULL,
     ExitCode            INTEGER NOT NULL,
     CreatedAtUtc        TEXT NOT NULL
 );
 
--- 9. 比对差异明细（支持按分类/程序集/类型/置信度分页筛选）
+-- 5. 比对差异明细
 CREATE TABLE IF NOT EXISTS ComparisonResults (
     ResultId            INTEGER PRIMARY KEY AUTOINCREMENT,
     SessionId           TEXT NOT NULL REFERENCES ComparisonSessions(SessionId) ON DELETE CASCADE,
-    DifferenceType      INTEGER NOT NULL,
-    ChangeCategory      INTEGER NOT NULL,
-    Confidence          INTEGER NOT NULL,
-    AnalysisStatus      INTEGER NOT NULL,
+    DifferenceType      TEXT NOT NULL,
+    ChangeCategory      TEXT NOT NULL,
+    Confidence          TEXT NOT NULL,
     AssemblyName        TEXT NOT NULL,
     TypeFullName        TEXT,
     MemberName          TEXT,
-    MethodSignatureKey  TEXT,
     Description         TEXT NOT NULL,
     OldValue            TEXT,
     NewValue            TEXT
 );
-CREATE INDEX IF NOT EXISTS IX_CompResults_Session_Filter
-    ON ComparisonResults(SessionId, DifferenceType, ChangeCategory, AssemblyName);
+CREATE INDEX IF NOT EXISTS IX_CompResults_Session ON ComparisonResults(SessionId, DifferenceType, ChangeCategory);
 ```
 
-### 2.2 P4 静态分析与 FTS5 索引扩展表（Schema Migration v2）
+### 2.2 P4 静态引用与 FTS5 全文索引表（Schema Migration v2）
 
 ```sql
--- 引用关系图（调用方/调用目标/字段读写/类型引用/接口实现/重写）
-CREATE TABLE IF NOT EXISTS References (
-    RefId               INTEGER PRIMARY KEY AUTOINCREMENT,
-    AssemblyCacheId     INTEGER NOT NULL REFERENCES Assemblies(AssemblyCacheId) ON DELETE CASCADE,
-    SourceMemberId      INTEGER NOT NULL,
-    TargetKey           TEXT NOT NULL,
-    ReferenceKind       INTEGER NOT NULL  -- Call, FieldRead, FieldWrite, TypeRef, Implements, Overrides
+-- 已索引程序集版本登记
+CREATE TABLE IF NOT EXISTS IndexedAssemblies (
+    FileHash        TEXT NOT NULL,
+    IndexVersion    TEXT NOT NULL,
+    AssemblyName    TEXT NOT NULL,
+    ModuleFilePath  TEXT NOT NULL,
+    IndexedAtUtc    TEXT NOT NULL,
+    PRIMARY KEY (FileHash, IndexVersion)
 );
-CREATE INDEX IF NOT EXISTS IX_References_Target ON References(TargetKey, ReferenceKind);
 
--- 字符串常量与反编译文本归档
-CREATE TABLE IF NOT EXISTS MethodBodies (
-    MemberId            INTEGER PRIMARY KEY REFERENCES Members(MemberId) ON DELETE CASCADE,
-    StringLiteralsJson  TEXT,
-    DecompiledTextBlob  BLOB
+-- 静态符号引用关系图（入站/出站调用、字段读写、接口实现、重写）
+CREATE TABLE IF NOT EXISTS SymbolReferences (
+    RefId               INTEGER PRIMARY KEY AUTOINCREMENT,
+    FileHash            TEXT NOT NULL,
+    SourceAssemblyName  TEXT NOT NULL,
+    SourceModulePath    TEXT NOT NULL,
+    SourceMemberToken   INTEGER NOT NULL,
+    SourceTypeFullName  TEXT NOT NULL,
+    SourceMemberName    TEXT NOT NULL,
+    TargetKey           TEXT NOT NULL,
+    ReferenceKind       TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS IX_SymRefs_Target ON SymbolReferences(TargetKey, ReferenceKind);
+CREATE INDEX IF NOT EXISTS IX_SymRefs_Source ON SymbolReferences(SourceTypeFullName, SourceMemberName);
+CREATE INDEX IF NOT EXISTS IX_SymRefs_FileHash ON SymbolReferences(FileHash);
 
 -- SQLite FTS5 全文索引
 CREATE VIRTUAL TABLE IF NOT EXISTS SearchIndex USING fts5(
-    AssemblyHash UNINDEXED,
-    EntityKind   UNINDEXED, -- Type / Member / StringLiteral / DecompiledCode
-    EntityKey    UNINDEXED,
+    FileHash UNINDEXED,
+    AssemblyName UNINDEXED,
+    ModuleFilePath UNINDEXED,
+    MetadataToken UNINDEXED,
+    IsType UNINDEXED,
+    EntityKind UNINDEXED,
     DisplayName,
+    ContainerName,
     BodyText,
     tokenize = 'unicode61 tokenchars ''._$<>'''
 );

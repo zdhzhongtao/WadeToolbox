@@ -1,6 +1,6 @@
 # NetPeek 安全与隔离设计 (SECURITY.md)
 
-> Version: 1.0 (Task 0)
+> Version: 0.1.0 (已定稿，与代码对齐)
 > 核心原则：**只读静态分析、零代码执行、故障强隔离、隐私本地闭环。**
 
 ---
@@ -40,7 +40,7 @@ NetPeek 处理的往往是来自生产/UAT 环境、第三方 ISV 或未知来�
 | **ZIP Bomb（高压缩比/膨胀炸弹）** | 流式按块复制（80KB buffer），**不信任** Zip Header 声明的 `Length`；实时累计实际解压字节数，超限立即中止流并删除临时文件。 |
 | **嵌套压缩包炸弹** | 跟踪递归深度 `depth`，识别 `.zip` / `.nupkg` / `.snupkg` / `.msapp` 等内层压缩包，超深度立即停止递归并标记 `Unknown`（原因：`ArchiveNestingLimitExceeded`）。 |
 | **文件数洪水攻击** | 跟踪累计条目数，超限中止并返回显式告警。 |
-| **临时文件残留** | 每次解包使用 `%LOCALAPPDATA%\NetPeek\Temp\session_<guid>\` 隔离目录；实现 `IAsyncDisposable` + 进程退出钩子 + 启动时清理超过 24h 的孤儿临时目录。 |
+| **临时文件残留** | 每次解包使用 `%LOCALAPPDATA%\NetPeek\Temp\session_<guid>\` 隔离目录。CLI 与默认分析自动通过 `IAsyncDisposable` 即时删除；交互式 GUI 开启 `keepExtractedFiles` / `KeepExtractedArchives` 以支持会话期间点击插件与双栏 Diff 即时反编译，切换方案/比对时由 `CleanupUnusedRetainedTempDirs()` 自动清理，退出时由 `CleanupAllTemporaryWorkspaces()` 全量清理，启动时 `SafeArchiveExtractor.SweepOrphanedWorkspaces()` 清扫超过 24h 的孤立目录。 |
 
 ### 2.2 默认可配置阈值（`ArchiveSecurityOptions`）
 
@@ -51,7 +51,7 @@ NetPeek 处理的往往是来自生产/UAT 环境、第三方 ISV 或未知来�
 | `MaxTotalExtractedBytes` | `4 GB` | 单次比对会话总解压字节上限 |
 | `MaxEntryCount` | `20,000` | 单次会话最大条目总数 |
 | `MaxCompressionRatio` | `100.0` | 仅对解压后 > 1MB 的文件强制检查（避免极小纯文本 JSON/XML 误报） |
-| `ExtractionTimeoutPerArchive` | `120 s` | 单个压缩包解压超时保护 |
+| `PerArchiveTimeout` | `120 s` | 单个压缩包解压超时保护 |
 
 ### 2.3 流式读取优先策略
 - 对于无需传递给外部路径接口的条目（如计算 SHA-256、读取 `PEReader` 元数据、解析 Dataverse `customizations.xml`），优先直接从 `ZipArchiveEntry.Open()` 经带字节上限的 `BoundedReadStream` 读入流/内存池，减少磁盘写入和临时文件暴露面。
@@ -80,7 +80,7 @@ NetPeek 处理的往往是来自生产/UAT 环境、第三方 ISV 或未知来�
 1. **Git 防泄漏**：仓库 `.gitignore` 默认忽略 `customer-samples/`、`*.db`、`*.nupkg`；测试夹具全部由 `NetPeek.TestAssets` 源码现编生成，绝不提交任何客户 DLL 或 Solution ZIP。
 2. **零外联**：程序运行期无遥测、无云端反编译、无自动上传。
 3. **日志脱敏**：默认日志仅记录文件路径（可配置哈希化）、程序集名、耗时、错误码与统计数；**严禁**将反编译源码、字符串常量内容、Dataverse Secure/Unsecure Configuration 明文写入日志文件。
-4. **Dataverse 配置安全（P6）**：
-   - 比对 `SecureConfiguration` / `UnsecureConfiguration` 时仅记录 SHA-256 指纹与“已变化/未变化”状态；
-   - 报告导出默认对配置内容脱敏（`[REDACTED - SHA256: xxxx]`），仅用户显式勾选且二次确认才在本地查看器展示非敏感段。
+4. **Dataverse 配置安全（P6 已落地）**：
+   - `SecureConfiguration` 与 `Configuration`（Unsecure）仅存储 SHA-256 哈希指纹与布尔存在标志，不落盘、不输出明文；
+   - UI 与 CLI 报告默认全程脱敏显示为 `[REDACTED - SHA256: <12位前缀>]`。
 5. **本地缓存位置**：所有 SQLite 索引与缓存默认存放在 `%LOCALAPPDATA%\NetPeek\Cache\`，提供一键清理与按项目清理功能。

@@ -11,6 +11,7 @@ namespace NetPeek.App;
 public partial class MainWindow : Window
 {
     private readonly MainViewModel _vm;
+    private HelpWindow? _helpWindow;
 
     public MainWindow(MainViewModel viewModel)
     {
@@ -113,6 +114,44 @@ public partial class MainWindow : Window
             await _vm.OpenDifferenceSideBySideAsync(diff);
     }
 
+    private async void DataversePluginList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (DataversePluginList.SelectedItem is DataversePluginTypeInfo plugin)
+            await _vm.OpenDataversePluginTypeAsync(plugin);
+    }
+
+    private async void DataverseStepsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (DataverseStepsList.SelectedItem is DataversePluginStepInfo step)
+            await _vm.OpenDataverseStepAsync(step);
+    }
+
+    private async void ExtractDataverseArtifacts_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFolderDialog { Title = "选择 Dataverse 插件 DLL 与 XML 提取目录" };
+        if (dlg.ShowDialog(this) == true)
+            await _vm.ExtractDataverseArtifactsAsync(dlg.FolderName);
+    }
+
+    private async void CompareCurrentDataverse_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new CompareDialog(initialA: _vm.CurrentDataverseSolution?.SourcePath) { Owner = this };
+        if (dlg.ShowDialog() == true)
+            await _vm.RunComparisonAsync(dlg.SourceAPath, dlg.SourceBPath, dlg.UseCache);
+    }
+
+    private void OpenHelp_Click(object sender, RoutedEventArgs e)
+    {
+        if (_helpWindow is { IsVisible: true })
+        {
+            _helpWindow.Activate();
+            return;
+        }
+        _helpWindow = new HelpWindow { Owner = this };
+        _helpWindow.Closed += (_, _) => _helpWindow = null;
+        _helpWindow.Show();
+    }
+
     private async void ReferencesGrid_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
         if (ReferencesGrid.SelectedItem is SymbolReferenceHit hit && hit.SourceMemberToken != 0)
@@ -183,6 +222,11 @@ public partial class MainWindow : Window
                 GlobalSearchBox.SelectAll();
                 e.Handled = true;
             }
+        }
+        else if (e.Key == Key.F1)
+        {
+            OpenHelp_Click(sender, e);
+            e.Handled = true;
         }
         else if (Keyboard.Modifiers == ModifierKeys.Alt)
         {

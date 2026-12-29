@@ -1,6 +1,6 @@
 # NetPeek 总体架构设计 (ARCHITECTURE.md)
 
-> Version: 1.0 (Task 0)
+> Version: 0.1.0 (已定稿，与代码对齐)
 > Target Platform: Windows Desktop (.NET 10 LTS + WPF)
 
 ---
@@ -19,30 +19,33 @@ desktop/NetPeek/
 ├── Directory.Packages.props    中央包管理（全部固定精确版本号）
 ├── NetPeek.slnx                独立解决方案（后期同步挂入 WadeToolbox.slnx）
 ├── src/
-│   ├── NetPeek.Core/           领域模型、公共接口、取消与进度契约、扩展点定义（零 WPF/SQLite/Decompiler 依赖）
-│   ├── NetPeek.Analysis/       静态元数据读取、Normalized IL、反编译封装、差异引擎、压缩包安全解压、平台适配器
-│   │   ├── Metadata/           PEReader + System.Reflection.Metadata 读取器与依赖解析器
-│   │   ├── Decompiler/         ICSharpCode.Decompiler C#/IL 封装、反编译选项、异步取消
-│   │   ├── IL/                 IL 解码器、Token 解析、指令索引标准化、编译器生成成员归并
-│   │   ├── Diff/               文件配对、逐层过滤比对引擎、Myers 文本比对、HTML/CSV 报告器
-│   │   ├── Archives/           SafeArchiveExtractor（ZIP/NUPKG/Solution ZIP 安全流式读取）
-│   │   └── Adapters/           平台专属适配器（P5: D365FO、P6: Dataverse），通过 IPlatformAdapter 注入
-│   ├── NetPeek.Storage/        SQLite WAL、版本化缓存层、Schema 迁移、损坏恢复、FTS5 全文索引（P4）
-│   ├── NetPeek.Cli/            `netpeek` 命令行工具（P3: compare / P7: decompile, search, export）
-│   └── NetPeek.App/            WPF + CommunityToolkit.Mvvm 桌面工作台（AvalonEdit + 双主题令牌系统）
+│   ├── NetPeek.Core/           领域模型、公共接口、版本常量与扩展点定义（零 WPF/SQLite/Decompiler 依赖）
+│   ├── NetPeek.Analysis/       静态元数据读取、Normalized IL、反编译封装、差异引擎、搜索/导出/资源、平台适配器
+│   │   ├── Metadata/           PEReader + System.Reflection.Metadata 读取器、CanonicalTypeProvider 与依赖解析器
+│   │   ├── Decompiler/         ICSharpCode.Decompiler C#/IL 封装、128MB LRU 内存缓存、异步取消
+│   │   ├── IL/                 NormalizedILEncoder（Token 解析、指令索引标准化、EH 区域）
+│   │   ├── Diff/               AssemblyComparisonEngine、MyersTextDiffService、ComparisonReportExporter（HTML/CSV）
+│   │   ├── Archives/           SafeArchiveExtractor（ZIP/NUPKG/Solution ZIP 安全解压与临时目录清理）
+│   │   ├── Search/             StaticReferenceAnalyzer（FTS5 符号文档与调用/读写/重写引用图提取）
+│   │   ├── Export/             CodeExporterService（.sln / .csproj / .cs 导出与 EXPORT-FAILURES.txt 隔离）
+│   │   ├── Resources/          ResourceContentService（嵌入式资源图片/文本/Hex 读取与另存）
+│   │   └── Adapters/Dataverse/ DataverseAnalyzer（Solution ZIP 解析、插件静态分析与步骤配置脱敏比对）
+│   ├── NetPeek.Storage/        SqliteAnalysisCacheStore（SQLite WAL + Schema v2/FTS5 + 损坏自恢复）、UserPreferencesStore
+│   ├── NetPeek.Cli/            `netpeek` 命令行工具（零依赖手写 CliRunner：compare / decompile / search / export / dataverse / cache）
+│   └── NetPeek.App/            WPF + CommunityToolkit.Mvvm 桌面工作台（AvalonEdit + Cool Graphite 双主题，默认浅色）
 ├── tests/
-│   ├── NetPeek.Tests/          xUnit 单元测试、Golden 回归测试、ZIP 安全测试、CLI 一致性测试
-│   └── NetPeek.TestAssets/     按需编译的真实 C# 测试程序集样本（绝不提交客户 DLL）
-└── benchmarks/
-    └── NetPeek.Benchmarks/     BenchmarkDotNet 基准项目（P2 起按需建立）
+│   └── NetPeek.Tests/          xUnit 单元测试（34/34 通过），通过 TestAssemblyCompiler 动态编译真实 C# 样本（不提交客户 DLL）
+└── dist/publish/               本地构建发布输出（app/NetPeek.exe 与 cli/netpeek.exe，不入库）
 ```
+
+> 注：`benchmarks/NetPeek.Benchmarks`（`BenchmarkDotNet` 独立基准项目）与 `Adapters/D365FO`（P5）按规划延后至后续版本。
 
 ### 1.2 模块依赖关系图
 
 ```mermaid
 flowchart TD
     App["NetPeek.App (WPF / MVVM / AvalonEdit)"]
-    Cli["NetPeek.Cli (Console / System.CommandLine)"]
+    Cli["NetPeek.Cli (Console / Zero-Dep CliRunner)"]
     Analysis["NetPeek.Analysis (Metadata / IL / Decompiler / Diff / Archives / Adapters)"]
     Storage["NetPeek.Storage (SQLite / WAL / Cache / FTS5)"]
     Core["NetPeek.Core (Domain Models / Interfaces / Options)"]
@@ -67,90 +70,26 @@ flowchart TD
 
 ---
 
-## 2. 核心接口契约（`NetPeek.Core.Abstractions`）
+## 2. 核心接口契约（`NetPeek.Core.Abstractions/Interfaces.cs`）
 
-```csharp
-// 1. 静态元数据读取（只读 PEReader，绝不 Assembly.Load）
-public interface IMetadataReaderService
-{
-    Task<AssemblyModel> ReadAssemblyAsync(
-        string filePath,
-        AssemblyReadOptions options,
-        CancellationToken cancellationToken = default);
-}
+以下为 v0.1.0 实际落地的全部核心接口（IL 标准化由 `NetPeek.Analysis.IL.NormalizedILEncoder` 直接提供）：
 
-// 2. 依赖解析（支持同目录 / 用户目录 / NuGet / .NET Framework / .NET Runtime）
-public interface IAssemblyDependencyResolver
-{
-    DependencyResolutionResult Resolve(
-        AssemblyReferenceModel reference,
-        string requestingAssemblyPath,
-        IReadOnlyList<string> additionalSearchPaths);
-}
-
-// 3. 按需反编译服务（C# / IL，支持取消与缓存）
-public interface IDecompilerService
-{
-    Task<DecompileResult> DecompileTypeAsync(
-        string moduleFilePath,
-        int typeMetadataToken,
-        DecompileLanguage language,
-        DecompilerOptions options,
-        CancellationToken cancellationToken = default);
-
-    Task<DecompileResult> DecompileMemberAsync(
-        string moduleFilePath,
-        int memberMetadataToken,
-        DecompileLanguage language,
-        DecompilerOptions options,
-        CancellationToken cancellationToken = default);
-}
-
-// 4. IL 标准化服务
-public interface IILNormalizer
-{
-    NormalizedMethodResult NormalizeMethod(
-        MetadataReader reader,
-        MethodBodyBlock body,
-        MethodNormalizationContext context);
-}
-
-// 5. 逐层差异引擎（支持单文件、目录、ZIP/NUPKG、混合源）
-public interface IAssemblyComparisonEngine
-{
-    Task<ComparisonReportModel> CompareAsync(
-        ComparisonSource sourceA,
-        ComparisonSource sourceB,
-        ComparisonOptions options,
-        IProgress<ComparisonProgress>? progress = null,
-        CancellationToken cancellationToken = default);
-}
-
-// 6. 缓存与持久化仓储
-public interface IAnalysisCacheStore
-{
-    Task<string?> TryGetFileHashAsync(string filePath, long fileSize, long lastModifiedTicks, CancellationToken ct);
-    Task<AssemblyCacheEntry?> TryGetAssemblyAsync(CacheLookupKey key, CancellationToken ct);
-    ValueTask EnqueueWriteAsync(CacheWriteBatch batch, CancellationToken ct);
-    Task SaveComparisonSessionAsync(ComparisonReportModel report, CancellationToken ct);
-    Task ClearCacheAsync(CancellationToken ct);
-}
-
-// 7. 报告导出器（HTML / CSV，GUI 与 CLI 共用）
-public interface IComparisonReportExporter
-{
-    Task ExportHtmlAsync(ComparisonReportModel report, string outputPath, CancellationToken ct = default);
-    Task ExportCsvAsync(ComparisonReportModel report, string outputPath, CancellationToken ct = default);
-}
-
-// 8. 平台适配器扩展点（P5 F&O / P6 Dataverse）
-public interface IPlatformAdapter
-{
-    string AdapterId { get; }
-    bool CanHandle(PlatformProbeContext context);
-    Task<PlatformEnrichmentResult> AnalyzeAsync(PlatformAnalysisContext context, CancellationToken ct);
-}
-```
+| 接口 | 核心职责 |
+| --- | --- |
+| `IMetadataReaderService` | `ReadAssemblyAsync`：纯静态 `PEReader` 读取程序集元数据（绝不 `Assembly.Load`） |
+| `IAssemblyDependencyResolver` | `Resolve` / `ResolveAll`：6 级优先级依赖探测与版本/Token 隔离 |
+| `IDecompilerService` | `DecompileAssemblyHeaderAsync` / `DecompileTypeAsync` / `DecompileMemberAsync` / `ClearMemoryCache` |
+| `IAssemblyComparisonEngine` | `CompareAsync`：支持单文件、目录、ZIP/NUPKG、混合源，以及 `KeepExtractedArchives` 供 GUI 按需 Diff |
+| `IComparisonReportExporter` | `ExportHtmlAsync` / `ExportCsvAsync`：HTML（实体防 XSS）与 UTF-8 BOM CSV 报告 |
+| `ISafeArchiveExtractor` | `ExtractAssembliesAsync`：防护 ZIP Slip / 符号链接 / ZIP Bomb / 嵌套炸弹的安全解压 |
+| `ITextDiffService` | `ComputeSideBySide`：零依赖 Myers 行级双栏同步 Diff（`MyersTextDiffService`） |
+| `IAnalysisCacheStore` | `IAsyncDisposable`：L1 哈希缓存、L2+L3 `AssemblyCache`（GZip）、历史 `ComparisonSessions` 持久化与回放、统计与清理 |
+| `IStaticReferenceAnalyzer` | `AnalyzeAssemblyAsync`：提取类型/成员/字符串常量文档与静态引用关系图 |
+| `ISearchIndexStore` | `IsIndexedAsync` / `IndexAssemblyAsync` / `IndexDecompiledTextAsync` / `SearchAsync` / `FindReferencesAsync`（SQLite FTS5） |
+| `IDataverseAnalyzer` | `AnalyzePluginAssemblyAsync` / `AnalyzeSolutionAsync(..., keepExtractedFiles)` / `ExtractSolutionArtifactsAsync` / `CompareSolutionsAsync` |
+| `ICodeExporterService` | `ExportAsync`：导出 `.sln` / `.csproj` / `.cs` 与 `EXPORT-FAILURES.txt` 单类型隔离清单 |
+| `IResourceContentService` | `ReadEmbeddedResourceAsync` / `SaveResourceAsync`：嵌入式资源图片/文本/Hex 预览与另存 |
+| `IPlatformAdapter` | `AdapterId` / `DisplayName` / `CanHandle(sourcePath, assemblies)`：平台专属适配器扩展点（当前已接入 `dataverse`） |
 
 ---
 
@@ -187,8 +126,8 @@ public interface IPlatformAdapter
 
 ## 5. 多线程与并行调度架构
 
-严禁无界 `Task.WhenAll`。`NetPeek.Analysis` 统一通过 `BoundedAnalysisScheduler` 编排两级并发池：
+严禁无界 `Task.WhenAll`。v0.1.0 实际采用以下三级有界并发控制：
 
-- **快速 I/O & 元数据/IL 通道**：默认并发度 `Math.Clamp(Environment.ProcessorCount, 2, 8)`（可在设置与 CLI `--parallel` 调整），通过 `Parallel.ForEachAsync` + 有界 `Channel` 控制在飞文件数不超过 `Concurrency * 2`。
-- **重型反编译通道（大程序集保护）**：独立信号量 `SemaphoreSlim(maxDecompileConcurrency = 2)` + 基于程序集大小的内存准入控制（> 15MB 的大程序集反编译自动串行化），彻底避免多个 20MB DLL 同时反编译导致 LOH 峰值暴涨。
-- **单写者 SQLite 管线**：后台工作线程只读缓存、将写操作异步推入单写者批量事务队列，杜绝写锁争用。
+- **快速 I/O & 元数据/IL 通道**：`AssemblyComparisonEngine` 使用 `Parallel.ForEachAsync` + `MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 8)`（可在 CLI `--parallel` 调整）。
+- **重型反编译通道（大程序集保护）**：`IcsDecompilerService` 内置 `SemaphoreSlim(2, 2)` 并发闸门与 128 MB 字节计费内存 LRU 缓存（单文件超过 15 MB 的大程序集反编译自动串行化），防止多个大 DLL 同时展开 AST 导致内存峰值暴涨。
+- **串行化 SQLite 写门禁**：`SqliteAnalysisCacheStore` 使用 WAL 模式 + `busy_timeout = 5000` + `SemaphoreSlim(1, 1)` (`_writeLock`) 保护全部写入事务，杜绝多线程 `SQLITE_BUSY` 竞争。

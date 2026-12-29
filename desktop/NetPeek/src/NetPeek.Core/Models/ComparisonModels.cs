@@ -121,11 +121,13 @@ public sealed record ComparisonReportModel(
     ComparisonSummary Summary,
     int ExitCode,
     IReadOnlyList<AssemblyComparisonItem> Assemblies,
-    IReadOnlyList<ComparisonFailure> Failures);
+    IReadOnlyList<ComparisonFailure> Failures,
+    IReadOnlyList<string>? RetainedTempDirectories = null);
 
 public sealed record ComparisonOptions
 {
     public bool UseCache { get; init; } = true;
+    public bool KeepExtractedArchives { get; init; } = false;
     public int MaxDegreeOfParallelism { get; init; } = Math.Clamp(Environment.ProcessorCount, 2, 8);
     public bool IncludeUnchangedInReport { get; init; } = false;
     public bool IncludeCompilationNoise { get; init; } = true;

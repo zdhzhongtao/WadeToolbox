@@ -60,6 +60,7 @@ public sealed class AssemblyComparisonEngine : IAssemblyComparisonEngine
         var failures = new ConcurrentBag<ComparisonFailure>();
         var disposables = new List<IAsyncDisposable>();
         bool anyUnknown = false;
+        bool succeeded = false;
 
         try
         {
@@ -169,11 +170,19 @@ public sealed class AssemblyComparisonEngine : IAssemblyComparisonEngine
                 ? orderedAssemblies
                 : orderedAssemblies.Where(a => a.OverallDifference != DifferenceType.Unchanged || orderedAssemblies.Count <= 50).ToList();
 
+            var retainedDirs = options.KeepExtractedArchives
+                ? disposables.OfType<ArchiveExtractionResult>()
+                    .Select(d => d.WorkspaceDirectory)
+                    .Where(p => !string.IsNullOrEmpty(p))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList()
+                : null;
+
             var report = new ComparisonReportModel(
                 sessionId, sourceA, sourceB,
                 VersionInfo.EngineVersion, VersionInfo.AnalysisVersion,
                 DateTimeOffset.UtcNow, options, summary, exitCode,
-                finalAssemblies, failureList);
+                finalAssemblies, failureList, retainedDirs);
 
             if (options.UseCache && _cacheStore is not null)
             {
@@ -181,12 +190,16 @@ public sealed class AssemblyComparisonEngine : IAssemblyComparisonEngine
                 catch (Exception ex) { _logger?.LogWarning(ex, "Failed to persist comparison session {SessionId}", sessionId); }
             }
 
+            succeeded = true;
             return report;
         }
         finally
         {
-            foreach (var d in disposables)
-                await d.DisposeAsync().ConfigureAwait(false);
+            if (!(succeeded && options.KeepExtractedArchives))
+            {
+                foreach (var d in disposables)
+                    await d.DisposeAsync().ConfigureAwait(false);
+            }
         }
     }
 

@@ -88,6 +88,15 @@ public sealed record DataverseSolutionModel(
     IReadOnlyList<DataversePluginAssemblyInfo> PluginAssemblies,
     IReadOnlyList<DataversePluginTypeInfo> AnalyzedPluginTypes,
     IReadOnlyList<DataversePluginStepInfo> Steps,
+    IReadOnlyList<ComparisonFailure> Diagnostics,
+    string? ExtractedWorkspaceDirectory = null);
+
+public sealed record DataverseArtifactExtractionResult(
+    string OutputDirectory,
+    int ExtractedDllCount,
+    bool SolutionXmlExtracted,
+    bool CustomizationsXmlExtracted,
+    IReadOnlyList<string> ExtractedFiles,
     IReadOnlyList<ComparisonFailure> Diagnostics);
 
 public sealed record DataverseStepDiffItem(

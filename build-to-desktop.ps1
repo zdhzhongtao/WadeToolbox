@@ -15,7 +15,7 @@
 .PARAMETER Tool
     直接指定要编译的工具，跳过选择窗口。可逗号分隔多个：
     -Tool MdViewer,TableDiff 或 -Tool all。
-    可选值：MdViewer、MoneyCalc、SheetSplitter、TableDiff、WorkEnc、WorkspaceLauncher、DocForge、DuckLens、AiCliConsoleTray、EdgeIconFusion、all。
+    可选值：MdViewer、MoneyCalc、SheetSplitter、TableDiff、WorkEnc、WorkspaceLauncher、DocForge、DuckLens、AiCliConsoleTray、EdgeIconFusion、NetPeek、all。
 
 .PARAMETER SkipTests
     跳过编译前的单元测试（默认会先跑所选工具的全部测试）。
@@ -142,6 +142,16 @@ $toolDefs = @(
         Tests   = @(
             (Join-Path $script:root 'desktop\AiCliConsoleTray\AiCliConsoleTray.Tests\AiCliConsoleTray.Tests.csproj')
         )
+    },
+    [pscustomobject]@{
+        Key     = 'NetPeek'
+        Title   = '.NET 反编译与差异工作台'
+        Kind    = 'single'
+        Project = Join-Path $script:root 'desktop\NetPeek\src\NetPeek.App\NetPeek.App.csproj'
+        ExeName = 'NetPeek.exe'
+        Tests   = @(
+            (Join-Path $script:root 'desktop\NetPeek\tests\NetPeek.Tests\NetPeek.Tests.csproj')
+        )
     }
 )
 
@@ -202,6 +212,7 @@ function New-ToolPickerForm {
     $panel.Size = New-Object System.Drawing.Size(400, 372)
     $panel.BackColor = [System.Drawing.Color]::White
     $panel.BorderStyle = [System.Windows.Forms.BorderStyle]::FixedSingle
+    $panel.AutoScroll = $true
     $form.Controls.Add($panel)
 
     $boxes = @()

@@ -99,6 +99,7 @@ public sealed class DataverseAnalyzer : IDataverseAnalyzer, IPlatformAdapter
     public async Task<DataverseSolutionModel> AnalyzeSolutionAsync(
         string solutionPathOrZip,
         ArchiveSecurityOptions? archiveOptions = null,
+        bool keepExtractedFiles = false,
         CancellationToken cancellationToken = default)
     {
         var diagnostics = new List<ComparisonFailure>();
@@ -107,6 +108,7 @@ public sealed class DataverseAnalyzer : IDataverseAnalyzer, IPlatformAdapter
         var extractedDlls = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         ArchiveExtractionResult? tempExtraction = null;
+        bool succeeded = false;
         try
         {
             if (Directory.Exists(solutionPathOrZip))
@@ -238,15 +240,117 @@ public sealed class DataverseAnalyzer : IDataverseAnalyzer, IPlatformAdapter
                 }
             }
 
-            return new DataverseSolutionModel(
+            var result = new DataverseSolutionModel(
                 solutionPathOrZip, uniqueName, version, isManaged,
-                pluginAssemblies, analyzedTypes, steps, diagnostics);
+                pluginAssemblies, analyzedTypes, steps, diagnostics,
+                ExtractedWorkspaceDirectory: keepExtractedFiles ? tempExtraction?.WorkspaceDirectory : null);
+            succeeded = true;
+            return result;
         }
         finally
         {
-            if (tempExtraction is not null)
+            if (tempExtraction is not null && !(succeeded && keepExtractedFiles))
                 await tempExtraction.DisposeAsync().ConfigureAwait(false);
         }
+    }
+
+    public async Task<DataverseArtifactExtractionResult> ExtractSolutionArtifactsAsync(
+        string solutionPathOrZip,
+        string outputDirectory,
+        ArchiveSecurityOptions? archiveOptions = null,
+        CancellationToken cancellationToken = default)
+    {
+        Directory.CreateDirectory(outputDirectory);
+        var pluginOutDir = Path.Combine(outputDirectory, "PluginAssemblies");
+        Directory.CreateDirectory(pluginOutDir);
+
+        var diagnostics = new List<ComparisonFailure>();
+        var extractedFiles = new List<string>();
+        bool solXmlOk = false;
+        bool custXmlOk = false;
+        int dllCount = 0;
+
+        if (Directory.Exists(solutionPathOrZip))
+        {
+            var solSrc = Path.Combine(solutionPathOrZip, "solution.xml");
+            if (File.Exists(solSrc))
+            {
+                var solDest = Path.Combine(outputDirectory, "solution.xml");
+                File.Copy(solSrc, solDest, overwrite: true);
+                extractedFiles.Add(solDest);
+                solXmlOk = true;
+            }
+
+            var custSrc = Path.Combine(solutionPathOrZip, "customizations.xml");
+            if (File.Exists(custSrc))
+            {
+                var custDest = Path.Combine(outputDirectory, "customizations.xml");
+                File.Copy(custSrc, custDest, overwrite: true);
+                extractedFiles.Add(custDest);
+                custXmlOk = true;
+            }
+
+            var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var dll in Directory.EnumerateFiles(solutionPathOrZip, "*.dll", SearchOption.AllDirectories))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var rel = Path.GetRelativePath(solutionPathOrZip, dll);
+                var fileName = Path.GetFileName(dll);
+                var dest = usedNames.Add(fileName)
+                    ? Path.Combine(pluginOutDir, fileName)
+                    : Path.Combine(pluginOutDir, rel);
+                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                File.Copy(dll, dest, overwrite: true);
+                extractedFiles.Add(dest);
+                dllCount++;
+            }
+
+            return new DataverseArtifactExtractionResult(outputDirectory, dllCount, solXmlOk, custXmlOk, extractedFiles, diagnostics);
+        }
+
+        // ZIP package: bounded read for XML metadata + SafeArchiveExtractor for DLLs
+        using (var fs = new FileStream(solutionPathOrZip, FileMode.Open, FileAccess.Read, FileShare.Read))
+        using (var zip = new ZipArchive(fs, ZipArchiveMode.Read))
+        {
+            var solText = ReadZipTextEntry(zip, "solution.xml", 32 * 1024 * 1024);
+            if (solText is not null)
+            {
+                var solDest = Path.Combine(outputDirectory, "solution.xml");
+                await File.WriteAllTextAsync(solDest, solText, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+                extractedFiles.Add(solDest);
+                solXmlOk = true;
+            }
+
+            var custText = ReadZipTextEntry(zip, "customizations.xml", 64 * 1024 * 1024);
+            if (custText is not null)
+            {
+                var custDest = Path.Combine(outputDirectory, "customizations.xml");
+                await File.WriteAllTextAsync(custDest, custText, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+                extractedFiles.Add(custDest);
+                custXmlOk = true;
+            }
+        }
+
+        await using var tempExtraction = await _archiveExtractor.ExtractAssembliesAsync(
+            solutionPathOrZip, archiveOptions, cancellationToken).ConfigureAwait(false);
+        diagnostics.AddRange(tempExtraction.Failures);
+
+        var seenFileNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in tempExtraction.Entries)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!entry.RelativePath.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) continue;
+            var fileName = Path.GetFileName(entry.ExtractedFilePath);
+            var dest = seenFileNames.Add(fileName)
+                ? Path.Combine(pluginOutDir, fileName)
+                : Path.Combine(pluginOutDir, entry.RelativePath.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            File.Copy(entry.ExtractedFilePath, dest, overwrite: true);
+            extractedFiles.Add(dest);
+            dllCount++;
+        }
+
+        return new DataverseArtifactExtractionResult(outputDirectory, dllCount, solXmlOk, custXmlOk, extractedFiles, diagnostics);
     }
 
     public async Task<DataverseSolutionComparisonReport> CompareSolutionsAsync(
@@ -256,8 +360,8 @@ public sealed class DataverseAnalyzer : IDataverseAnalyzer, IPlatformAdapter
         CancellationToken cancellationToken = default)
     {
         options ??= new ComparisonOptions();
-        var modelA = await AnalyzeSolutionAsync(solutionA, options.ArchiveSecurity, cancellationToken).ConfigureAwait(false);
-        var modelB = await AnalyzeSolutionAsync(solutionB, options.ArchiveSecurity, cancellationToken).ConfigureAwait(false);
+        var modelA = await AnalyzeSolutionAsync(solutionA, options.ArchiveSecurity, keepExtractedFiles: false, cancellationToken).ConfigureAwait(false);
+        var modelB = await AnalyzeSolutionAsync(solutionB, options.ArchiveSecurity, keepExtractedFiles: false, cancellationToken).ConfigureAwait(false);
 
         var codeReport = await _comparisonEngine.CompareAsync(
             ComparisonSource.FromPath(solutionA),

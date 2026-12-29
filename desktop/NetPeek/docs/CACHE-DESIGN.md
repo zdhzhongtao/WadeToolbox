@@ -1,6 +1,6 @@
 # NetPeek 缓存与增量分析设计 (CACHE-DESIGN.md)
 
-> Version: 1.0 (Task 0)
+> Version: 0.1.0 (已定稿，与代码对齐)
 > 目标：**支持数百个 DLL 毫秒级热缓存命中、文件变更精确失效、算法升级自动失效、异常损坏自恢复。**
 
 ---
@@ -9,14 +9,13 @@
 
 缓存数据统一由 `NetPeek.Storage`（SQLite WAL 模式 + 内存 LRU 二级缓存）管理，各层相互解耦并具备独立版本标识：
 
-| 缓存层 | 存储位置 | 失效键（Cache Key） | 用途 | 阶段引入 |
+| 缓存层 | 存储位置 | 失效键（Cache Key） | 用途 | v0.1.0 状态 |
 | --- | --- | --- | --- | --- |
-| **L1 文件哈希缓存** | SQLite `FileHashCache` | `(FilePath, FileSize, LastWriteTimeUtc)` → `SHA256` | 跳过未修改文件的磁盘全量读取 | P2 |
-| **L2 程序集元数据缓存** | SQLite `AssemblyMetaCache` | `(FileHash, MetadataSchemaVersion)` | 复用类型、成员、引用、特性、资源元数据 | P2 |
-| **L3 标准化 IL 缓存** | SQLite `MethodIlCache` | `(FileHash, IlNormalizerVersion, AnalysisOptionsHash)` | 复用方法级 `NormalizedILHash` 与归并结果 | P2 |
-| **L4 反编译源码缓存** | 内存 LRU + SQLite `DecompileCache` | `(FileHash, MemberTokenOrKey, DecompilerEngineVersion, DecompilerOptionsHash)` | 避免重复反编译同一大类型/方法 | P1（内存）→ P2（持久化） |
-| **L5 差异结果缓存** | SQLite `ComparisonCache` | `(SourceSetHashA, SourceSetHashB, DiffEngineVersion, OptionsHash)` | 复用完整比对会话及程序集对差异 | P2 / P3 |
-| **L6 搜索全文索引** | SQLite FTS5 `SearchIndex` | `(FileHash, IndexSchemaVersion)` | 支撑类型/成员/字符串/代码全文检索 | P4 |
+| **L1 文件哈希缓存** | SQLite `FileHashCache` | `(FilePath, FileSize, LastModifiedTicks)` → `Sha256` | 跳过未修改文件的磁盘全量读取 | 已实现 |
+| **L2 + L3 元数据与标准化 IL 缓存** | SQLite `AssemblyCache`（GZip `PayloadGzip`） | `(FileHash, EngineVersion, AnalysisVersion, OptionsHash)` | 复用完整 `AssemblyModel` 与全部方法 `NormalizedILHash` | 已实现 |
+| **L4 反编译源码缓存** | 内存字节计费 LRU（`IcsDecompilerService`） | `(ModulePath, Token, Lang, OptionsHash)` | 避免重复反编译同一大类型/方法（上限 128 MB） | 已实现（持久化磁盘 L4 列为后续增强） |
+| **L5 差异会话与明细** | SQLite `ComparisonSessions` / `ComparisonResults` | `SessionId` | 支持历史比对会话列表与结果回放 | 已实现 |
+| **L6 搜索全文索引与引用图** | SQLite FTS5 `SearchIndex` + `SymbolReferences` + `IndexedAssemblies` | `(FileHash, IndexVersion)` | 支撑类型/成员/字符串/代码全文检索与引用分析 | 已实现 |
 
 ---
 
@@ -71,9 +70,8 @@ CacheKey = FileHash
   - `PRAGMA temp_store = MEMORY;`
   - `PRAGMA mmap_size = 268435456;`（256MB 内存映射读加速）
   - `PRAGMA busy_timeout = 5000;`
-- **批量事务写入器（`SqliteWriteQueue`）**：
-  - 分析工作线程只产出不可变分析结果，通过有界 `Channel<CacheWriteBatch>` 投递给单个后台写入协程。
-  - 写入协程每累积 50 条或超过 200ms 开启一次事务批量 `INSERT OR REPLACE`，彻底消除多线程 `SQLITE_BUSY` 竞争。
+- **串行化写门禁（`_writeLock`）**：
+  - `SqliteAnalysisCacheStore` 通过 `SemaphoreSlim(1, 1)` 串行化全部 SQLite 写入事务（开启 `WAL`、`synchronous=NORMAL`、`temp_store=MEMORY`、`busy_timeout=5000`、`foreign_keys=ON`），消除多线程 `SQLITE_BUSY` 竞争。
 - **内存 LRU 缓存边界**：
   - 反编译文本内存 LRU 默认上限 `128 MB`（按字符字节数精确计费，非按条目数粗算），防止连续浏览 20 个超大类型导致内存膨胀。
 
@@ -91,6 +89,6 @@ CacheKey = FileHash
   2. 将损坏文件重命名为 `cache.db.corrupt.<timestamp>`（保留最近 1 份供诊断，删除更早备份）。
   3. 自动重建干净数据库并在状态栏温和提示“缓存已自动重建”，绝不崩溃。
 
-### 5.3 容量控制与主动清理
-- 默认磁盘缓存配额上限 `2 GB`（可配置），按 `LastAccessedAt` 执行后台 LRU 淘汰（每次淘汰至配额的 80%）。
-- GUI 设置页与 CLI (`netpeek cache --clear` / `--stats`) 均提供查看缓存占用与一键清理能力。
+### 5.3 主动清理与后续演进
+- GUI 顶栏「清缓存」按钮与 CLI (`netpeek cache --clear` / `--stats`) 均提供查看缓存占用与一键清理能力。
+- 磁盘配额自动 LRU 淘汰（例如 2 GB 上限）与持久化磁盘 L4 反编译缓存计划在后续版本按需补充。

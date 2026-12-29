@@ -1,0 +1,187 @@
+<Window x:Class="NetPeek.App.Views.HelpWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="NetPeek 使用帮助与工作流指南"
+        Icon="pack://application:,,,/NetPeek;component/Assets/app.ico"
+        Width="780" Height="640"
+        MinWidth="600" MinHeight="480"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource Brush.Surface.Window}"
+        Foreground="{DynamicResource Brush.Text.Primary}"
+        UseLayoutRounding="True" SnapsToDevicePixels="True">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <Border Grid.Row="0" Padding="20,16" Background="{DynamicResource Brush.Surface.Card}"
+                BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="0,0,0,1">
+            <StackPanel>
+                <StackPanel Orientation="Horizontal">
+                    <Path Data="{StaticResource Icon.BrandMark}" Width="20" Height="20" Stretch="Uniform"
+                          Stroke="{DynamicResource Brush.Accent}" StrokeThickness="1.6" VerticalAlignment="Center" />
+                    <TextBlock Text="NetPeek 使用帮助" FontSize="16" FontWeight="SemiBold" Margin="10,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock Style="{StaticResource Text.Secondary}" Margin="0,4,0,0"
+                           Text="纯静态 .NET 反编译、全文检索、差异比对与 Dataverse Solution ZIP 分析工作台" />
+            </StackPanel>
+        </Border>
+
+        <!-- Scrollable Content -->
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="20,16">
+            <StackPanel>
+
+                <!-- Section 1: 4 Explorer Modes -->
+                <Border Background="{DynamicResource Brush.Surface.Card}"
+                        BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="1"
+                        CornerRadius="8" Padding="16" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock FontSize="14" FontWeight="SemiBold" Text="1. 四大工作区面板" />
+                        <Grid Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="96" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource Text.Mono}" FontWeight="SemiBold" Foreground="{DynamicResource Brush.Accent}" Text="程序集" Margin="0,0,0,8" />
+                            <TextBlock Grid.Row="0" Grid.Column="1" Style="{StaticResource Text.Secondary}" TextWrapping="Wrap" Margin="0,0,0,8"
+                                       Text="浏览已加载 DLL / EXE / .netmodule 的命名空间、类型、方法、字段、属性、事件与嵌入资源；点击节点右侧直接显示 C# / IL / 双栏视图，支持查引用与导出为 .sln / .csproj / .cs。" />
+
+                            <TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource Text.Mono}" FontWeight="SemiBold" Foreground="{DynamicResource Brush.Accent}" Text="搜索" Margin="0,0,0,8" />
+                            <TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource Text.Secondary}" TextWrapping="Wrap" Margin="0,0,0,8"
+                                       Text="基于本地 SQLite FTS5 全文索引，按全部 / 类型 / 成员 / 字符串常量 / 代码快速检索并跳转到反编译源码。" />
+
+                            <TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource Text.Mono}" FontWeight="SemiBold" Foreground="{DynamicResource Brush.Accent}" Text="差异" Margin="0,0,0,8" />
+                            <TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource Text.Secondary}" TextWrapping="Wrap" Margin="0,0,0,8"
+                                       Text="逐层比对两个 DLL / 目录 / ZIP / Dataverse 方案（SHA-256 → Metadata → Normalized IL）。点击任意修改成员弹出按需双栏 C# / IL Diff；若为 Dataverse 方案比对，底部独立展示步骤配置差异。" />
+
+                            <TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource Text.Mono}" FontWeight="SemiBold" Foreground="{DynamicResource Brush.Accent}" Text="DV" />
+                            <TextBlock Grid.Row="3" Grid.Column="1" Style="{StaticResource Text.Secondary}" TextWrapping="Wrap"
+                                       Text="直接读取 Dataverse Solution ZIP（无需安装或调用 pac.exe）或解包目录，识别 IPlugin / CodeActivity / BaseClass、注册步骤、Pre/Post Image，并严格对 Secure/Unsecure Configuration 做 SHA-256 脱敏。" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- Section 2: Dataverse Standard Workflow -->
+                <Border Background="{DynamicResource Brush.Surface.Card}"
+                        BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="1"
+                        CornerRadius="8" Padding="16" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock FontSize="14" FontWeight="SemiBold" Text="2. Dataverse Solution ZIP 标准操作流" />
+                        <StackPanel Margin="0,12,0,0">
+                            <TextBlock Style="{StaticResource Text.Secondary}" TextWrapping="Wrap" Margin="0,0,0,6"
+                                       Text="步骤 1：点击顶部「Dataverse」或直接将 Solution .zip 拖入窗口，NetPeek 会安全解压并解析 solution.xml、customizations.xml 与 PluginAssemblies 下的 DLL。" />
+                            <TextBlock Style="{StaticResource Text.Secondary}" TextWrapping="Wrap" Margin="0,0,0,6"
+                                       Text="步骤 2：在左侧「识别到的插件类型」列表中点击任意插件类，右侧立即反编译显示 C# 逻辑，顶部横幅同步展示静态提取的实体、字段、QueryExpression、FetchXML 与 OrgService 调用。" />
+                            <TextBlock Style="{StaticResource Text.Secondary}" TextWrapping="Wrap" Margin="0,0,0,6"
+                                       Text="步骤 3：在左侧「注册步骤」列表中点击任意步骤，自动定位并反编译其关联插件代码，顶部横幅展示 Message / PrimaryEntity / Stage / Mode / Rank / FilteringAttributes / Images / 脱敏配置哈希。" />
+                            <TextBlock Style="{StaticResource Text.Secondary}" TextWrapping="Wrap" Margin="0,0,0,6"
+                                       Text="步骤 4：点击 DV 顶部「载入程序集树」可将包内全部插件 DLL 一键载入「程序集」树并建立 FTS5 索引（便于查看 Helper 类、查找引用或导出完整 .sln / .csproj 源码）。" />
+                            <TextBlock Style="{StaticResource Text.Secondary}" TextWrapping="Wrap" Margin="0,0,0,6"
+                                       Text="步骤 5：点击「提取 DLL」可将所有插件 DLL 及 solution.xml / customizations.xml 安全提取到指定本地目录。" />
+                            <TextBlock Style="{StaticResource Text.Secondary}" TextWrapping="Wrap"
+                                       Text="步骤 6：点击「方案比对」自动将当前 ZIP 填入 Source A，选择新版本 ZIP 作为 Source B，同时输出代码级差异（可点击看双栏 C# / IL Diff）与独立步骤配置差异。" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Section 3: Shortcuts -->
+                <Border Background="{DynamicResource Brush.Surface.Card}"
+                        BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="1"
+                        CornerRadius="8" Padding="16" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock FontSize="14" FontWeight="SemiBold" Text="3. 快捷键速查" />
+                        <Grid Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="140" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="140" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Accent}" Text="Ctrl + O" Margin="0,0,0,6" />
+                            <TextBlock Grid.Row="0" Grid.Column="1" Style="{StaticResource Text.Secondary}" Text="打开 DLL / EXE 程序集" Margin="0,0,0,6" />
+                            <TextBlock Grid.Row="0" Grid.Column="2" Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Accent}" Text="Ctrl + Shift + D" Margin="0,0,0,6" />
+                            <TextBlock Grid.Row="0" Grid.Column="3" Style="{StaticResource Text.Secondary}" Text="新建比对对话框" Margin="0,0,0,6" />
+
+                            <TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Accent}" Text="Ctrl + T" Margin="0,0,0,6" />
+                            <TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource Text.Secondary}" Text="聚焦程序集树过滤框" Margin="0,0,0,6" />
+                            <TextBlock Grid.Row="1" Grid.Column="2" Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Accent}" Text="Ctrl + Shift + F" Margin="0,0,0,6" />
+                            <TextBlock Grid.Row="1" Grid.Column="3" Style="{StaticResource Text.Secondary}" Text="切换到全局 FTS5 搜索" Margin="0,0,0,6" />
+
+                            <TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Accent}" Text="Ctrl + F" Margin="0,0,0,6" />
+                            <TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource Text.Secondary}" Text="当前代码页内查找" Margin="0,0,0,6" />
+                            <TextBlock Grid.Row="2" Grid.Column="2" Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Accent}" Text="Alt + ← / →" Margin="0,0,0,6" />
+                            <TextBlock Grid.Row="2" Grid.Column="3" Style="{StaticResource Text.Secondary}" Text="标签页浏览后退 / 前进" Margin="0,0,0,6" />
+
+                            <TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Accent}" Text="F1" />
+                            <TextBlock Grid.Row="3" Grid.Column="1" Style="{StaticResource Text.Secondary}" Text="打开本帮助窗口" />
+                            <TextBlock Grid.Row="3" Grid.Column="2" Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Accent}" Text="拖放文件" />
+                            <TextBlock Grid.Row="3" Grid.Column="3" Style="{StaticResource Text.Secondary}" Text="支持直接拖入 DLL / 目录 / ZIP" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- Section 4: Confidence & Exit Codes -->
+                <Border Background="{DynamicResource Brush.Surface.Card}"
+                        BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="1"
+                        CornerRadius="8" Padding="16" Margin="0,0,0,12">
+                    <StackPanel>
+                        <TextBlock FontSize="14" FontWeight="SemiBold" Text="4. 差异置信度与 CLI 退出码" />
+                        <TextBlock Style="{StaticResource Text.Secondary}" TextWrapping="Wrap" Margin="0,10,0,6"
+                                   Text="置信度：Exact（字节/元数据/GUID 精确匹配） · Normalized（归一化 IL 等价，排除 Token 漂移与重编译噪声） · Heuristic（启发式同名或唯一 IL 哈希匹配，建议人工复核） · Unknown（无法静态解析、缺失模块或安全限制跳过）。" />
+                        <TextBlock Style="{StaticResource Text.Secondary}" TextWrapping="Wrap"
+                                   Text="CLI 退出码优先级（高 → 低）：2 = 存在失败 / 异常 · 3 = 存在 Unknown（无法判定） · 1 = 存在真实代码或配置差异 · 0 = 无实质代码/配置差异。" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Section 5: CLI Examples -->
+                <Border Background="{DynamicResource Brush.Surface.Card}"
+                        BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="1"
+                        CornerRadius="8" Padding="16">
+                    <StackPanel>
+                        <TextBlock FontSize="14" FontWeight="SemiBold" Text="5. CLI 常用命令（cli\netpeek.exe）" />
+                        <Border Background="{DynamicResource Brush.Surface.Deep}"
+                                BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="1"
+                                CornerRadius="4" Padding="12" Margin="0,10,0,0">
+                            <TextBox IsReadOnly="True" BorderThickness="0" Background="Transparent"
+                                     FontFamily="Consolas" FontSize="12" TextWrapping="NoWrap"
+                                     HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
+                                     Foreground="{DynamicResource Brush.Text.Primary}"
+                                     Text="netpeek compare A.dll B.dll --report html --out diff.html --cache&#x0A;netpeek decompile Plugin.dll --type Namespace.MyPlugin --lang cs&#x0A;netpeek search Plugin.dll &quot;qcm_status&quot; --kind StringLiteral&#x0A;netpeek export Plugin.dll --out .\exported-src&#x0A;netpeek dataverse inspect Solution.zip&#x0A;netpeek dataverse compare Sol_v1.zip Sol_v2.zip&#x0A;netpeek cache --stats&#x0A;netpeek cache --clear" />
+                        </Border>
+                        <TextBlock Style="{StaticResource Text.Muted}" Margin="0,8,0,0" TextWrapping="Wrap"
+                                   Text="安全说明：NetPeek 全程纯静态分析，绝不执行 Assembly.Load 或目标程序集代码；Secure / Unsecure Configuration 仅保留 SHA-256 摘要用于变更比对。离线文档见 docs\USER-GUIDE.md。" />
+                    </StackPanel>
+                </Border>
+
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Footer -->
+        <Border Grid.Row="2" Padding="20,12" Background="{DynamicResource Brush.Surface.Window}"
+                BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="0,1,0,0">
+            <DockPanel LastChildFill="False">
+                <TextBlock Style="{StaticResource Text.Muted}" VerticalAlignment="Center"
+                           Text="NetPeek · 纯静态 .NET 与 Dataverse 分析工具" />
+                <Button DockPanel.Dock="Right" Style="{StaticResource Button.Primary}" Height="28" Padding="20,0"
+                        Content="关闭" IsCancel="True" Click="Close_Click" />
+            </DockPanel>
+        </Border>
+    </Grid>
+</Window>

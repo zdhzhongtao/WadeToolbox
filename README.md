@@ -4,7 +4,7 @@ Wade 个人本地效率工具箱（统一单 Git 仓库管理，按技术栈分�
 
 ## 目录架构
 
-- `desktop/<Tool>/`：.NET 10 + WPF 本地桌面工具（10 个），统一挂入 `WadeToolbox.slnx` 与 `build-to-desktop.ps1`
+- `desktop/<Tool>/`：.NET 10 + WPF 本地桌面工具（11 个），统一挂入 `WadeToolbox.slnx` 与 `build-to-desktop.ps1`
 - `cli/`：Python 3.13 零第三方依赖 CLI 统一框架（本地回环 Web 控制台）；其 `tools/<Tool>/` 为各独立命令行工具（3 个，后续新 CLI 工具均落此处，每个工具目录自带 `web_manifest.json`）
 - `web/`：Vite + TypeScript 纯前端站点集合（每个站点一个独立目录，自带 `package.json` / 构建脚本 / `README.md`；当前 2 个：`web/toolbox/`、`web/knowviz/`）
 
@@ -26,6 +26,7 @@ Wade 个人本地效率工具箱（统一单 Git 仓库管理，按技术栈分�
 | 本地大数据表 SQL 快查器 | [desktop/DuckLens](desktop/DuckLens/README.md) | WPF + DuckDB |
 | AI CLI 快切面板 | [desktop/AiCliConsoleTray](desktop/AiCliConsoleTray/README.md) | WPF + 托盘（调用 `cli/tools/AiCliConsole`） |
 | Edge 图标融合 | [desktop/EdgeIconFusion](desktop/EdgeIconFusion/README.md) | WPF + SkiaSharp/Svg.Skia（任意图标 → Edge Profile.ico） |
+| .NET 反编译与差异工作台 | [desktop/NetPeek](desktop/NetPeek/README.md) | WPF + CLI + SQLite FTS5 |
 
 ### 2. 本地 CLI 框架与工具（`cli/` · Python 3.13 零依赖）
 
@@ -63,6 +64,7 @@ pwsh -File build-to-desktop.ps1
 dotnet test desktop/WorkspaceLauncher/WorkspaceLauncher.Tests/WorkspaceLauncher.Tests.csproj -c Release
 dotnet test desktop/AiCliConsoleTray/AiCliConsoleTray.Tests/AiCliConsoleTray.Tests.csproj -c Release
 dotnet test desktop/EdgeIconFusion/EdgeIconFusion.Tests/EdgeIconFusion.Tests.csproj -c Release
+dotnet test desktop/NetPeek/tests/NetPeek.Tests/NetPeek.Tests.csproj -c Release
 
 # 单独维护某一个 Python CLI 框架/工具（直接进入对应 WadeCliHub 子目录即可）
 python -m unittest discover -s cli/tests -v

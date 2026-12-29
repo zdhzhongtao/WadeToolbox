@@ -35,6 +35,7 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly UserPreferencesStore _preferencesStore;
 
     private readonly List<AssemblyModel> _loadedAssemblies = new();
+    private readonly List<string> _retainedTempDirs = new();
     private readonly Stack<CodeTabViewModel> _backStack = new();
     private readonly Stack<CodeTabViewModel> _forwardStack = new();
     private UserPreferences _preferences = new();
@@ -110,6 +111,7 @@ public sealed partial class MainViewModel : ObservableObject
     public bool CanGoBack => _backStack.Count > 0;
     public bool CanGoForward => _forwardStack.Count > 0;
     public bool HasComparisonReport => CurrentReport is not null;
+    public bool HasDataverseSolution => CurrentDataverseSolution is not null;
     public bool HasDataverseStepDiffs => DataverseStepDifferences.Count > 0;
     public bool HasSelectedAssembly => SelectedTreeNode?.Assembly is not null || _loadedAssemblies.Count > 0;
 
@@ -206,6 +208,11 @@ public sealed partial class MainViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(HasComparisonReport));
         ApplyDiffFilters();
+    }
+
+    partial void OnCurrentDataverseSolutionChanged(DataverseSolutionModel? value)
+    {
+        OnPropertyChanged(nameof(HasDataverseSolution));
     }
 
     partial void OnFilterTextChanged(string value) => RebuildAssemblyTree();
@@ -565,8 +572,10 @@ public sealed partial class MainViewModel : ObservableObject
                 return;
             }
 
-            var sol = await _dataverseAnalyzer.AnalyzeSolutionAsync(path);
+            var sol = await _dataverseAnalyzer.AnalyzeSolutionAsync(path, archiveOptions: null, keepExtractedFiles: true);
             CurrentDataverseSolution = sol;
+            RegisterRetainedTempDir(sol.ExtractedWorkspaceDirectory);
+            CleanupUnusedRetainedTempDirs();
             foreach (var pt in sol.AnalyzedPluginTypes) DataversePluginTypes.Add(pt);
             foreach (var st in sol.Steps) DataverseSteps.Add(st);
             foreach (var d in sol.Diagnostics) FailureLogs.Add(d);
@@ -575,7 +584,7 @@ public sealed partial class MainViewModel : ObservableObject
             int actCnt = sol.AnalyzedPluginTypes.Count(t => t.Role == DataversePluginRole.CodeActivity);
             int imgCnt = sol.Steps.Sum(s => s.Images.Count);
             DataverseSummaryText = $"{sol.UniqueName} v{sol.Version} · {sol.PluginAssemblies.Count} DLL · {iPluginCnt} IPlugin / {actCnt} Activity · {sol.Steps.Count} Steps · {imgCnt} Images";
-            StatusText = $"Dataverse 方案解析完成：{DataverseSummaryText}";
+            StatusText = $"Dataverse 方案解析完成：{DataverseSummaryText}（点击左侧插件或步骤即可直接反编译 C# 代码）";
             if (sol.Diagnostics.Count > 0)
             {
                 IsDiagnosticsOpen = true;
@@ -592,6 +601,147 @@ public sealed partial class MainViewModel : ObservableObject
             ProgressLabel = "";
             RefreshMemoryText();
         }
+    }
+
+    [RelayCommand]
+    public async Task LoadDataverseAssembliesToTreeAsync()
+    {
+        var sol = CurrentDataverseSolution;
+        if (sol is null)
+        {
+            StatusText = "请先打开一个 Dataverse Solution ZIP 或解包目录";
+            return;
+        }
+
+        var dllPaths = sol.PluginAssemblies
+            .Select(a => a.ExtractedFilePath)
+            .Where(p => !string.IsNullOrEmpty(p) && File.Exists(p))
+            .Cast<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (dllPaths.Count == 0 && !string.IsNullOrEmpty(sol.ExtractedWorkspaceDirectory) && Directory.Exists(sol.ExtractedWorkspaceDirectory))
+        {
+            dllPaths = Directory.EnumerateFiles(sol.ExtractedWorkspaceDirectory, "*.dll", SearchOption.AllDirectories)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        if (dllPaths.Count == 0 && Directory.Exists(sol.SourcePath))
+        {
+            dllPaths = Directory.EnumerateFiles(sol.SourcePath, "*.dll", SearchOption.AllDirectories)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        if (dllPaths.Count == 0)
+        {
+            StatusText = "当前 Dataverse 方案中未找到可用的插件 DLL（请先点击「提取 DLL」或确认压缩包包含程序集）";
+            return;
+        }
+
+        await LoadPathsAsync(dllPaths);
+    }
+
+    public async Task ExtractDataverseArtifactsAsync(string outputDir)
+    {
+        var sol = CurrentDataverseSolution;
+        if (sol is null)
+        {
+            StatusText = "请先打开一个 Dataverse 解决方案再提取 DLL";
+            return;
+        }
+
+        IsBusy = true;
+        ProgressLabel = "正在提取...";
+        StatusText = $"正在提取 {Path.GetFileName(sol.SourcePath)} 的 DLL 与 XML 到 {outputDir}...";
+        try
+        {
+            var res = await _dataverseAnalyzer.ExtractSolutionArtifactsAsync(sol.SourcePath, outputDir);
+            foreach (var d in res.Diagnostics) FailureLogs.Add(d);
+            StatusText = res.Diagnostics.Count > 0
+                ? $"已提取 {res.ExtractedDllCount} 个 DLL 与 XML 至 {res.OutputDirectory}（{res.Diagnostics.Count} 条诊断，详见「诊断 → 失败与安全」）"
+                : $"已提取 {res.ExtractedDllCount} 个 DLL 与 XML 至 {res.OutputDirectory}";
+            if (res.Diagnostics.Count > 0)
+            {
+                IsDiagnosticsOpen = true;
+                SelectedDiagnosticsTabIndex = 3;
+            }
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"提取 Dataverse DLL 失败: {ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+            ProgressLabel = "";
+        }
+    }
+
+    public async Task OpenDataversePluginTypeAsync(DataversePluginTypeInfo? plugin)
+    {
+        if (plugin is null) return;
+        if (!File.Exists(plugin.ModulePath))
+        {
+            StatusText = $"无法反编译 {plugin.FullName}：临时 DLL 已不在磁盘（{plugin.ModulePath}），请重新打开方案 ZIP。";
+            return;
+        }
+
+        var shortName = plugin.FullName.Contains('.')
+            ? plugin.FullName[(plugin.FullName.LastIndexOf('.') + 1)..]
+            : plugin.FullName;
+
+        await OpenSymbolByTokenAsync(
+            plugin.ModulePath,
+            plugin.MetadataToken,
+            shortName,
+            $"Dataverse › {plugin.AssemblyName} › {plugin.FullName}",
+            isType: true);
+
+        if (ActiveTab is { IsCodeTab: true } tab)
+            tab.DataverseContextSummary = BuildPluginContextSummary(plugin);
+    }
+
+    public async Task OpenDataverseStepAsync(DataversePluginStepInfo? step)
+    {
+        if (step is null) return;
+
+        var stepDetail = BuildStepDetailSummary(step);
+        var className = step.PluginTypeName.Split(',', 2)[0].Trim();
+
+        var matched = CurrentDataverseSolution?.AnalyzedPluginTypes
+            .FirstOrDefault(t => string.Equals(t.FullName, className, StringComparison.OrdinalIgnoreCase))
+            ?? CurrentDataverseSolution?.AnalyzedPluginTypes
+                .FirstOrDefault(t => t.FullName.EndsWith("." + className, StringComparison.OrdinalIgnoreCase));
+
+        if (matched is not null && File.Exists(matched.ModulePath))
+        {
+            await OpenDataversePluginTypeAsync(matched);
+            if (ActiveTab is { IsCodeTab: true } tab)
+                tab.DataverseStepDetail = stepDetail;
+            StatusText = $"已定位步骤「{step.Name}」→ {matched.FullName}";
+            return;
+        }
+
+        // Plugin class is not inside bundled DLLs: open a clean summary tab so click always gives clear feedback
+        var key = $"DVSTEP|{step.StepId}|{step.Name}";
+        var existing = OpenTabs.FirstOrDefault(t => t.TabKey == key);
+        if (existing is not null)
+        {
+            ActiveTab = existing;
+            return;
+        }
+
+        var infoTab = new CodeTabViewModel(key, $"Step: {step.MessageName}", $"Dataverse Step › {step.PrimaryEntity} › {step.Name}")
+        {
+            DataverseStepDetail = stepDetail,
+            CSharpCode = BuildMissingPluginComment(step, className),
+            StatusNote = "仅步骤元数据（插件类未包含在包内）"
+        };
+        OpenTabs.Add(infoTab);
+        ActiveTab = infoTab;
+        StatusText = $"步骤「{step.Name}」对应的插件类 {className} 未在当前方案包 DLL 中找到";
     }
 
     public async Task OpenTreeNodeAsync(AssemblyTreeNodeViewModel? node)
@@ -665,10 +815,11 @@ public sealed partial class MainViewModel : ObservableObject
             bool bothZip = pathA.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
                            pathB.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
 
+            var cmpOptions = new ComparisonOptions { UseCache = useCache, KeepExtractedArchives = true };
             ComparisonReportModel report;
             if (bothZip && _dataverseAnalyzer is IPlatformAdapter adapter && adapter.CanHandle(pathA, _loadedAssemblies))
             {
-                var dvRep = await _dataverseAnalyzer.CompareSolutionsAsync(pathA, pathB, new ComparisonOptions { UseCache = useCache }, ct);
+                var dvRep = await _dataverseAnalyzer.CompareSolutionsAsync(pathA, pathB, cmpOptions, ct);
                 CurrentDataverseComparison = dvRep;
                 foreach (var sd in dvRep.StepDifferences) DataverseStepDifferences.Add(sd);
                 report = dvRep.AssemblyCodeReport;
@@ -687,10 +838,16 @@ public sealed partial class MainViewModel : ObservableObject
                 });
                 report = await _comparisonEngine.CompareAsync(
                     ComparisonSource.FromPath(pathA), ComparisonSource.FromPath(pathB),
-                    new ComparisonOptions { UseCache = useCache }, progress, ct);
+                    cmpOptions, progress, ct);
             }
 
             CurrentReport = report;
+            if (report.RetainedTempDirectories is not null)
+            {
+                foreach (var dir in report.RetainedTempDirectories)
+                    RegisterRetainedTempDir(dir);
+            }
+            CleanupUnusedRetainedTempDirs();
             foreach (var f in report.Failures) FailureLogs.Add(f);
 
             var s = report.Summary;
@@ -878,12 +1035,24 @@ public sealed partial class MainViewModel : ObservableObject
         try
         {
             var opts = BuildDecompilerOptions();
-            string leftCode = !string.IsNullOrEmpty(diff.ModulePathA) && diff.TokenA is int tokA && tokA != 0
-                ? (await _decompiler.DecompileMemberAsync(diff.ModulePathA, tokA, tab.DiffLanguage, opts)).Code
-                : (diff.OldValue ?? "// (Source A 中不存在或无代码体)");
-            string rightCode = !string.IsNullOrEmpty(diff.ModulePathB) && diff.TokenB is int tokB && tokB != 0
-                ? (await _decompiler.DecompileMemberAsync(diff.ModulePathB, tokB, tab.DiffLanguage, opts)).Code
-                : (diff.NewValue ?? "// (Source B 中不存在或无代码体)");
+            async Task<string> DecompileSideAsync(string? modulePath, int? token, string? fallback, string sideLabel)
+            {
+                if (!string.IsNullOrEmpty(modulePath) && token is int tok && tok != 0)
+                {
+                    if (!File.Exists(modulePath))
+                        return $"// {sideLabel} 文件已不在磁盘（若是历史会话回放，请重新执行比对以查看源码 Diff）\n// 路径: {modulePath}";
+
+                    bool isTypeTok = (tok & unchecked((int)0xFF000000)) == 0x02000000;
+                    var res = isTypeTok
+                        ? await _decompiler.DecompileTypeAsync(modulePath, tok, tab.DiffLanguage, opts)
+                        : await _decompiler.DecompileMemberAsync(modulePath, tok, tab.DiffLanguage, opts);
+                    return res.Code;
+                }
+                return fallback ?? $"// ({sideLabel} 中不存在或无代码体)";
+            }
+
+            string leftCode = await DecompileSideAsync(diff.ModulePathA, diff.TokenA, diff.OldValue, "Source A");
+            string rightCode = await DecompileSideAsync(diff.ModulePathB, diff.TokenB, diff.NewValue, "Source B");
 
             var sideBySide = await Task.Run(() => _textDiff.ComputeSideBySide(
                 $"Source A · {diff.RelativePathA ?? diff.AssemblyName}", leftCode,
@@ -1030,5 +1199,142 @@ public sealed partial class MainViewModel : ObservableObject
     {
         using var proc = Process.GetCurrentProcess();
         MemoryUsageText = $"内存 {proc.WorkingSet64 / (1024.0 * 1024):F0} MB";
+    }
+
+    public void CleanupAllTemporaryWorkspaces()
+    {
+        foreach (var dir in _retainedTempDirs.ToList())
+        {
+            TryDeleteTempDir(dir);
+        }
+        _retainedTempDirs.Clear();
+    }
+
+    private void RegisterRetainedTempDir(string? dir)
+    {
+        if (string.IsNullOrWhiteSpace(dir)) return;
+        var full = Path.GetFullPath(dir);
+        if (!_retainedTempDirs.Contains(full, StringComparer.OrdinalIgnoreCase))
+            _retainedTempDirs.Add(full);
+    }
+
+    private void CleanupUnusedRetainedTempDirs()
+    {
+        var activePrefixes = new List<string>();
+        if (CurrentDataverseSolution?.ExtractedWorkspaceDirectory is { Length: > 0 } dvDir)
+            activePrefixes.Add(Path.GetFullPath(dvDir));
+        if (CurrentReport?.RetainedTempDirectories is { } repDirs)
+            activePrefixes.AddRange(repDirs.Select(Path.GetFullPath));
+
+        bool IsDirStillInUse(string dir)
+        {
+            if (activePrefixes.Any(a => string.Equals(a, dir, StringComparison.OrdinalIgnoreCase)))
+                return true;
+
+            var prefix = dir.EndsWith(Path.DirectorySeparatorChar) ? dir : dir + Path.DirectorySeparatorChar;
+            if (_loadedAssemblies.Any(a => a.FilePath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+                return true;
+            if (OpenTabs.Any(t =>
+                    (t.ModuleFilePath?.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                    (t.SourceDifference?.ModulePathA?.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                    (t.SourceDifference?.ModulePathB?.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ?? false)))
+                return true;
+            return false;
+        }
+
+        for (int i = _retainedTempDirs.Count - 1; i >= 0; i--)
+        {
+            var dir = _retainedTempDirs[i];
+            if (!IsDirStillInUse(dir))
+            {
+                TryDeleteTempDir(dir);
+                _retainedTempDirs.RemoveAt(i);
+            }
+        }
+    }
+
+    private static void TryDeleteTempDir(string dir)
+    {
+        try
+        {
+            if (Directory.Exists(dir))
+                Directory.Delete(dir, recursive: true);
+        }
+        catch
+        {
+            // Best-effort cleanup; startup sweep removes orphaned dirs older than 24h.
+        }
+    }
+
+    private static string BuildPluginContextSummary(DataversePluginTypeInfo plugin)
+    {
+        var parts = new List<string> { $"角色: {plugin.Role}" };
+        var groups = plugin.StaticUsages
+            .GroupBy(u => u.Kind, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Select(x => x.Value).Distinct(StringComparer.OrdinalIgnoreCase).ToList(), StringComparer.OrdinalIgnoreCase);
+
+        if (groups.TryGetValue("EntityLogicalName", out var entities) && entities.Count > 0)
+            parts.Add($"实体: {string.Join(", ", entities.Take(6))}{(entities.Count > 6 ? $" 等 {entities.Count} 项" : "")}");
+        if (groups.TryGetValue("FieldLogicalName", out var fields) && fields.Count > 0)
+            parts.Add($"字段: {fields.Count} 项 ({string.Join(", ", fields.Take(5))}{(fields.Count > 5 ? "..." : "")})");
+        if (groups.TryGetValue("QueryExpression", out var queries) && queries.Count > 0)
+            parts.Add($"QueryExpression: {string.Join(", ", queries.Take(4))}");
+        if (groups.TryGetValue("FetchXml", out var fetches) && fetches.Count > 0)
+            parts.Add($"FetchXML: {fetches.Count} 条");
+        if (groups.TryGetValue("OrganizationServiceCall", out var calls) && calls.Count > 0)
+            parts.Add($"OrgService: {string.Join(", ", calls)}");
+        if (groups.TryGetValue("ExecutionContextCall", out var ctxCalls) && ctxCalls.Count > 0)
+            parts.Add($"Context: {string.Join(", ", ctxCalls.Take(5))}");
+
+        return string.Join(" · ", parts);
+    }
+
+    private static string BuildStepDetailSummary(DataversePluginStepInfo step)
+    {
+        var parts = new List<string>
+        {
+            $"步骤: {step.Name}",
+            $"消息: {step.MessageName}",
+            $"实体: {step.PrimaryEntity}",
+            $"阶段: {step.StageName} ({step.StageCode?.ToString() ?? "?"})",
+            $"模式: {step.ModeName}",
+            $"Rank: {step.Rank?.ToString() ?? "?"}",
+            $"状态: {step.EnabledState}"
+        };
+
+        if (step.FilteringAttributes.Count > 0)
+            parts.Add($"过滤字段: {string.Join(", ", step.FilteringAttributes)}");
+        if (step.Images.Count > 0)
+        {
+            var imgs = string.Join("; ", step.Images.Select(i =>
+                $"{i.ImageTypeName}:{i.EntityAlias}[{(i.Attributes.Count > 0 ? string.Join(",", i.Attributes) : "ALL")}]"));
+            parts.Add($"Images: {imgs}");
+        }
+        if (step.HasUnsecureConfig) parts.Add($"UnsecCfg: {step.MaskedUnsecureConfig}");
+        if (step.HasSecureConfig) parts.Add($"SecCfg: {step.MaskedSecureConfig}");
+
+        return string.Join(" · ", parts);
+    }
+
+    private static string BuildMissingPluginComment(DataversePluginStepInfo step, string className)
+    {
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine($"// 步骤「{step.Name}」引用的插件类未包含在当前方案包的 DLL 中。");
+        sb.AppendLine($"// PluginTypeName : {step.PluginTypeName}");
+        sb.AppendLine($"// Resolved Class : {className}");
+        sb.AppendLine($"// Message        : {step.MessageName}");
+        sb.AppendLine($"// PrimaryEntity  : {step.PrimaryEntity}");
+        sb.AppendLine($"// Stage / Mode   : {step.StageName} ({step.StageCode}) / {step.ModeName}");
+        sb.AppendLine($"// Rank / State   : {step.Rank} / {step.EnabledState}");
+        sb.AppendLine($"// FilteringAttrs : {(step.FilteringAttributes.Count > 0 ? string.Join(", ", step.FilteringAttributes) : "<none>")}");
+        sb.AppendLine($"// UnsecureConfig : {step.MaskedUnsecureConfig}");
+        sb.AppendLine($"// SecureConfig   : {step.MaskedSecureConfig}");
+        if (step.Images.Count > 0)
+        {
+            sb.AppendLine("// Images:");
+            foreach (var img in step.Images)
+                sb.AppendLine($"//   - {img.ImageTypeName} alias={img.EntityAlias} prop={img.MessagePropertyName} attrs=[{string.Join(", ", img.Attributes)}]");
+        }
+        return sb.ToString();
     }
 }

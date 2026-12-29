@@ -170,6 +170,13 @@ public interface IDataverseAnalyzer
     Task<DataverseSolutionModel> AnalyzeSolutionAsync(
         string solutionPathOrZip,
         ArchiveSecurityOptions? archiveOptions = null,
+        bool keepExtractedFiles = false,
+        CancellationToken cancellationToken = default);
+
+    Task<DataverseArtifactExtractionResult> ExtractSolutionArtifactsAsync(
+        string solutionPathOrZip,
+        string outputDirectory,
+        ArchiveSecurityOptions? archiveOptions = null,
         CancellationToken cancellationToken = default);
 
     Task<DataverseSolutionComparisonReport> CompareSolutionsAsync(

@@ -161,7 +161,8 @@ class TestKeyProfiles(_IsolatedEnv):
         self.assertFalse(list_profiles(self.paths)["profiles"][0]["enabled"])
         self.assertTrue(delete_profile(self.paths, "k1"))
         self.assertEqual(list_profiles(self.paths)["profiles"], [])
-        self.assertIsNone(SecretStore(self.paths.secrets_path).get("key:k1"))
+        # N:N: removing the last card preserves the master key slot unless delete_secret=True is explicitly requested
+        self.assertIsNotNone(SecretStore(self.paths.secrets_path).get("key:k1"))
 
     def test_validation_rejects_bad_profile(self) -> None:
         with self.assertRaises(KeysError):
@@ -385,8 +386,8 @@ class TestKeyProfiles(_IsolatedEnv):
         self.assertIn("kimi-zhipu", ids)
         self.assertIn("kimi-mimo", ids)
         aliases = {p["alias"] for p in list_profiles(self.paths)["profiles"]}
-        self.assertIn("蚂蚁数科 按量付费 (Claude)", aliases)
-        self.assertIn("蚂蚁数科 Token Plan 预付费 (Claude)", aliases)
+        self.assertIn("蚂蚁数科 按量付费", aliases)
+        self.assertIn("蚂蚁数科 Token Plan 预付费", aliases)
         # Import is idempotent
         again = import_legacy_keys(self.paths, yes=True, legacy_scripts=scripts)
         self.assertEqual(again["imported"], 0)

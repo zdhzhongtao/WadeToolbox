@@ -194,7 +194,8 @@ namespace MdViewer.Core
                 navActiveBg = Mix(bg, accent, navMix);
             }
             theme.NavActiveBg = navActiveBg;
-            theme.NavActiveFg = accent;
+            // 高饱和强调色（如亮黄/纯蓝）在某些明暗底色上对比度可能跌破 4.5:1，向正文色/黑白极值收敛兜底
+            theme.NavActiveFg = EnsureTextContrast(accent, fg, 4.5, navActiveBg, navBg, theme.HoverBg);
             theme.SelectionBg = Mix(bg, accent, markdown.IsDark ? 0.32 : 0.18);
             theme.SelectionFg = theme.TextPrimary;
 

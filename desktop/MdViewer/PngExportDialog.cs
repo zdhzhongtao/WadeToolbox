@@ -155,7 +155,7 @@ namespace MdViewer
                 Content = "取消",
                 MinWidth = 72,
                 Padding = new Thickness(16, 6, 16, 6),
-                Margin = new Thickness(0, 0, 8, 0),
+                Margin = new Thickness(0, 0, 10, 0),
                 IsCancel = true,
                 Style = FindStyle("GhostButton")
             };

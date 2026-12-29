@@ -512,6 +512,10 @@ namespace MdViewer.Core
             defaults.ScrollPositions = current.ScrollPositions != null
                 ? new Dictionary<string, double>(current.ScrollPositions, StringComparer.OrdinalIgnoreCase)
                 : new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            if (defaults.History == null) defaults.History = new HistoryData();
+            defaults.History.ScrollRecency = current.History?.ScrollRecency != null
+                ? new List<string>(current.History.ScrollRecency)
+                : new List<string>();
             defaults.AssocHinted = current.AssocHinted;
 
             defaults.WindowWidth = current.WindowWidth;

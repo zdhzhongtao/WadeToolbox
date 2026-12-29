@@ -706,7 +706,7 @@
 
         <!-- ══════════ 按需加载的搜索条 / 侧栏面板 / 降级与忙等面板模板 ══════════ -->
         <DataTemplate x:Key="FindBarTemplate">
-<StackPanel VerticalAlignment="Center">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Left" MaxWidth="460">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBox x:Name="FindBox" Width="280" Style="{StaticResource SearchTextBox}"
                              Tag="在文档中查找…"
@@ -733,17 +733,17 @@
                     </Button>
                 </StackPanel>
 
-                <StackPanel x:Name="FindReplaceRow" Orientation="Horizontal" VerticalAlignment="Center"
-                            Visibility="Collapsed" Margin="0,6,0,0">
-                    <TextBox x:Name="ReplaceBox" Width="280" Style="{StaticResource SearchTextBox}"
-                             Tag="替换为…" KeyDown="ReplaceBox_KeyDown" />
-                    <Button Content="替换" Style="{StaticResource GhostButton}" Padding="12,3"
-                            Margin="6,0,0,0" Click="FindReplaceOne_Click" />
-                    <Button Content="全部替换" Style="{StaticResource GhostButton}" Padding="12,3"
-                            Margin="6,0,0,0" Click="FindReplaceAll_Click" />
-                    <TextBlock Text="替换会改写源码；阅读态需 Ctrl+S 保存" Style="{StaticResource MutedText}"
-                               FontSize="11" VerticalAlignment="Center" Margin="10,0,0,0" />
-                </StackPanel>
+                <DockPanel x:Name="FindReplaceRow" LastChildFill="True" VerticalAlignment="Center"
+                           Visibility="Collapsed" Margin="0,6,0,0">
+                    <TextBlock DockPanel.Dock="Bottom" Text="替换会改写源码；阅读态需 Ctrl+S 保存" Style="{StaticResource MutedText}"
+                               FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+                    <Button DockPanel.Dock="Right" Content="全部替换" Style="{StaticResource GhostButton}" Padding="12,3"
+                            Height="28" VerticalAlignment="Center" Margin="6,0,0,0" Click="FindReplaceAll_Click" />
+                    <Button DockPanel.Dock="Right" Content="替换" Style="{StaticResource GhostButton}" Padding="12,3"
+                            Height="28" VerticalAlignment="Center" Margin="6,0,0,0" Click="FindReplaceOne_Click" />
+                    <TextBox x:Name="ReplaceBox" MinWidth="80" HorizontalAlignment="Stretch" VerticalAlignment="Center"
+                             Style="{StaticResource SearchTextBox}" Tag="替换为…" KeyDown="ReplaceBox_KeyDown" />
+                </DockPanel>
             </StackPanel>
         </DataTemplate>
 

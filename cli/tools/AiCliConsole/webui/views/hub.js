@@ -62,7 +62,7 @@ styleEl.textContent = `
   }
   .seg-btn {
     border: none; background: transparent; color: var(--text-secondary);
-    padding: 5px 11px; border-radius: var(--radius-sm); font: inherit; font-size: 12px;
+    padding: 4px 10px; border-radius: var(--radius-sm); font: inherit; font-size: 12px;
     cursor: pointer; white-space: nowrap;
   }
   .seg-btn:hover { color: var(--text-primary); }
@@ -101,12 +101,15 @@ styleEl.textContent = `
   td.actions, th.actions { text-align: right; width: 1%; white-space: nowrap; }
   tr:last-child td { border-bottom: none; }
   tbody tr:hover { background: var(--bg-subtle); }
+  th.sortable-th { cursor: pointer; user-select: none; }
+  th.sortable-th:hover { color: var(--text-primary); background: var(--bg-hover); }
+  th.sortable-th:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .row-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; }
 
   .empty {
     padding: 22px 16px; border: 1px dashed var(--border-strong); border-radius: var(--radius-md);
     color: var(--text-muted); font-size: 12.5px; text-align: center;
-    display: flex; flex-direction: column; align-items: center; gap: 8px;
+    display: flex; flex-direction: column; align-items: center; gap: 10px;
   }
 
   .pre-box {
@@ -196,6 +199,132 @@ function summarizeStatusTooltip(statusItems, target, kind) {
     .join("；");
 }
 
+const _sortMemory = new Map();
+
+function _readSortState(storageKey, fallback) {
+  if (storageKey) {
+    try {
+      const raw = window.sessionStorage.getItem("aicli:sort:" + storageKey);
+      if (raw) {
+        const p = JSON.parse(raw);
+        if (p && typeof p.key === "string" && (p.dir === "asc" || p.dir === "desc")) return { key: p.key, dir: p.dir };
+      }
+    } catch (_) { /* sandboxed iframe without storage access */ }
+    if (_sortMemory.has(storageKey)) return { ..._sortMemory.get(storageKey) };
+  }
+  return fallback ? { ...fallback } : null;
+}
+
+function _writeSortState(storageKey, state) {
+  if (!storageKey || !state) return;
+  _sortMemory.set(storageKey, { ...state });
+  try { window.sessionStorage.setItem("aicli:sort:" + storageKey, JSON.stringify(state)); } catch (_) {}
+}
+
+function _compareSortVals(a, b, dir = "asc") {
+  const ea = a === undefined || a === null || a === "";
+  const eb = b === undefined || b === null || b === "";
+  if (ea && eb) return 0;
+  if (ea) return 1;
+  if (eb) return -1;
+  let cmp;
+  if (typeof a === "number" && typeof b === "number") cmp = a === b ? 0 : (a < b ? -1 : 1);
+  else if (typeof a === "boolean" && typeof b === "boolean") cmp = a === b ? 0 : (a ? 1 : -1);
+  else cmp = String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
+  return dir === "desc" ? -cmp : cmp;
+}
+
+function buildHubTable(columns, rows, options = {}) {
+  const secondary = Array.isArray(options.secondarySort) ? options.secondarySort : [];
+  let state = _readSortState(options.storageKey || "hub-default", options.defaultSort || null);
+  const theadRow = h("tr");
+  const thead = h("thead", {}, theadRow);
+  const tbody = h("tbody");
+  const isSortable = (c) => c.sortable !== false && c.key !== "actions";
+
+  const colByKey = (k) => columns.find((c) => (c.key || "") === k);
+
+  function sortRows() {
+    const list = rows.map((r, idx) => ({ r, idx }));
+    list.sort((a, b) => {
+      if (state && state.key) {
+        const col = colByKey(state.key);
+        if (col && isSortable(col)) {
+          const av = col.sortValue ? col.sortValue(a.r) : a.r[col.key];
+          const bv = col.sortValue ? col.sortValue(b.r) : b.r[col.key];
+          const base = _compareSortVals(av, bv, state.dir);
+          if (base !== 0) return base;
+        }
+      }
+      for (const sec of secondary) {
+        const col = colByKey(sec.key);
+        if (!col) continue;
+        const av = col.sortValue ? col.sortValue(a.r) : a.r[col.key];
+        const bv = col.sortValue ? col.sortValue(b.r) : b.r[col.key];
+        const base = _compareSortVals(av, bv, sec.dir);
+        if (base !== 0) return base;
+      }
+      return a.idx - b.idx;
+    });
+    return list.map((x) => x.r);
+  }
+
+  function renderHead() {
+    while (theadRow.firstChild) theadRow.removeChild(theadRow.firstChild);
+    columns.forEach((c) => {
+      const sortable = isSortable(c);
+      const active = sortable && state && state.key === (c.key || "");
+      const attrs = {
+        class: `${c.cls || ""}${sortable ? " sortable-th" : ""}`.trim(),
+        "aria-sort": sortable ? (active ? (state.dir === "asc" ? "ascending" : "descending") : "none") : undefined,
+        scope: "col",
+        tabindex: sortable ? "0" : undefined,
+      };
+      const arrow = active ? (state.dir === "asc" ? "▲" : "▼") : (sortable ? "↕" : "");
+      const th = h("th", attrs, [
+        h("span", { text: c.label }),
+        sortable ? h("span", { class: active ? "" : "muted", style: active ? "margin-left:4px;font-size:10px" : "margin-left:4px;font-size:10px;opacity:0.45", text: arrow }) : null,
+      ]);
+      if (sortable) {
+        const toggleSort = () => {
+          if (state && state.key === c.key) {
+            state.dir = state.dir === "asc" ? "desc" : "asc";
+          } else {
+            state = { key: c.key, dir: c.defaultSortDir || "asc" };
+          }
+          _writeSortState(options.storageKey || "hub-default", state);
+          renderHead();
+          renderBody();
+          reportHeight();
+        };
+        th.addEventListener("click", toggleSort);
+        th.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            toggleSort();
+          }
+        });
+      }
+      theadRow.appendChild(th);
+    });
+  }
+
+  function renderBody() {
+    while (tbody.firstChild) tbody.removeChild(tbody.firstChild);
+    for (const r of sortRows()) {
+      tbody.appendChild(h("tr", { class: r._rowClass || "" }, columns.map((c) => {
+        const val = c.render ? c.render(r) : r[c.key];
+        const tdCls = c.cls || (c.mono ? "mono" : "");
+        return h("td", { class: tdCls }, val);
+      })));
+    }
+  }
+
+  renderHead();
+  renderBody();
+  return h("div", { class: "table-wrap" }, h("table", {}, [thead, tbody]));
+}
+
 function renderMatrixTab(data) {
   const wrap = h("div", { style: "display:flex;flex-direction:column;gap:12px" });
   const matrix = Array.isArray(data.matrix) ? data.matrix : [];
@@ -204,35 +333,33 @@ function renderMatrixTab(data) {
     wrap.appendChild(h("div", { class: "empty", text: "暂无目标端状态数据。" }));
     return wrap;
   }
-  const thead = h("thead", {}, h("tr", {}, [
-    h("th", { text: "目标端" }),
-    h("th", { text: "MCP" }),
-    h("th", { text: "Skills" }),
-    h("th", { text: "Rules" }),
-    h("th", { class: "actions", text: "操作" }),
-  ]));
-  const tbody = h("tbody", {}, matrix.map((row) => h("tr", {}, [
-    h("td", {}, h("div", {}, [
-      h("strong", { text: row.display_name || row.target }),
-      h("div", { class: "small muted mono", text: row.target }),
-    ])),
-    h("td", {}, statusBadge(row.mcp, summarizeStatusTooltip(statusItems, row.target, "mcp"))),
-    h("td", {}, statusBadge(row.skills, summarizeStatusTooltip(statusItems, row.target, "skills"))),
-    h("td", {}, statusBadge(row.rules, summarizeStatusTooltip(statusItems, row.target, "rules"))),
-    h("td", { class: "actions" }, h("div", { class: "row-actions" }, [
-      h("button", {
-        class: "btn xs primary",
-        text: "同步此端",
-        onclick: () => runCommand("hub-sync", { target: row.target, profile: selectedProfile }),
-      }),
-      h("button", {
-        class: "btn xs ghost",
-        text: "回滚",
-        onclick: () => navigateCommand("hub-restore", { target: row.target }),
-      }),
-    ])),
-  ])));
-  wrap.appendChild(h("div", { class: "table-wrap" }, h("table", {}, [thead, tbody])));
+  wrap.appendChild(buildHubTable([
+    {
+      key: "target", label: "目标端", sortValue: (r) => r.display_name || r.target,
+      render: (row) => h("div", {}, [
+        h("strong", { text: row.display_name || row.target }),
+        h("div", { class: "small muted mono", text: row.target }),
+      ]),
+    },
+    { key: "mcp", label: "MCP", sortValue: (r) => r.mcp || "", render: (row) => statusBadge(row.mcp, summarizeStatusTooltip(statusItems, row.target, "mcp")) },
+    { key: "skills", label: "Skills", sortValue: (r) => r.skills || "", render: (row) => statusBadge(row.skills, summarizeStatusTooltip(statusItems, row.target, "skills")) },
+    { key: "rules", label: "Rules", sortValue: (r) => r.rules || "", render: (row) => statusBadge(row.rules, summarizeStatusTooltip(statusItems, row.target, "rules")) },
+    {
+      key: "actions", label: "操作", cls: "actions", sortable: false,
+      render: (row) => h("div", { class: "row-actions" }, [
+        h("button", {
+          class: "btn xs primary",
+          text: "同步此端",
+          onclick: () => runCommand("hub-sync", { target: row.target, profile: selectedProfile }),
+        }),
+        h("button", {
+          class: "btn xs ghost",
+          text: "回滚",
+          onclick: () => navigateCommand("hub-restore", { target: row.target }),
+        }),
+      ]),
+    },
+  ], matrix, { storageKey: "hub-matrix", defaultSort: { key: "target", dir: "asc" } }));
 
   const issues = statusItems.filter((it) => it.status === "conflict" || it.status === "error");
   if (issues.length > 0) {
@@ -287,37 +414,34 @@ function renderMcpTab(data) {
     ]));
     return wrap;
   }
-  const thead = h("thead", {}, h("tr", {}, [
-    h("th", { text: "名称 / 协议" }),
-    h("th", { text: "状态" }),
-    h("th", { text: "目标端" }),
-    h("th", { text: "Profile" }),
-    h("th", { text: "入口" }),
-    h("th", { class: "actions", text: "操作" }),
-  ]));
-  const tbody = h("tbody", {}, servers.map((s) => h("tr", {}, [
-    h("td", {}, h("div", {}, [
-      h("span", { class: "mono", style: "font-weight:600", text: s.name }),
-      h("div", { class: "small muted", text: `${s.transport}${s.read_only ? " · 只读" : ""}` }),
-    ])),
-    h("td", {}, s.enabled ? h("span", { class: "badge badge-ok", text: "启用" }) : h("span", { class: "badge", text: "停用" })),
-    h("td", { class: "small", text: (s.targets || []).length ? s.targets.join(", ") : "全部支持端" }),
-    h("td", { class: "small mono", text: (s.profiles || ["default"]).join(", ") }),
-    h("td", { class: "wrap-cell mono small", text: s.command || s.url || "-" }),
-    h("td", { class: "actions" }, h("div", { class: "row-actions" }, [
-      h("button", {
-        class: "btn xs",
-        text: s.enabled ? "停用" : "启用",
-        onclick: () => runCommand("hub-mcp-toggle", s.enabled ? { name: s.name, disable: true } : { name: s.name, enable: true }),
-      }),
-      h("button", {
-        class: "btn xs danger-ghost",
-        text: "移除",
-        onclick: () => runCommand("hub-mcp-remove", { name: s.name }),
-      }),
-    ])),
-  ])));
-  wrap.appendChild(h("div", { class: "table-wrap" }, h("table", {}, [thead, tbody])));
+  wrap.appendChild(buildHubTable([
+    {
+      key: "name", label: "名称 / 协议", sortValue: (s) => s.name || "",
+      render: (s) => h("div", {}, [
+        h("span", { class: "mono", style: "font-weight:600", text: s.name }),
+        h("div", { class: "small muted", text: `${s.transport}${s.read_only ? " · 只读" : ""}` }),
+      ]),
+    },
+    { key: "enabled", label: "状态", sortValue: (s) => (s.enabled ? 0 : 1), render: (s) => (s.enabled ? h("span", { class: "badge badge-ok", text: "启用" }) : h("span", { class: "badge", text: "停用" })) },
+    { key: "targets", label: "目标端", sortValue: (s) => (s.targets || []).join(", "), render: (s) => (s.targets || []).length ? s.targets.join(", ") : "全部支持端" },
+    { key: "profiles", label: "Profile", cls: "mono small", sortValue: (s) => (s.profiles || ["default"]).join(", "), render: (s) => (s.profiles || ["default"]).join(", ") },
+    { key: "entry", label: "入口", cls: "wrap-cell mono small", sortValue: (s) => s.command || s.url || "", render: (s) => s.command || s.url || "-" },
+    {
+      key: "actions", label: "操作", cls: "actions", sortable: false,
+      render: (s) => h("div", { class: "row-actions" }, [
+        h("button", {
+          class: "btn xs",
+          text: s.enabled ? "停用" : "启用",
+          onclick: () => runCommand("hub-mcp-toggle", s.enabled ? { name: s.name, disable: true } : { name: s.name, enable: true }),
+        }),
+        h("button", {
+          class: "btn xs danger-ghost",
+          text: "移除",
+          onclick: () => runCommand("hub-mcp-remove", { name: s.name }),
+        }),
+      ]),
+    },
+  ], servers, { storageKey: "hub-mcp", defaultSort: { key: "name", dir: "asc" }, secondarySort: [{ key: "enabled", dir: "asc" }] }));
   return wrap;
 }
 
@@ -335,41 +459,38 @@ function renderSkillsTab(data) {
     wrap.appendChild(h("div", { class: "empty", text: "Hub skills 目录暂无 Skill。点击「扫描收纳 Skills」从本机目录导入。" }));
     return wrap;
   }
-  const thead = h("thead", {}, h("tr", {}, [
-    h("th", { text: "Skill" }),
-    h("th", { text: "规范校验" }),
-    h("th", { text: "目标端" }),
-    h("th", { text: "状态" }),
-    h("th", { text: "文件 / 哈希" }),
-    h("th", { class: "actions", text: "操作" }),
-  ]));
-  const tbody = h("tbody", {}, skills.map((sk) => h("tr", {}, [
-    h("td", {}, h("div", {}, [
-      h("span", { class: "mono", style: "font-weight:600", text: sk.name }),
-      h("div", { class: "small muted wrap-cell", text: sk.description || "-" }),
-      !sk.valid && (sk.issues || []).length
-        ? h("div", { class: "small wrap-cell", style: "color:var(--warn)", text: sk.issues.join("；") })
-        : null,
-    ])),
-    h("td", {}, sk.valid
+  wrap.appendChild(buildHubTable([
+    {
+      key: "name", label: "Skill", sortValue: (sk) => sk.name || "",
+      render: (sk) => h("div", {}, [
+        h("span", { class: "mono", style: "font-weight:600", text: sk.name }),
+        h("div", { class: "small muted wrap-cell", text: sk.description || "-" }),
+        !sk.valid && (sk.issues || []).length
+          ? h("div", { class: "small wrap-cell", style: "color:var(--warn)", text: sk.issues.join("；") })
+          : null,
+      ]),
+    },
+    { key: "valid", label: "规范校验", sortValue: (sk) => (sk.valid ? 0 : 1), render: (sk) => (sk.valid
       ? h("span", { class: "badge badge-ok", text: "通过" })
-      : h("span", { class: "badge badge-warn", title: (sk.issues || []).join("；"), text: `${(sk.issues || []).length} 项提示` })),
-    h("td", { class: "small", text: (sk.targets || []).length ? sk.targets.join(", ") : "全部支持端" }),
-    h("td", {}, sk.enabled ? h("span", { class: "badge badge-ok", text: "启用" }) : h("span", { class: "badge", text: "停用" })),
-    h("td", { class: "small mono", text: `${sk.file_count || 0} 文件 · ${String(sk.content_hash || "").slice(0, 8)}` }),
-    h("td", { class: "actions" }, h("div", { class: "row-actions" }, [
-      h("button", {
-        class: "btn xs",
-        text: "配置分发",
-        onclick: () => navigateCommand("hub-skills-link", {
-          name: sk.name,
-          apply: true,
-          ...((sk.targets || []).length ? { target: sk.targets } : {}),
+      : h("span", { class: "badge badge-warn", title: (sk.issues || []).join("；"), text: `${(sk.issues || []).length} 项提示` })) },
+    { key: "targets", label: "目标端", sortValue: (sk) => (sk.targets || []).join(", "), render: (sk) => ((sk.targets || []).length ? sk.targets.join(", ") : "全部支持端") },
+    { key: "enabled", label: "状态", sortValue: (sk) => (sk.enabled ? 0 : 1), render: (sk) => (sk.enabled ? h("span", { class: "badge badge-ok", text: "启用" }) : h("span", { class: "badge", text: "停用" })) },
+    { key: "file_count", label: "文件 / 哈希", cls: "small mono", sortValue: (sk) => Number(sk.file_count || 0), render: (sk) => `${sk.file_count || 0} 文件 · ${String(sk.content_hash || "").slice(0, 8)}` },
+    {
+      key: "actions", label: "操作", cls: "actions", sortable: false,
+      render: (sk) => h("div", { class: "row-actions" }, [
+        h("button", {
+          class: "btn xs",
+          text: "配置分发",
+          onclick: () => navigateCommand("hub-skills-link", {
+            name: sk.name,
+            apply: true,
+            ...((sk.targets || []).length ? { target: sk.targets } : {}),
+          }),
         }),
-      }),
-    ])),
-  ])));
-  wrap.appendChild(h("div", { class: "table-wrap" }, h("table", {}, [thead, tbody])));
+      ]),
+    },
+  ], skills, { storageKey: "hub-skills", defaultSort: { key: "name", dir: "asc" }, secondarySort: [{ key: "valid", dir: "asc" }] }));
   return wrap;
 }
 

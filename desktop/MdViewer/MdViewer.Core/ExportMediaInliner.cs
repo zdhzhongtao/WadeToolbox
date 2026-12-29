@@ -37,33 +37,41 @@ namespace MdViewer.Core
         public static string TryBuildDataUri(string src, string baseDir)
         {
             if (string.IsNullOrWhiteSpace(src)) return null;
-            string value = src.Trim();
+            // 完整 HTML 实体解码（含 &#x2e; 等数字实体），再做边界与协议校验
+            string value = System.Net.WebUtility.HtmlDecode(src.Trim());
+            if (string.IsNullOrWhiteSpace(value)) return null;
             if (value.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) return null;
-            if (value.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-                || value.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return null;
+            if (ImagePathResolver.IsRemote(value) && !value.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+                return null;
+            if (SafeLocalPath.LooksLikeUncOrDevice(value)) return null;
 
-            value = value.Replace("&amp;", "&");
+            // 图片必须落在文档目录 baseDir 内（含 file:/// 绝对地址），拒绝目录外与 UNC
+            if (string.IsNullOrWhiteSpace(baseDir) || SafeLocalPath.LooksLikeUncOrDevice(baseDir)) return null;
 
             string localPath;
-            if (value.StartsWith("file:///", StringComparison.OrdinalIgnoreCase))
+            if (value.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
             {
-                try { localPath = new Uri(value).LocalPath; }
+                try
+                {
+                    var uri = new Uri(value, UriKind.Absolute);
+                    if (!uri.IsFile) return null;
+                    if (!string.IsNullOrEmpty(uri.Host) && !string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase))
+                        return null;
+                    localPath = uri.LocalPath;
+                }
                 catch (Exception) { return null; }
             }
             else
             {
-                if (string.IsNullOrWhiteSpace(baseDir)) return null;
                 string rel = value;
                 int cut = rel.IndexOfAny(new[] { '#', '?' });
                 if (cut >= 0) rel = rel.Substring(0, cut);
-                try { rel = Uri.UnescapeDataString(rel); }
-                catch (Exception) { }
-                rel = rel.Replace('/', Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar);
-                try { localPath = Path.GetFullPath(Path.Combine(baseDir, rel)); }
-                catch (Exception) { return null; }
+                if (!SafeLocalPath.TryResolveUnderRoot(rel, baseDir, out localPath)) return null;
             }
 
-            if (string.IsNullOrEmpty(localPath) || !File.Exists(localPath)) return null;
+            if (string.IsNullOrEmpty(localPath) || SafeLocalPath.LooksLikeUncOrDevice(localPath)) return null;
+            if (!ImagePathResolver.IsUnderRoot(localPath, baseDir)) return null;
+            if (!File.Exists(localPath)) return null;
             string mime = MimeFor(localPath);
             if (mime == null) return null;
 

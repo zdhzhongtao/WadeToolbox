@@ -306,6 +306,12 @@ namespace MdViewer
                 _instance = new MutexHolder();
                 if (!_instance.IsFirst)
                 {
+                    // 单实例转发前再兜底一次绝对路径，防止相对路径落到主实例的工作目录解析
+                    if (!string.IsNullOrWhiteSpace(initialPath))
+                    {
+                        try { initialPath = Path.GetFullPath(initialPath); }
+                        catch (Exception) { }
+                    }
                     bool sent = SingleInstance.TrySend(initialPath);
                     // 冷启动时第一个实例可能还没把管道服务器起好，多等几次
                     for (int i = 0; i < 6 && !sent; i++)

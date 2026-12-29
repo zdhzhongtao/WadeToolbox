@@ -68,10 +68,14 @@ namespace MdViewer
             {
                 tab = new TabEntry { Path = path, IsEpub = isEpub };
                 _tabs.Add(tab);
-                if (_tabs.Count > 20)
+                while (_tabs.Count > 20)
                 {
-                    int drop = _tabs.FindIndex(t => !t.IsPinned);
-                    _tabs.RemoveAt(drop < 0 ? 0 : drop);
+                    // 不淘汰固定标签、当前活动标签或刚打开的标签；全是固定/当前时宁可暂时超过 20 也不让当前标签消失
+                    int drop = _tabs.FindIndex(t => !t.IsPinned
+                        && !NoteStore.SamePath(t.Path, _currentPath)
+                        && !NoteStore.SamePath(t.Path, path));
+                    if (drop < 0) break;
+                    _tabs.RemoveAt(drop);
                 }
                 SortPinnedFirst();
             }
@@ -777,9 +781,19 @@ namespace MdViewer
         private async Task CloseTabAsync(string path)
         {
             bool affectsCurrent = NoteStore.SamePath(path, _currentPath) || FindTab(_currentPath) == null;
-            if (affectsCurrent && !await ConfirmDiscardChangesAsync()) return;
+            if (affectsCurrent && !await ConfirmDiscardChangesAsync())
+            {
+                // 取消关闭时复位抑制标记，否则下一次单击任意标签会被当成「关闭按钮后的误触」吞掉
+                _suppressTabClick = false;
+                return;
+            }
             var tab = FindTab(path);
-            if (tab == null) return;
+            if (tab == null)
+            {
+                _suppressTabClick = false;
+                return;
+            }
+            _suppressTabClick = false;
 
             int index = _tabs.IndexOf(tab);
             _tabs.Remove(tab);
@@ -803,6 +817,7 @@ namespace MdViewer
             }
 
             int next = Math.Min(index, _tabs.Count - 1);
+            _suppressTabClick = false;
             await SwitchTabAsync(_tabs[next].Path, force: true);
         }
 

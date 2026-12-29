@@ -92,13 +92,20 @@ from .memory import (
 )
 from .keys import (
     KeysError,
+    add_key_account,
     add_profile,
     auto_switch,
+    build_key_lineage,
+    create_card,
+    dedupe_keys,
     delete_profile,
     discover_keys,
+    distribute_key_to_tools,
+    duplicate_card,
     import_legacy_keys,
     list_profiles,
     resolve_provider_secret,
+    set_key_account,
     set_profile_secret,
     update_profile,
     use_profile,
@@ -126,7 +133,7 @@ from .providers import load_catalog, validate_preset
 from .report import generate_html_report
 from .secrets import SecretsError, SecretStore, strip_secret_transport_prefix
 from .specs import TOOLS, build_write_plan, extract_importable_secrets, extract_probe_target, read_status
-from .sync_tools import reset_to_official, sync_from_agent
+from .sync_tools import cleanup_stale_sync_artifacts, reset_to_official, sync_from_agent
 from .usage.export import export_usage_csv
 from .usage.pricetable import load_price_table, remove_model_price, set_model_price
 from .usage.store import UsageStore
@@ -323,6 +330,7 @@ def _cmd_sync_from(args: argparse.Namespace) -> int:
         dry_run=bool(args.dry_run),
         yes=bool(args.yes),
         force=bool(args.force),
+        keep_target_key=bool(getattr(args, "keep_target_key", False)),
     )
     if args.json:
         _out(format_json(result))
@@ -768,6 +776,19 @@ def _cmd_overview(args: argparse.Namespace) -> int:
     return 0
 
 
+def _remember_workbench_tab(paths: AppPaths, tool: str) -> None:
+    """Persist last touched Agent tab so the sandboxed workbench view lands on the same Agent after reload."""
+    if not tool:
+        return
+    try:
+        from .writer import _load_state, _save_state
+        st = _load_state(paths.state_path)
+        st["workbench_tab"] = str(tool)
+        _save_state(paths.state_path, st)
+    except Exception:
+        pass
+
+
 def _cmd_keys(args: argparse.Namespace) -> int:
     paths = get_paths()
     sub = args.keys_cmd
@@ -889,10 +910,13 @@ def _cmd_keys(args: argparse.Namespace) -> int:
                 enabled=enabled,
                 notes=args.notes,
                 api_key=raw_api_key if raw_api_key is not None else None,
+                custom_name=("" if getattr(args, "clear_custom_name", False) else getattr(args, "custom_name", None)),
+                link_fingerprint=getattr(args, "link_fingerprint", None),
             )
             payload: dict[str, object] = {"ok": True, "profile": profile.to_dict()}
             if raw_api_key is not None:
                 payload["secret_masked"] = mask_secret(strip_secret_transport_prefix(raw_api_key))
+            _remember_workbench_tab(paths, profile.tool)
             if as_json:
                 _out(format_json(payload))
             else:
@@ -911,8 +935,8 @@ def _cmd_keys(args: argparse.Namespace) -> int:
                         _out(f"[错误] {msg}", err=True)
                     return 1
                 msg = (
-                    f"预演：将删除 Key 档案「{found['alias']}」（{found['id']}，{found['summary']}，"
-                    f"密钥 {found['secret_masked']}）及其 DPAPI 密钥（不修改 CLI 当前配置）；确认请加 --yes"
+                    f"预演：将移除供应商卡「{found['alias']}」（{found['id']}，{found['summary']}，"
+                    f"密钥 {found['secret_masked']}）；密钥库主档与共享密文槽均保留（不修改 CLI 当前配置）；确认请加 --yes"
                 )
                 if as_json:
                     _out(format_json({
@@ -925,7 +949,11 @@ def _cmd_keys(args: argparse.Namespace) -> int:
                 else:
                     _out(msg)
                 return 0
+            pre_rep = list_profiles(paths)
+            pre_found = next((p for p in pre_rep["profiles"] if p["id"] == args.id), None)
             deleted = delete_profile(paths, args.id)
+            if deleted and pre_found:
+                _remember_workbench_tab(paths, str(pre_found.get("tool") or ""))
             if not deleted:
                 msg = f"未找到 Key 档案: {args.id}"
                 if as_json:
@@ -936,7 +964,7 @@ def _cmd_keys(args: argparse.Namespace) -> int:
             if as_json:
                 _out(format_json({"ok": True, "deleted": True, "id": args.id}))
             else:
-                _out(f"已删除 Key 档案: {args.id}")
+                _out(f"已移除供应商卡: {args.id}（密钥库主档与共享密文已保留）")
             return 0
 
         if sub == "use":
@@ -952,6 +980,8 @@ def _cmd_keys(args: argparse.Namespace) -> int:
             if as_json:
                 _out(format_json(result))
                 return 0 if result.get("ok") else 1
+            if result.get("ok"):
+                _remember_workbench_tab(paths, str(result.get("tool") or ""))
             if result.get("diff"):
                 _out(result["diff"].rstrip("\n"))
             _out(result.get("message") or result.get("error") or "")
@@ -980,6 +1010,170 @@ def _cmd_keys(args: argparse.Namespace) -> int:
                     _out(r["write"]["diff"].rstrip("\n"))
             _out(result.get("message") or "")
             return 0 if result.get("ok") else 1
+
+        if sub == "dedupe":
+            result = dedupe_keys(paths, dry_run=bool(args.dry_run), yes=bool(args.yes))
+            if as_json:
+                _out(format_json(result))
+                return 0 if result.get("ok") else 1
+            rows = [
+                [
+                    g["key_fingerprint"], g["secret_masked"], ", ".join(g.get("tools") or []),
+                    str(len(g.get("member_ids") or [])), str(g.get("canonical_secret_name") or ""),
+                    str(g.get("label") or "-"),
+                ]
+                for g in result.get("groups") or []
+            ]
+            if rows:
+                _out(render_table(["指纹", "密钥(末4位)", "Agent", "卡数", "统一后密文槽", "主档"], rows))
+            if result.get("backup_dir"):
+                _out(f"备份目录: {result['backup_dir']}")
+            _out(result["message"])
+            return 0
+
+        if sub == "account-add":
+            result = add_key_account(
+                paths,
+                label=getattr(args, "label", None) or "",
+                provider=args.provider,
+                api_key=args.api_key,
+                notes=getattr(args, "notes", None) or "",
+            )
+            if as_json:
+                _out(format_json(result))
+            else:
+                _out(result.get("message") or "")
+            return 0 if result.get("ok") else 1
+
+        if sub == "alias":
+            nk = strip_secret_transport_prefix(args.api_key).strip() if getattr(args, "api_key", None) else None
+            result = set_key_account(
+                paths,
+                key_fingerprint=args.fingerprint,
+                label=args.label,
+                notes=getattr(args, "notes", None),
+                new_api_key=nk if nk else None,
+            )
+            if as_json:
+                _out(format_json(result))
+            else:
+                _out(result.get("message") or "已更新密钥主档")
+            return 0 if result.get("ok") else 1
+
+        if sub == "card-add":
+            ak = strip_secret_transport_prefix(args.api_key).strip() if getattr(args, "api_key", None) else None
+            card = create_card(
+                paths,
+                tool=args.tool,
+                provider_id=args.provider,
+                preset_name=getattr(args, "preset", None) or "",
+                label=getattr(args, "label", None) or "",
+                custom_name=getattr(args, "custom_name", None) or "",
+                key_fingerprint=getattr(args, "key_fingerprint", None) or "",
+                api_key=ak if ak else None,
+                notes=getattr(args, "notes", None) or "",
+            )
+            _remember_workbench_tab(paths, card.tool)
+            payload = {"ok": True, "id": card.id, "profile": card.to_dict(), "message": f"已新建供应商卡「{card.alias}」（{card.id}）"}
+            if as_json:
+                _out(format_json(payload))
+            else:
+                _out(payload["message"])
+            return 0
+
+        if sub == "card-duplicate":
+            ak = strip_secret_transport_prefix(args.api_key).strip() if getattr(args, "api_key", None) else None
+            result = duplicate_card(
+                paths,
+                args.id,
+                new_label=getattr(args, "new_label", None) or "",
+                target_tool=getattr(args, "target_tool", None),
+                key_fingerprint=getattr(args, "key_fingerprint", None) or "",
+                preset_name=getattr(args, "preset", None) or "",
+                api_key=ak if ak else None,
+            )
+            _remember_workbench_tab(paths, str((result.get("profile") or {}).get("tool") or ""))
+            if as_json:
+                _out(format_json(result))
+            else:
+                _out(result.get("message") or f"已复制供应商卡 {result.get('id')}")
+            return 0 if result.get("ok") else 1
+
+        if sub == "distribute":
+            raw_tools: list[str] = []
+            for chunk in args.tools or []:
+                for piece in str(chunk).split(","):
+                    if piece.strip():
+                        raw_tools.append(piece.strip())
+            pmap: dict[str, str] = {}
+            for chunk in (getattr(args, "presets", None) or []):
+                for piece in str(chunk).split(","):
+                    piece = piece.strip()
+                    if piece and "=" in piece:
+                        tk, pv = piece.split("=", 1)
+                        if tk.strip() and pv.strip():
+                            pmap[tk.strip()] = pv.strip()
+            result = distribute_key_to_tools(
+                paths,
+                key_fingerprint=args.fingerprint,
+                tools=raw_tools,
+                presets=pmap or None,
+                dry_run=bool(getattr(args, "dry_run", False)),
+                yes=bool(args.yes),
+                force=bool(getattr(args, "force", False)),
+            )
+            if as_json:
+                _out(format_json(result))
+            else:
+                if result.get("diff"):
+                    _out(result["diff"].rstrip("\n"))
+                _out(result.get("message") or "")
+                for r in result.get("results") or []:
+                    _out(f"  - {r['tool']}: {r.get('status')} {r.get('message') or ''}")
+            return 0 if result.get("ok") else 1
+
+        if sub == "cleanup-stale":
+            result = cleanup_stale_sync_artifacts(
+                paths,
+                dry_run=bool(getattr(args, "dry_run", False)),
+                yes=bool(args.yes),
+                force=bool(getattr(args, "force", False)),
+            )
+            if as_json:
+                _out(format_json(result))
+            else:
+                if result.get("diff"):
+                    _out(result["diff"].rstrip("\n"))
+                _out(result.get("message") or "")
+            return 0 if result.get("ok") else 1
+
+        if sub == "lineage":
+            date_err = _validate_date_args(args.date_from, args.date_to)
+            if date_err:
+                _out(format_json({"ok": False, "error": date_err}) if as_json else f"[错误] {date_err}", err=not as_json)
+                return 2
+            result = build_key_lineage(
+                paths,
+                fingerprint=args.fingerprint,
+                tool=getattr(args, "tool", None),
+                date_from=args.date_from,
+                date_to=args.date_to,
+            )
+            if as_json:
+                _out(format_json(result))
+                return 0
+            _out(f"共 {result['count']} 个密钥身份")
+            for item in result["items"]:
+                _out(
+                    f"\n[{item.get('label') or item['key_fingerprint']}] ({item['key_fingerprint']}) {item['secret_masked']} · "
+                    f"{', '.join(item['provider_names']) or '-'} · 档案 {len(item['profile_ids'])} 个 · "
+                    f"当前生效 {', '.join(item['active_tools']) or '-'} · 切换记录 {item['switch_count']} 次"
+                )
+                for ag in item["agents"]:
+                    tag = {"strict": "严格归因", "inferred": "同Agent推断", "current": "当前生效"}.get(ag["attribution"], "关联声明")
+                    models_txt = ", ".join(f"{m['model']}({m['events']})" for m in ag["models"][:6]) or "-"
+                    _out(f"  - {ag['tool']} [{tag}] 事件 {ag['events']} / Token {ag['total_tokens']}: {models_txt}")
+            return 0
 
         if sub in ("import-legacy", "discover"):
             fn = discover_keys if sub == "discover" else import_legacy_keys
@@ -1800,6 +1994,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sf.add_argument("--dry-run", action="store_true", help="只预览脱敏差异，不写入")
     p_sf.add_argument("--yes", action="store_true", help="确认落盘覆盖")
     p_sf.add_argument("--force", action="store_true", help="在检测到外部修改时仍强制覆盖")
+    p_sf.add_argument("--keep-target-key", action="store_true", help="只复制模型/提供方配置，保留各目标端当前密钥")
     p_sf.add_argument("--json", action="store_true")
     p_sf.set_defaults(func=_cmd_sync_from)
 
@@ -1891,12 +2086,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_k_upd.add_argument("--preset")
     p_k_upd.add_argument("--priority", type=int)
     p_k_upd.add_argument("--notes")
+    p_k_upd.add_argument("--custom-name", help="卡片级显示名覆盖")
+    p_k_upd.add_argument("--clear-custom-name", action="store_true", help="清除卡片显示名覆盖，恢复跟随密钥主档别名")
+    p_k_upd.add_argument("--link-fingerprint", help="改绑到密钥库中另一把 Key 的指纹")
     p_k_upd.add_argument("--api-key", help="更新加密存入 DPAPI 的密钥值（建议前缀 secret=）")
     p_k_upd.add_argument("--enable", action="store_true")
     p_k_upd.add_argument("--disable", action="store_true")
     p_k_upd.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
 
-    p_k_del = keys_sub.add_parser("delete", help="删除 Key 档案及其 DPAPI 密钥")
+    p_k_del = keys_sub.add_parser("delete", help="移除一张供应商卡（保留密钥库主档与共享密文槽）")
     p_k_del.add_argument("id")
     p_k_del.add_argument("--yes", action="store_true")
     p_k_del.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
@@ -1927,6 +2125,67 @@ def build_parser() -> argparse.ArgumentParser:
     p_k_disc.add_argument("--dry-run", action="store_true")
     p_k_disc.add_argument("--yes", action="store_true")
     p_k_disc.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_k_dedup = keys_sub.add_parser("dedupe", help="统一同一把物理密钥的 DPAPI 密文槽位：绝不删除任何供应商卡（自动备份）")
+    p_k_dedup.add_argument("--dry-run", action="store_true")
+    p_k_dedup.add_argument("--yes", action="store_true")
+    p_k_dedup.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_k_lin = keys_sub.add_parser("lineage", help="只读查询 密钥 -> Agent -> 大模型 使用溯源（含严格归因与推断标识）")
+    p_k_lin.add_argument("--fingerprint", help="按密钥指纹过滤（支持前 4 位以上前缀）")
+    p_k_lin.add_argument("--tool", choices=TOOLS, help="按 Agent 工具过滤")
+    p_k_lin.add_argument("--from", dest="date_from", help="起始日期 YYYY-MM-DD")
+    p_k_lin.add_argument("--to", dest="date_to", help="结束日期 YYYY-MM-DD")
+    p_k_lin.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_k_accadd = keys_sub.add_parser("account-add", help="向密钥库直接录入一把新 Key 主档（暂不建 Agent 卡片）")
+    p_k_accadd.add_argument("--label", help="主档别名（结算账号名）")
+    p_k_accadd.add_argument("--provider", required=True, help="提供方 ID")
+    p_k_accadd.add_argument("--api-key", required=True, help="密钥值（建议前缀 secret=）")
+    p_k_accadd.add_argument("--notes", help="备注")
+    p_k_accadd.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_k_alias = keys_sub.add_parser("alias", help="修改密钥主档别名/备注，或换 Key 值（联动所有绑定卡）")
+    p_k_alias.add_argument("--fingerprint", required=True, help="密钥指纹（支持前 4 位以上唯一前缀）")
+    p_k_alias.add_argument("--label", help="主档别名（如 DeepSeek 结算A）")
+    p_k_alias.add_argument("--notes", help="主档备注")
+    p_k_alias.add_argument("--api-key", help="新的密钥值（更新后所有绑定该主档的供应商卡自动同步）")
+    p_k_alias.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_k_cadd = keys_sub.add_parser("card-add", help="为指定 Agent 新建一张供应商卡（绑定密钥库已有 Key 或录入新 Key）")
+    p_k_cadd.add_argument("--tool", required=True, choices=TOOLS)
+    p_k_cadd.add_argument("--provider", required=True, help="提供方 ID，如 deepseek / volc")
+    p_k_cadd.add_argument("--preset", help="预设名（可选，留空按提供方选默认预设）")
+    p_k_cadd.add_argument("--key-fingerprint", help="绑定密钥库已有 Key 的指纹（与 --api-key 二选一）")
+    p_k_cadd.add_argument("--api-key", help="录入新密钥值（生成新密钥主档；建议前缀 secret=）")
+    p_k_cadd.add_argument("--label", help="新主档的别名，或在绑定已有 Key 时作为本卡显示名")
+    p_k_cadd.add_argument("--custom-name", help="卡片级显示名覆盖（留空跟随主档名）")
+    p_k_cadd.add_argument("--notes", help="卡片备注")
+    p_k_cadd.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_k_cdup = keys_sub.add_parser("card-duplicate", help="复制一张供应商卡（CC Switch 式复制后改别名/Key）")
+    p_k_cdup.add_argument("id", help="要复制的供应商卡 ID")
+    p_k_cdup.add_argument("--new-label", help="新卡显示名（默认 '<原名> 副本'）")
+    p_k_cdup.add_argument("--target-tool", choices=TOOLS, help="复制到指定 Agent（默认同 Agent）")
+    p_k_cdup.add_argument("--preset", help="覆盖新卡预设名")
+    p_k_cdup.add_argument("--key-fingerprint", help="让新卡改绑密钥库另一把 Key 指纹")
+    p_k_cdup.add_argument("--api-key", help="为新卡单独录入新 Key 值")
+    p_k_cdup.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_k_dist = keys_sub.add_parser("distribute", help="把密钥库中的一把 Key 分发/应用到多个 Agent（先预演确认）")
+    p_k_dist.add_argument("--fingerprint", required=True, help="密钥主档指纹（支持前 4 位以上唯一前缀）")
+    p_k_dist.add_argument("--tools", required=True, action="append", help="目标 Agent，可逗号分隔或多次传入，如 claude,codex")
+    p_k_dist.add_argument("--presets", action="append", help="可选按目标指定预设，如 codex=ds-v4-flash,kimi=ds-v4-flash")
+    p_k_dist.add_argument("--dry-run", action="store_true")
+    p_k_dist.add_argument("--yes", action="store_true")
+    p_k_dist.add_argument("--force", action="store_true")
+    p_k_dist.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_k_clean = keys_sub.add_parser("cleanup-stale", help="清理上次同步残留的合成脏预设与 Kimi 多余模型段（先备份再清理）")
+    p_k_clean.add_argument("--dry-run", action="store_true")
+    p_k_clean.add_argument("--yes", action="store_true")
+    p_k_clean.add_argument("--force", action="store_true")
+    p_k_clean.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
 
     p_keys.set_defaults(func=_cmd_keys)
 
@@ -2107,7 +2366,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ch_view.add_argument("--from", dest="date_from")
     p_ch_view.add_argument("--to", dest="date_to")
     p_ch_view.add_argument("--path", dest="path_substr")
-    p_ch_view.add_argument("--sort", choices=("relevance", "recent"), default="relevance")
+    p_ch_view.add_argument("--sort", choices=("relevance", "recent", "oldest", "agent", "project"), default="relevance")
     p_ch_view.add_argument("--limit", type=int, default=30)
     p_ch_view.add_argument("--session")
     p_ch_view.add_argument("--turn", type=int)
@@ -2336,6 +2595,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_m_view.add_argument("--status", choices=(*MEM_VALID_STATUSES, "all"), default=None)
     p_m_view.add_argument("--cwd", default=None)
     p_m_view.add_argument("--id", dest="mem_id", default=None)
+    p_m_view.add_argument("--sort", choices=("updated_desc", "updated_asc", "title", "scope"), default="updated_desc")
     p_m_view.add_argument("--limit", type=int, default=50)
     p_m_view.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
 
@@ -3006,6 +3266,7 @@ def _cmd_mem(args: argparse.Namespace) -> int:
             status=args.status,
             cwd=args.cwd,
             mem_id=args.mem_id,
+            sort=getattr(args, "sort", "updated_desc"),
             limit=int(args.limit),
         )
         _out(format_json(res))

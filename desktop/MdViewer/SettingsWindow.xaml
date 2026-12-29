@@ -472,7 +472,7 @@
             <DockPanel>
                 <Button Content="完成" DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}"
                         Padding="20,6" Click="Close_Click" IsDefault="True" />
-                <TextBlock Text="所有设置即时生效并自动保存" Style="{StaticResource MutedText}"
+                <TextBlock Text="大部分设置即时生效并自动保存，更换皮肤与大纲层级在关闭设置后生效" Style="{StaticResource MutedText}"
                            VerticalAlignment="Center" />
             </DockPanel>
         </Border>

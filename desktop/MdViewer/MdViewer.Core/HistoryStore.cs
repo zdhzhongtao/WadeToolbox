@@ -26,6 +26,9 @@ namespace MdViewer.Core
         /// <summary>每篇文档读到哪儿（0~1 的比例）。Windows 路径不区分大小写。</summary>
         public Dictionary<string, double> ScrollPositions { get; set; } = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
 
+        /// <summary>阅读位置最近访问顺序（越靠后越最近使用），用于 LRU 淘汰，不依赖 Dictionary 枚举顺序。</summary>
+        public List<string> ScrollRecency { get; set; } = new List<string>();
+
         public string LastDir { get; set; } = string.Empty;
 
         public string LastDocument { get; set; } = string.Empty;
@@ -124,6 +127,67 @@ namespace MdViewer.Core
             Save(dataDir, new HistoryData());
         }
 
+        /// <summary>记录一篇文档的阅读位置，并把该文档移到 LRU 最近端。</summary>
+        public static void RecordScroll(HistoryData data, string path, double ratio)
+        {
+            if (data == null || string.IsNullOrEmpty(path)) return;
+            if (double.IsNaN(ratio) || double.IsInfinity(ratio)) ratio = 0;
+            if (ratio < 0) ratio = 0;
+            if (ratio > 1) ratio = 1;
+            ratio = Math.Round(ratio, 4);
+
+            if (data.ScrollPositions == null)
+                data.ScrollPositions = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            if (data.ScrollRecency == null) data.ScrollRecency = new List<string>();
+
+            data.ScrollPositions[path] = ratio;
+            TouchRecency(data, path);
+            HistoryStoreTrimScroll(data);
+        }
+
+        /// <summary>读取（回忆）一篇文档的阅读位置时刷新其最近访问顺序。</summary>
+        public static void TouchScroll(HistoryData data, string path)
+        {
+            if (data == null || string.IsNullOrEmpty(path) || data.ScrollPositions == null) return;
+            if (!data.ScrollPositions.ContainsKey(path)) return;
+            if (data.ScrollRecency == null) data.ScrollRecency = new List<string>();
+            TouchRecency(data, path);
+            HistoryStoreTrimScroll(data);
+        }
+
+        private static void TouchRecency(HistoryData data, string path)
+        {
+            string existing = null;
+            for (int i = 0; i < data.ScrollRecency.Count; i++)
+            {
+                if (string.Equals(data.ScrollRecency[i], path, StringComparison.OrdinalIgnoreCase))
+                {
+                    existing = data.ScrollRecency[i];
+                    data.ScrollRecency.RemoveAt(i);
+                    break;
+                }
+            }
+            data.ScrollRecency.Add(existing ?? path);
+        }
+
+        private static void HistoryStoreTrimScroll(HistoryData data)
+        {
+            if (data.ScrollRecency.Count <= MaxScrollPositions) return;
+            // 清理不在字典里的脏键，再从最旧端淘汰直到数量达标
+            for (int i = data.ScrollRecency.Count - 1; i >= 0; i--)
+            {
+                if (!data.ScrollPositions.ContainsKey(data.ScrollRecency[i]))
+                    data.ScrollRecency.RemoveAt(i);
+            }
+            int excess = data.ScrollRecency.Count - MaxScrollPositions;
+            for (int i = 0; i < excess; i++)
+            {
+                string oldest = data.ScrollRecency[0];
+                data.ScrollRecency.RemoveAt(0);
+                data.ScrollPositions.Remove(oldest);
+            }
+        }
+
         public static void Normalize(HistoryData data)
         {
             if (data == null) return;
@@ -148,13 +212,30 @@ namespace MdViewer.Core
                     cleaned[pair.Key] = pair.Value;
                 }
 
-                if (cleaned.Count > MaxScrollPositions)
+                // 维护最近使用顺序：已在 ScrollRecency 里的排前面（按原顺序），未记录的补在最末尾
+                var order = new List<string>();
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (data.ScrollRecency != null)
                 {
-                    var keys = new List<string>(cleaned.Keys);
-                    for (int i = 0; i < keys.Count - MaxScrollPositions; i++)
-                        cleaned.Remove(keys[i]);
+                    foreach (string key in data.ScrollRecency)
+                    {
+                        if (string.IsNullOrEmpty(key) || !cleaned.ContainsKey(key) || !seen.Add(key)) continue;
+                        order.Add(key);
+                    }
                 }
+                foreach (string key in cleaned.Keys)
+                {
+                    if (seen.Add(key)) order.Add(key);
+                }
+
+                // LRU 淘汰：从列表头（最久未访问）开始删，保留最近使用的 MaxScrollPositions 篇
+                int excess = order.Count - MaxScrollPositions;
+                for (int i = 0; i < excess; i++) cleaned.Remove(order[i]);
+
                 data.ScrollPositions = cleaned;
+                data.ScrollRecency = order.Count > MaxScrollPositions
+                    ? order.GetRange(order.Count - MaxScrollPositions, MaxScrollPositions)
+                    : order;
             }
 
             data.LastDir = (data.LastDir ?? string.Empty).Trim();

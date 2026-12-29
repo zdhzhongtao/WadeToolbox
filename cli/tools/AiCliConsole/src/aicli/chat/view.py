@@ -73,6 +73,7 @@ def build_chat_view(
                 date_from=date_from,
                 date_to=date_to,
                 path_substr=path_substr,
+                sort=sort,
                 limit=limit,
             )
             sessions = lres.get("sessions", [])

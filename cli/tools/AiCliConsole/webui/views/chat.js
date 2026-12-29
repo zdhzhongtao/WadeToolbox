@@ -27,7 +27,7 @@ styleEl.textContent = `
   }
   * { box-sizing: border-box; }
   body { font-family: var(--font-sans); font-size: 13px; line-height: 1.5; color: var(--text-primary); }
-  .page { display: flex; flex-direction: column; gap: 13px; }
+  .page { display: flex; flex-direction: column; gap: 14px; }
   .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .row-between { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
   .grow { flex: 1 1 0; min-width: 0; }
@@ -38,7 +38,7 @@ styleEl.textContent = `
   .page-head {
     display: flex; align-items: center; justify-content: space-between;
     gap: 12px; flex-wrap: wrap;
-    padding-bottom: 11px; border-bottom: 1px solid var(--border-subtle);
+    padding-bottom: 12px; border-bottom: 1px solid var(--border-subtle);
   }
   .page-title { font-size: 16px; font-weight: 700; margin: 0; letter-spacing: -0.01em; }
   .page-sub { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
@@ -99,12 +99,12 @@ styleEl.textContent = `
 
   .card {
     border: 1px solid var(--border-subtle); border-radius: var(--radius-lg);
-    background: var(--bg-surface); padding: 13px 15px;
+    background: var(--bg-surface); padding: 14px 16px;
   }
   .stats-strip {
     display: flex; align-items: center; justify-content: space-between;
-    gap: 8px 14px; flex-wrap: wrap;
-    padding: 8px 12px; border-radius: var(--radius-md);
+    gap: 10px 14px; flex-wrap: wrap;
+    padding: 10px 14px; border-radius: var(--radius-md);
     border: 1px solid var(--border-subtle); background: var(--bg-subtle);
     font-size: 12px; color: var(--text-secondary);
   }
@@ -134,8 +134,8 @@ styleEl.textContent = `
   }
 
   .empty {
-    padding: 26px 18px; border: 1px dashed var(--border-strong); border-radius: var(--radius-lg);
-    color: var(--text-muted); font-size: 13px; text-align: center;
+    padding: 22px 16px; border: 1px dashed var(--border-strong); border-radius: var(--radius-md);
+    color: var(--text-muted); font-size: 12.5px; text-align: center;
     display: flex; flex-direction: column; align-items: center; gap: 10px;
   }
 
@@ -419,6 +419,9 @@ function renderFilterBar(data) {
   }, [
     h("option", { value: "relevance", text: "按相关度", selected: formState.sort === "relevance" }),
     h("option", { value: "recent", text: "按最近时间", selected: formState.sort === "recent" }),
+    h("option", { value: "oldest", text: "按最早时间", selected: formState.sort === "oldest" }),
+    h("option", { value: "agent", text: "按 Agent 分组", selected: formState.sort === "agent" }),
+    h("option", { value: "project", text: "按项目分组", selected: formState.sort === "project" }),
   ]);
 
   const toolSeg = h("div", { class: "seg" }, [

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Threading;
 using Xunit;
@@ -23,6 +24,8 @@ namespace MdViewer.UiTests
             bool noteDialogTopAligned = false;
             bool dataDirIsolated = false;
             bool noUserDataWrites = false;
+            bool fieldBoolTouchTabKeepsCurrent = false;
+            bool fieldBoolNarrowFindFits = false;
 
             // 隔离数据目录：UI 测试会创建真实的 App / MainWindow，关窗时会走 Window_Closing → SaveSettings。
             // 不隔离的话默认数据目录指向 %APPDATA%\MdViewer，一次测试就能把用户的设置和历史清空。
@@ -182,6 +185,35 @@ namespace MdViewer.UiTests
                     pinnedSortWorks = tabs.Count == 2 && tabs[0].IsPinned && !tabs[1].IsPinned;
                     tabs.Clear();
 
+                    // N3：连续开 25 篇文档时当前活动标签不被淘汰
+                    typeof(MdViewer.MainWindow).GetProperty("_currentPath", BindingFlags.NonPublic | BindingFlags.Instance)
+                        .SetValue(window, @"C:\t\current.md");
+                    var touchTab = typeof(MdViewer.MainWindow).GetMethod("TouchTab", BindingFlags.NonPublic | BindingFlags.Instance);
+                    touchTab.Invoke(window, new object[] { @"C:\t\current.md", false, false });
+                    for (int i = 0; i < 25; i++)
+                        touchTab.Invoke(window, new object[] { @"C:\t\other" + i + ".md", false, false });
+                    bool touchTabKeepsCurrent = tabs.Count >= 20 && tabs.Any(t => t.Path == @"C:\t\current.md");
+                    tabs.Clear();
+                    fieldBoolTouchTabKeepsCurrent = touchTabKeepsCurrent;
+
+                    // N8：窄宽度下替换行自适应，「替换」「全部替换」按钮完整落在容器内
+                    showFind.Invoke(window, new object[] { true });
+                    var replaceRowPanel = field("FindReplaceRow") as System.Windows.Controls.DockPanel;
+                    if (replaceRowPanel != null)
+                    {
+                        var btnAll = replaceRowPanel.Children.OfType<System.Windows.Controls.Button>()
+                            .FirstOrDefault(b => (b.Content as string) == "全部替换");
+                        var repBox = field("ReplaceBox") as System.Windows.Controls.TextBox;
+                        replaceRowPanel.Measure(new System.Windows.Size(340, 400));
+                        replaceRowPanel.Arrange(new System.Windows.Rect(0, 0, 340, replaceRowPanel.DesiredSize.Height));
+                        fieldBoolNarrowFindFits = btnAll != null && repBox != null
+                            && btnAll.ActualWidth > 0
+                            && btnAll.TransformToVisual(replaceRowPanel)
+                                .TransformBounds(new System.Windows.Rect(0, 0, btnAll.ActualWidth, btnAll.ActualHeight)).Right <= 340.5
+                            && repBox.ActualWidth < 280 && repBox.ActualWidth > 0;
+                    }
+                    showFind.Invoke(window, new object[] { false });
+
                     window.Close();
                     app.Shutdown();
 
@@ -218,6 +250,8 @@ namespace MdViewer.UiTests
             Assert.True(loaded, "MainWindow 缺少状态栏 / 目录 / 保存 / 全文检索控件");
             Assert.True(findReplaceWorks, "查找替换行没有随 ShowFindBar 正确显示/隐藏");
             Assert.True(pinnedSortWorks, "固定标签没有被排到最左边");
+            Assert.True(fieldBoolTouchTabKeepsCurrent, "连续打开 25 篇后当前活动标签被淘汰了");
+            Assert.True(fieldBoolNarrowFindFits, "窄宽度（340px）下「全部替换」按钮超出容器或 ReplaceBox 未收缩");
         }
 
         [Fact]

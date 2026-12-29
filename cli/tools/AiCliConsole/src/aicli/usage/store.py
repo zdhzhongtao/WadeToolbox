@@ -12,6 +12,7 @@ from typing import Any, Mapping
 
 from ..paths import AppPaths
 from ..specs import USAGE_TOOLS
+from ..writer import iter_key_switch_history
 from . import UsageEvent, resolve_project
 from .claude_logs import parse_claude_file
 from .codex_logs import parse_codex_file
@@ -34,6 +35,8 @@ CREATE TABLE IF NOT EXISTS usage_events (
     cache_read_tokens INTEGER NOT NULL,
     cache_write_tokens INTEGER NOT NULL,
     source_file TEXT NOT NULL,
+    key_fingerprint TEXT NOT NULL DEFAULT '',
+    profile_id TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (tool, session_id, event_id)
 );
 
@@ -66,6 +69,7 @@ class SyncStats:
     files_removed: int = 0
     events_seen: int = 0
     unrecognized_lines_total: int = 0
+    attributed_events: int = 0
     errors: list[str] | None = None
 
 
@@ -122,6 +126,11 @@ class UsageStore:
         for col in ("head_hash", "tail_hash"):
             if col not in cols:
                 self.conn.execute(f"ALTER TABLE file_state ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+        ev_cols = {str(r["name"]) for r in self.conn.execute("PRAGMA table_info(usage_events)")}
+        for col in ("key_fingerprint", "profile_id"):
+            if col not in ev_cols:
+                self.conn.execute(f"ALTER TABLE usage_events ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_usage_key_fingerprint ON usage_events(key_fingerprint)")
 
     def close(self) -> None:
         self.conn.close()
@@ -295,6 +304,8 @@ class UsageStore:
 
         # Keep cached project labels in sync with the current `[projects]` prefix mapping
         self.recompute_projects(project_prefixes)
+        # Attribute usage events to key switches from history.jsonl (left-closed, right-open intervals)
+        stats.attributed_events = self.backfill_key_attribution(paths)
 
         # Compute total unrecognized lines across tracked files for requested tools
         placeholders = ",".join("?" for _ in tools)
@@ -304,6 +315,55 @@ class UsageStore:
         ).fetchone()
         stats.unrecognized_lines_total = int(row["total"]) if row else 0
         return stats
+
+    def backfill_key_attribution(self, paths: AppPaths) -> int:
+        """Fill usage_events.key_fingerprint / profile_id from history.jsonl switch intervals.
+
+        Intervals per tool are [switch_i.ts_utc, switch_{i+1}.ts_utc) with the last switch open-ended.
+        Timestamps are compared via julianday() so 'Z' UTC strings and timezone offsets never mix.
+        """
+        events = iter_key_switch_history(paths)
+        if not events:
+            return 0
+        by_tool: dict[str, list[dict[str, Any]]] = {}
+        for ev in events:
+            by_tool.setdefault(ev["tool"], []).append(ev)
+        updated_total = 0
+        for tool, items in by_tool.items():
+            items.sort(key=lambda e: e["ts_utc"])
+            for i, item in enumerate(items):
+                start_iso = item["ts_utc"]
+                end_iso = items[i + 1]["ts_utc"] if i + 1 < len(items) else None
+                fp = item["key_fingerprint"]
+                pid = item["profile_id"] or ""
+                if end_iso is not None:
+                    cur = self.conn.execute(
+                        """
+                        UPDATE usage_events
+                        SET key_fingerprint = ?, profile_id = ?
+                        WHERE tool = ?
+                          AND julianday(ts_utc) >= julianday(?)
+                          AND julianday(ts_utc) < julianday(?)
+                          AND (key_fingerprint != ? OR profile_id != ?)
+                        """,
+                        (fp, pid, tool, start_iso, end_iso, fp, pid),
+                    )
+                else:
+                    cur = self.conn.execute(
+                        """
+                        UPDATE usage_events
+                        SET key_fingerprint = ?, profile_id = ?
+                        WHERE tool = ?
+                          AND julianday(ts_utc) >= julianday(?)
+                          AND (key_fingerprint != ? OR profile_id != ?)
+                        """,
+                        (fp, pid, tool, start_iso, fp, pid),
+                    )
+                if cur.rowcount and cur.rowcount > 0:
+                    updated_total += int(cur.rowcount)
+        if updated_total:
+            self.conn.commit()
+        return updated_total
 
     def recompute_projects(self, project_prefixes: Mapping[str, str] | None = None) -> int:
         """Recompute cached `project` labels after the `[projects]` mapping changes."""

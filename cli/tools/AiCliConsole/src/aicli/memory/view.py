@@ -21,10 +21,13 @@ def build_memory_view(
     status: str | None = None,
     cwd: str | None = None,
     mem_id: str | None = None,
+    sort: str = "updated_desc",
     limit: int = 50,
 ) -> dict[str, Any]:
     """Build JSON view state for `webui/views/memory.js` using a single read-only DB connection."""
     q = (query or "").strip()
+    if sort not in ("updated_desc", "updated_asc", "title", "scope"):
+        sort = "updated_desc"
     effective_status = status if status else ("active" if q else "all")
     norm_kind = normalize_kind(kind) if kind else None
     norm_status = "all" if effective_status == "all" else normalize_status(effective_status)
@@ -83,6 +86,7 @@ def build_memory_view(
                 "kind": kind or "",
                 "status": effective_status,
                 "cwd": cwd or "",
+                "sort": sort,
                 "limit": limit,
             },
             "highlight_terms": [],
@@ -129,6 +133,15 @@ def build_memory_view(
             terms = []
             mode = "list"
 
+        if sort == "title":
+            items.sort(key=lambda it: (str(it.get("title") or "").lower(), str(it.get("updated") or "")))
+        elif sort == "scope":
+            items.sort(key=lambda it: (str(it.get("scope") or ""), str(it.get("title") or "").lower()))
+        elif sort == "updated_asc":
+            items.sort(key=lambda it: str(it.get("updated") or ""))
+        else:
+            items.sort(key=lambda it: str(it.get("updated") or ""), reverse=True)
+
         dup_candidates = db.list_items(allowed_scopes=allowed_scopes, status="all", limit=300)
         duplicate_pairs = compute_duplicate_pairs(dup_candidates, threshold=0.70)
     finally:
@@ -153,6 +166,7 @@ def build_memory_view(
             "kind": kind or "",
             "status": effective_status,
             "cwd": cwd or "",
+            "sort": sort,
             "limit": limit,
         },
         "highlight_terms": terms,

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     编译 Markdown 阅读器（MdViewer）的两个发布版本，产物放到 dist\。
 
@@ -60,7 +60,7 @@ $common = @(
 function Build-Variant {
     param([string]$Kind)
 
-    $stage = Join-Path $env:TEMP "mdviewer-pub-$Kind-$(Get-Date -Format 'HHmmss')"
+    $stage = Join-Path $env:TEMP ("mdviewer-pub-$Kind-" + (Get-Date -Format 'HHmmss') + "-$PID-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
     if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 
     try {

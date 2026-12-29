@@ -15,6 +15,7 @@ from typing import Any, Callable, Iterable
 
 from .format import mask_diff, redact_text
 from .paths import AppPaths
+from .secrets import strip_secret_transport_prefix
 from .specs.base import WritePlan
 
 MAX_BACKUPS_PER_TOOL = 20
@@ -90,6 +91,118 @@ def _replace_with_retry(src: Path, dst: Path, *, attempts: int = 3, delay: float
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def to_utc_iso_z(raw: Any) -> str:
+    """Normalize an ISO timestamp (Z, +08:00, or naive local) to canonical UTC 'YYYY-MM-DDTHH:MM:SS.mmmZ'."""
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(s)
+    except ValueError:
+        return ""
+    if dt.tzinfo is None:
+        dt = dt.astimezone()
+    return dt.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _key_fingerprint_of(value: Any) -> str:
+    if not value:
+        return ""
+    cleaned = strip_secret_transport_prefix(str(value)).strip()
+    if not cleaned:
+        return ""
+    return hashlib.sha256(cleaned.encode("utf-8")).hexdigest()[:12]
+
+
+def _derive_history_key_meta(paths: AppPaths, tool: str, target_path: Path) -> dict[str, str]:
+    """Best-effort extraction of key_fingerprint / profile_id / provider / model from written config."""
+    meta = {"key_fingerprint": "", "profile_id": "", "provider": "", "model": ""}
+    try:
+        from .providers import load_catalog
+        from .secrets import SecretStore
+        from .specs import extract_probe_target
+
+        providers, _presets = load_catalog(paths.config_path)
+        store = SecretStore(paths.secrets_path)
+        probe = extract_probe_target(tool, target_path, providers, store)
+        raw_key = str(probe.get("api_key") or "").strip()
+        meta["key_fingerprint"] = _key_fingerprint_of(raw_key)
+        prov_obj = probe.get("provider")
+        meta["provider"] = str(getattr(prov_obj, "id", "") or "")
+        meta["model"] = str(probe.get("model") or "").strip()
+        if meta["key_fingerprint"] and paths.keys_path.exists():
+            # Match a profile for profile_id (prefer same tool with identical secret)
+            reg = json.loads(paths.keys_path.read_text(encoding="utf-8-sig"))
+            profiles = reg.get("profiles") if isinstance(reg, dict) else []
+            same_tool_hit = ""
+            any_hit = ""
+            for p in profiles or []:
+                if not isinstance(p, dict):
+                    continue
+                sname = str(p.get("secret_name") or f"key:{p.get('id')}")
+                try:
+                    sval = store.get(sname) or ""
+                except Exception:
+                    sval = ""
+                if _key_fingerprint_of(sval) != meta["key_fingerprint"]:
+                    continue
+                if not any_hit:
+                    any_hit = str(p.get("id") or "")
+                if str(p.get("tool") or "") == tool and not same_tool_hit:
+                    same_tool_hit = str(p.get("id") or "")
+            meta["profile_id"] = same_tool_hit or any_hit
+    except Exception:
+        pass
+    return meta
+
+
+def iter_key_switch_history(paths: AppPaths) -> list[dict[str, Any]]:
+    """Read history.jsonl and return normalized key-switch events sorted by tool & ts_utc (never contains secrets)."""
+    out: list[dict[str, Any]] = []
+    if not paths.history_log_path.exists():
+        return out
+    try:
+        text = paths.history_log_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return out
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+        except Exception:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        fp = str(obj.get("key_fingerprint") or "").strip()
+        tool = str(obj.get("tool") or "").strip()
+        if not fp or not tool:
+            continue
+        ts_utc = to_utc_iso_z(obj.get("ts") or obj.get("ts_utc") or obj.get("time"))
+        if not ts_utc:
+            continue
+        out.append(
+            {
+                "ts_utc": ts_utc,
+                "tool": tool,
+                "key_fingerprint": fp,
+                "profile_id": str(obj.get("profile_id") or ""),
+                "provider": str(obj.get("provider") or ""),
+                "model": str(obj.get("model") or ""),
+                "action": str(obj.get("source_action") or obj.get("action") or ""),
+            }
+        )
+    out.sort(key=lambda e: (e["tool"], e["ts_utc"]))
+    return out
 
 
 def _timestamp_id() -> str:
@@ -309,6 +422,7 @@ def apply_write_plan(
     force: bool = False,
     override_write_bytes: bytes | None = None,
     extra_verify_fn: Callable[[bytes], list[str]] | None = None,
+    history_action: str | None = None,
 ) -> WriteResult:
     """Preview or apply a `WritePlan` with full backup/atomic-write/verify/rollback guarantees."""
     target = plan.config_path
@@ -443,6 +557,8 @@ def apply_write_plan(
         )
 
     # Step 7: record state + masked history (write already succeeded; bookkeeping errors are surfaced)
+    key_meta = _derive_history_key_meta(paths, plan.tool, target)
+    extra_secrets_for_log = list(plan.extra_secrets)
     post_errors = _record_post_write(
         paths,
         plan.tool,
@@ -450,15 +566,22 @@ def apply_write_plan(
         rb,
         {
             "time": _now_iso(),
+            "ts": _utc_now_iso(),
             "action": "use",
+            "source_action": history_action or "use",
             "tool": plan.tool,
             "preset": plan.preset_name,
+            "key_fingerprint": key_meta["key_fingerprint"],
+            "profile_id": key_meta["profile_id"],
+            "provider": key_meta["provider"],
+            "model": key_meta["model"],
+            "config_path": str(target),
             "old": plan.old_summary,
             "new": plan.new_summary,
             "secret_status": plan.secret_status,
             "backup_id": backup_id,
         },
-        plan.extra_secrets,
+        extra_secrets_for_log,
     )
     message = f"已切换 {plan.tool} → {plan.preset_name}（备份编号: {backup_id or '首次创建'}）"
     if post_errors:
@@ -646,6 +769,7 @@ def restore_backup(
             ),
         )
 
+    key_meta = _derive_history_key_meta(paths, tool, target)
     post_errors = _record_post_write(
         paths,
         tool,
@@ -653,8 +777,15 @@ def restore_backup(
         rb_bytes,
         {
             "time": _now_iso(),
+            "ts": _utc_now_iso(),
             "action": "restore",
+            "source_action": "restore",
             "tool": tool,
+            "key_fingerprint": key_meta["key_fingerprint"],
+            "profile_id": key_meta["profile_id"],
+            "provider": key_meta["provider"],
+            "model": key_meta["model"],
+            "config_path": str(target),
             "backup_id": chosen.backup_id,
             "pre_restore_backup_id": pre_backup_id,
         },

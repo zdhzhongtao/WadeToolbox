@@ -424,8 +424,12 @@ namespace MdViewer.Core
                     }
                 }
 
+                // 属性名本身可能夹带 HTML 实体（如 &#104;ref、o&#110;click），先还原再判属性类型
+                string nameText = DecodeNameToken(attrSpan);
+                attrSpan = nameText.AsSpan();
+
                 // 1) 事件属性 on* / srcdoc / srcset 一律剥掉
-                if ((attrLen >= 3 && attrSpan.StartsWith("on", StringComparison.OrdinalIgnoreCase) && IsAsciiLetters(attrSpan.Slice(2)))
+                if ((attrSpan.Length >= 3 && attrSpan.StartsWith("on", StringComparison.OrdinalIgnoreCase) && IsAsciiLetters(attrSpan.Slice(2)))
                     || attrSpan.Equals("srcdoc", StringComparison.OrdinalIgnoreCase)
                     || attrSpan.Equals("srcset", StringComparison.OrdinalIgnoreCase))
                 {
@@ -437,14 +441,20 @@ namespace MdViewer.Core
                 {
                     if (attrSpan.Equals("attributeName", StringComparison.OrdinalIgnoreCase))
                     {
-                        ReadOnlySpan<char> targetAttr = input.AsSpan(valStart, valLen).Trim();
-                        if (IsUrlAttrName(targetAttr) || targetAttr.StartsWith("on", StringComparison.OrdinalIgnoreCase))
+                        string targetAttr = DecodeNameToken(input.AsSpan(valStart, valLen));
+                        if (IsUrlAttrName(targetAttr.AsSpan())
+                            || targetAttr.StartsWith("on", StringComparison.OrdinalIgnoreCase))
                             continue;
                     }
                     else if ((attrSpan.Equals("to", StringComparison.OrdinalIgnoreCase)
                               || attrSpan.Equals("from", StringComparison.OrdinalIgnoreCase)
-                              || attrSpan.Equals("values", StringComparison.OrdinalIgnoreCase))
+                              || attrSpan.Equals("by", StringComparison.OrdinalIgnoreCase))
                              && IsDangerousUrlSpan(input.AsSpan(valStart, valLen)))
+                    {
+                        continue;
+                    }
+                    else if (attrSpan.Equals("values", StringComparison.OrdinalIgnoreCase)
+                             && IsDangerousSvgValues(input.AsSpan(valStart, valLen)))
                     {
                         continue;
                     }
@@ -455,12 +465,12 @@ namespace MdViewer.Core
                 {
                     if (IsDangerousUrlSpan(input.AsSpan(valStart, valLen)))
                     {
-                        output.Append(' ').Append(input, attrStart, attrLen).Append("=\"#\"");
+                        output.Append(' ').Append(nameText).Append("=\"#\"");
                     }
                     else
                     {
                         char q = quoteChar != '\0' ? quoteChar : '"';
-                        output.Append(' ').Append(input, attrStart, attrLen).Append('=').Append(q)
+                        output.Append(' ').Append(nameText).Append('=').Append(q)
                               .Append(input, valStart, valLen).Append(q);
                     }
                     continue;
@@ -478,7 +488,7 @@ namespace MdViewer.Core
                 }
 
                 // 5) 其余普通属性原样保留（零子串分配直接切片写入）
-                output.Append(' ').Append(input, attrStart, attrLen);
+                output.Append(' ').Append(nameText);
                 if (hasValue)
                 {
                     char q = quoteChar != '\0' ? quoteChar : '"';
@@ -570,38 +580,7 @@ namespace MdViewer.Core
             }
 
             // 含 '&'：还原数字实体（含无分号写法）与标准实体，再掐掉空白与不可见字符
-            string raw = NumericEntity.Replace(value.ToString(), match =>
-            {
-                try
-                {
-                    int code = match.Groups[1].Success
-                        ? Convert.ToInt32(match.Groups[1].Value, 16)
-                        : Convert.ToInt32(match.Groups[2].Value, 10);
-                    if (code > 0 && code <= 0x10FFFF && (code < 0xD800 || code > 0xDFFF))
-                        return char.ConvertFromUtf32(code);
-                }
-                catch (Exception) { }
-                return string.Empty;
-            });
-            raw = System.Net.WebUtility.HtmlDecode(raw);
-            raw = Html5Punctuation.Replace(raw, match =>
-            {
-                switch (match.Groups[1].Value.ToLowerInvariant())
-                {
-                    case "colon": return ":";
-                    case "tab": return "\t";
-                    case "newline": return "\n";
-                    case "sol": return "/";
-                    case "bsol": return "\\";
-                    case "semi": return ";";
-                    case "comma": return ",";
-                    case "period": return ".";
-                    case "excl": return "!";
-                    case "quest": return "?";
-                    case "num": return "#";
-                    default: return match.Value;
-                }
-            });
+            string raw = DecodeEntitiesForCheck(value);
             var sb = new StringBuilder(raw.Length);
             for (int i = 0; i < raw.Length; i++)
             {
@@ -614,6 +593,73 @@ namespace MdViewer.Core
             for (int i = 0; i < DangerousSchemes.Length; i++)
             {
                 if (text.StartsWith(DangerousSchemes[i], StringComparison.Ordinal)) return true;
+            }
+            return false;
+        }
+
+        private static string DecodeEntitiesForCheck(ReadOnlySpan<char> value)
+        {
+            string text = value.ToString();
+            if (text.IndexOf('&') >= 0)
+            {
+                string replaced = NumericEntity.Replace(text, match =>
+                {
+                    try
+                    {
+                        int code = match.Groups[1].Success
+                            ? Convert.ToInt32(match.Groups[1].Value, 16)
+                            : Convert.ToInt32(match.Groups[2].Value, 10);
+                        if (code > 0 && code <= 0x10FFFF && (code < 0xD800 || code > 0xDFFF))
+                            return char.ConvertFromUtf32(code);
+                    }
+                    catch (Exception) { }
+                    return string.Empty;
+                });
+                replaced = System.Net.WebUtility.HtmlDecode(replaced);
+                text = Html5Punctuation.Replace(replaced, match =>
+                {
+                    switch (match.Groups[1].Value.ToLowerInvariant())
+                    {
+                        case "colon": return ":";
+                        case "tab": return "\t";
+                        case "newline": return "\n";
+                        case "sol": return "/";
+                        case "bsol": return "\\";
+                        case "semi": return ";";
+                        case "comma": return ",";
+                        case "period": return ".";
+                        case "excl": return "!";
+                        case "quest": return "?";
+                        case "num": return "#";
+                        default: return match.Value;
+                    }
+                });
+            }
+            return text;
+        }
+
+        private static string DecodeNameToken(ReadOnlySpan<char> raw)
+        {
+            string decoded = DecodeEntitiesForCheck(raw);
+            var sb = new StringBuilder(decoded.Length);
+            for (int i = 0; i < decoded.Length; i++)
+            {
+                char ch = decoded[i];
+                if (ch <= 0x20 || ch == 0x7F || ch == '\u200B' || ch == '\uFEFF') continue;
+                sb.Append(ch);
+            }
+            return sb.ToString();
+        }
+
+        private static bool IsDangerousSvgValues(ReadOnlySpan<char> values)
+        {
+            if (values.IsEmpty) return false;
+            // 先整体还原实体（含 &#59; / &semi; 分隔符），再按 ; 分段逐段判协议
+            string decoded = DecodeEntitiesForCheck(values);
+            string[] segments = decoded.Split(';');
+            for (int i = 0; i < segments.Length; i++)
+            {
+                if (IsDangerousUrlSpan(segments[i].AsSpan())) return true;
             }
             return false;
         }

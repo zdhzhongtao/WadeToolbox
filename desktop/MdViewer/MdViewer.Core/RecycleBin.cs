@@ -200,13 +200,16 @@ namespace MdViewer.Core
                 return false;
             }
 
+            if (!CanMoveToRecycleBinOnVolume(full, out error))
+                return false;
+
             var op = new SHFILEOPSTRUCTW
             {
                 hwnd = IntPtr.Zero,
                 wFunc = FO_DELETE,
                 pFrom = full + "\0\0",
                 pTo = null,
-                fFlags = (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI),
+                fFlags = (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT),
                 fAnyOperationsAborted = false,
                 hNameMappings = IntPtr.Zero,
                 lpszProgressTitle = null
@@ -224,6 +227,77 @@ namespace MdViewer.Core
             return true;
         }
 
+        /// <summary>
+        /// 判定目标所在卷是否支持回收站：网络共享/UNC、U盘等可移动介质不支持时拒绝删除，
+        /// 绝不退回永久删除。纯卷策略判断单独抽出便于单测覆盖。
+        /// </summary>
+        public static bool CheckVolumeRecyclePolicy(DriveType driveType, bool isUnc, out string error)
+        {
+            error = null;
+            if (isUnc)
+            {
+                error = "网络共享（UNC）位置不支持可靠的回收站还原，已拒绝删除（未做任何删除操作）。";
+                return false;
+            }
+            if (driveType == DriveType.Network)
+            {
+                error = "网络映射盘不支持回收站，为避免永久丢失文件已拒绝删除（未做任何删除操作）。";
+                return false;
+            }
+            if (driveType != DriveType.Fixed)
+            {
+                error = "U盘、移动硬盘或光盘等可移动介质通常不支持回收站，为避免永久丢失文件已拒绝删除（未做任何删除操作）。";
+                return false;
+            }
+            return true;
+        }
+
+        private static bool CanMoveToRecycleBinOnVolume(string fullPath, out string error)
+        {
+            error = null;
+            bool unc = fullPath.StartsWith("\\\\", StringComparison.Ordinal)
+                       || fullPath.StartsWith("//", StringComparison.Ordinal);
+            if (unc) return CheckVolumeRecyclePolicy(DriveType.Network, true, out error);
+
+            string root;
+            DriveType driveType;
+            try
+            {
+                root = Path.GetPathRoot(fullPath);
+                if (string.IsNullOrWhiteSpace(root))
+                {
+                    error = "无法确定目标所在磁盘分区，已拒绝删除。";
+                    return false;
+                }
+                driveType = new DriveInfo(root).DriveType;
+            }
+            catch (Exception ex)
+            {
+                error = "无法确认目标磁盘是否支持回收站，已拒绝删除：" + ex.Message;
+                return false;
+            }
+
+            if (!CheckVolumeRecyclePolicy(driveType, false, out error)) return false;
+
+            // 进一步查询该固定卷的回收站状态；查询失败同样拒绝删除（失败关闭）。
+            try
+            {
+                var info = new SHQUERYRBINFO { cbSize = (uint)Marshal.SizeOf<SHQUERYRBINFO>() };
+                int hr = SHQueryRecycleBinW(root, ref info);
+                if (hr != 0)
+                {
+                    error = "系统回收站当前不可用（错误码：" + hr + "），已拒绝删除以避免永久丢失文件。";
+                    return false;
+                }
+            }
+            catch (Exception ex)
+            {
+                error = "查询回收站状态失败，已拒绝删除：" + ex.Message;
+                return false;
+            }
+            return true;
+        }
+
         private static string NormalizeDir(string path)
         {
             if (string.IsNullOrEmpty(path)) return string.Empty;
@@ -235,7 +309,17 @@ namespace MdViewer.Core
         private const ushort FOF_SILENT = 0x0004;
         private const ushort FOF_NOCONFIRMATION = 0x0010;
         private const ushort FOF_ALLOWUNDO = 0x0040;
-        private const ushort FOF_NOERRORUI = 0x0400;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SHQUERYRBINFO
+        {
+            public uint cbSize;
+            public long i64Size;
+            public long i64NumItems;
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        private static extern int SHQueryRecycleBinW(string pszRootPath, ref SHQUERYRBINFO pSHQueryRBInfo);
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct SHFILEOPSTRUCTW

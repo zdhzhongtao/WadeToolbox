@@ -56,6 +56,9 @@ $AppTitle     = 'Markdown 阅读器'
 $ProgId       = 'MdViewer.md'
 $Extensions   = @('.md', '.markdown', '.mdown')
 $ContentType  = 'text/markdown'
+$EpubProgId   = 'MdViewer.epub'
+$EpubExtension = '.epub'
+$EpubContentType = 'application/epub+zip'
 $InstallDir   = Join-Path $env:LOCALAPPDATA "Programs\$AppName"
 $TargetExe    = Join-Path $InstallDir "$AppName.exe"
 $StartMenuDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
@@ -137,12 +140,47 @@ if ($Uninstall) {
         Remove-Item "HKCU:\Software\Classes\$ProgId" -Recurse -Force
         Write-Step "已删除 ProgId：$ProgId"
     }
+    if (Test-Path "HKCU:\Software\Classes\$EpubProgId") {
+        Remove-Item "HKCU:\Software\Classes\$EpubProgId" -Recurse -Force
+        Write-Step "已删除 ProgId：$EpubProgId"
+    }
+
+    # .epub 卸载清理（与下面 .md 同一套备份还原逻辑）
+    function Read-BackupHashtable([string]$Path) {
+        $map = @{}
+        if (-not (Test-Path $Path)) { return $map }
+        try {
+            $obj = Get-Content $Path -Raw | ConvertFrom-Json
+            if ($obj) {
+                foreach ($prop in $obj.PSObject.Properties) { $map[$prop.Name] = $prop.Value }
+            }
+        } catch { }
+        return $map
+    }
+
+    $epubKey = "HKCU:\Software\Classes\$EpubExtension"
+    if (Test-Path $epubKey) {
+        $epubRestore = Read-BackupHashtable $BackupPath
+        if ((Get-DefaultValue $epubKey) -eq $EpubProgId) {
+            $original = if ($epubRestore.ContainsKey($EpubExtension)) { $epubRestore[$EpubExtension] } else { '' }
+            $regKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Software\Classes\$EpubExtension", $true)
+            if ($regKey) {
+                try {
+                    if ([string]::IsNullOrEmpty($original)) { $regKey.DeleteValue('', $false) }
+                    else { $regKey.SetValue('', $original) }
+                } catch { }
+                $regKey.Dispose()
+            }
+            Write-Step "已解除 .epub 的默认关联"
+        }
+        $epubCt = (Get-ItemProperty -Path $epubKey -Name 'Content Type' -ErrorAction SilentlyContinue).'Content Type'
+        if ($epubCt -eq $EpubContentType) { Remove-ItemProperty -Path $epubKey -Name 'Content Type' -ErrorAction SilentlyContinue }
+        $epubOpenWith = Join-Path $epubKey 'OpenWithProgids'
+        if (Test-Path $epubOpenWith) { Remove-ItemProperty -Path $epubOpenWith -Name $EpubProgId -ErrorAction SilentlyContinue }
+    }
 
     # 先照着备份把我们顶掉过的默认关联还原回去
-    $restore = @{}
-    if (Test-Path $BackupPath) {
-        try { $restore = Get-Content $BackupPath -Raw | ConvertFrom-Json -AsHashtable } catch { $restore = @{} }
-    }
+    $restore = Read-BackupHashtable $BackupPath
 
     foreach ($ext in $Extensions) {
         $key = "HKCU:\Software\Classes\$ext"
@@ -221,7 +259,7 @@ else {
         $chosen = if ($hasDesktop) { 'local' } else { 'portable' }
     }
 
-    $stage = Join-Path $env:TEMP "mdviewer-publish-$(Get-Date -Format 'HHmmss')"
+    $stage = Join-Path $env:TEMP ("mdviewer-publish-" + (Get-Date -Format 'HHmmss') + "-$PID-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
     $common = @(
         'publish', $project, '-c', 'Release', '-r', 'win-x64',
         '-p:PublishSingleFile=true',
@@ -320,6 +358,19 @@ Set-ItemProperty -Path "$progKey\Application" -Name 'ApplicationName' -Value $Ap
 Set-ItemProperty -Path "$progKey\Application" -Name 'ApplicationIcon' -Value "$TargetExe,0"
 Write-Ok "已登记 ProgId：$ProgId"
 
+# 4b. EPUB ProgId（与 Inno 安装包的 MdViewer.epub 保持一致）
+$epubProgKey = "HKCU:\Software\Classes\$EpubProgId"
+New-Item -Path $epubProgKey -Force | Out-Null
+Set-ItemProperty -Path $epubProgKey -Name '(default)' -Value 'EPUB 电子书'
+New-Item -Path "$epubProgKey\DefaultIcon" -Force | Out-Null
+Set-ItemProperty -Path "$epubProgKey\DefaultIcon" -Name '(default)' -Value "$TargetExe,0"
+New-Item -Path "$epubProgKey\shell\open\command" -Force | Out-Null
+Set-ItemProperty -Path "$epubProgKey\shell\open\command" -Name '(default)' -Value "`"$TargetExe`" `"%1`""
+New-Item -Path "$epubProgKey\Application" -Force | Out-Null
+Set-ItemProperty -Path "$epubProgKey\Application" -Name 'ApplicationName' -Value $AppTitle
+Set-ItemProperty -Path "$epubProgKey\Application" -Name 'ApplicationIcon' -Value "$TargetExe,0"
+Write-Ok "已登记 ProgId：$EpubProgId"
+
 # 5. 扩展名关联
 $claimed = @()
 $takenOver = @()
@@ -329,8 +380,10 @@ $backup = @{}
 # 合并上一次安装留下的备份：重装时不能把别的扩展名的原始关联冲掉。
 if (Test-Path $BackupPath) {
     try {
-        $existingBackup = Get-Content $BackupPath -Raw | ConvertFrom-Json -AsHashtable
-        foreach ($key in $existingBackup.Keys) { $backup[$key] = $existingBackup[$key] }
+        $existingObj = Get-Content $BackupPath -Raw | ConvertFrom-Json
+        if ($existingObj) {
+            foreach ($prop in $existingObj.PSObject.Properties) { $backup[$prop.Name] = $prop.Value }
+        }
     }
     catch {
         Write-Warn2 "旧关联备份读不出来，继续安装；本次备份会覆盖它：$BackupPath"
@@ -382,6 +435,39 @@ foreach ($ext in $Extensions) {
     elseif (Test-Path $menuKey) {
         Remove-Item $menuKey -Recurse -Force
     }
+}
+
+# 5b. .epub 扩展名关联
+$epubExtKey = "HKCU:\Software\Classes\$EpubExtension"
+$epubExisting = Get-DefaultValue $epubExtKey
+if (-not (Test-Path $epubExtKey)) { New-Item -Path $epubExtKey -Force | Out-Null }
+$epubCanTakeOver = [string]::IsNullOrEmpty($epubExisting) -or $epubExisting -eq $EpubProgId -or (-not $KeepExisting)
+if ($epubCanTakeOver) {
+    if (-not [string]::IsNullOrEmpty($epubExisting) -and $epubExisting -ne $EpubProgId) {
+        $backup[$EpubExtension] = $epubExisting
+        $takenOver += "$EpubExtension（原来是 $epubExisting）"
+    }
+    Set-ItemProperty -Path $epubExtKey -Name '(default)' -Value $EpubProgId
+    Set-ItemProperty -Path $epubExtKey -Name 'Content Type' -Value $EpubContentType
+    $claimed += $EpubExtension
+} else {
+    $keptByOthers += "$EpubExtension → $epubExisting"
+}
+$epubOpenWithKey = Join-Path $epubExtKey 'OpenWithProgids'
+if (-not (Test-Path $epubOpenWithKey)) { New-Item -Path $epubOpenWithKey -Force | Out-Null }
+New-ItemProperty -Path $epubOpenWithKey -Name $EpubProgId -Value '' -PropertyType String -Force | Out-Null
+
+# 没接管 .epub 默认值时，同样补一个右键菜单项
+$epubMenuKey = Join-Path $epubExtKey 'shell\OpenWithMdViewer'
+if ($epubExisting -ne $EpubProgId -and -not $epubCanTakeOver) {
+    New-Item -Path $epubMenuKey -Force | Out-Null
+    Set-ItemProperty -Path $epubMenuKey -Name '(default)' -Value "用$AppTitle 打开"
+    Set-ItemProperty -Path $epubMenuKey -Name 'Icon' -Value "$TargetExe,0"
+    New-Item -Path "$epubMenuKey\command" -Force | Out-Null
+    Set-ItemProperty -Path "$epubMenuKey\command" -Name '(default)' -Value "`"$TargetExe`" `"%1`""
+}
+elseif (Test-Path $epubMenuKey) {
+    Remove-Item $epubMenuKey -Recurse -Force
 }
 
 if ($backup.Count -gt 0) {

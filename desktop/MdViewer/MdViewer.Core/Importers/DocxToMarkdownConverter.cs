@@ -35,13 +35,12 @@ namespace MdViewer.Core.Importers
                     if (docEntry == null)
                         return ImportResult.Fail(path, result.EngineName, "无效的 Word 文档：缺少 word/document.xml。");
 
-                    var rels = LoadRelationships(zip.GetEntry("word/_rels/document.xml.rels"));
-                    var styles = LoadHeadingStyles(zip.GetEntry("word/styles.xml"));
-                    var numbering = LoadNumbering(zip.GetEntry("word/numbering.xml"));
+                    var budget = new XmlSizeBudget();
+                    var rels = LoadRelationships(zip.GetEntry("word/_rels/document.xml.rels"), budget);
+                    var styles = LoadHeadingStyles(zip.GetEntry("word/styles.xml"), budget);
+                    var numbering = LoadNumbering(zip.GetEntry("word/numbering.xml"), budget);
 
-                    XDocument doc;
-                    using (var s = docEntry.Open())
-                        doc = XDocument.Load(s);
+                    XDocument doc = XmlStreamHelper.LoadSafe(docEntry, budget: budget);
 
                     var body = doc.Root?.Element(W + "body");
                     if (body == null)
@@ -83,6 +82,10 @@ namespace MdViewer.Core.Importers
                     return result;
                 }
             }
+            catch (FriendlyException ex)
+            {
+                return ImportResult.Fail(path, result.EngineName, ex.Message);
+            }
             catch (InvalidDataException)
             {
                 return ImportResult.Fail(path, result.EngineName, "无法解析 .docx 压缩包（文件可能损坏或并非标准 OOXML 格式）。");
@@ -93,15 +96,14 @@ namespace MdViewer.Core.Importers
             }
         }
 
-        private static Dictionary<string, string> LoadRelationships(ZipArchiveEntry entry)
+        private static Dictionary<string, string> LoadRelationships(ZipArchiveEntry entry, XmlSizeBudget budget)
         {
             var map = new Dictionary<string, string>(StringComparer.Ordinal);
             if (entry == null) return map;
             try
             {
-                using (var s = entry.Open())
                 {
-                    var doc = XDocument.Load(s);
+                    var doc = XmlStreamHelper.LoadSafe(entry, budget: budget);
                     foreach (var rel in doc.Descendants(RelNs + "Relationship"))
                     {
                         string id = (string)rel.Attribute("Id");
@@ -111,19 +113,19 @@ namespace MdViewer.Core.Importers
                     }
                 }
             }
+            catch (FriendlyException) { throw; }
             catch (Exception) { }
             return map;
         }
 
-        private static Dictionary<string, int> LoadHeadingStyles(ZipArchiveEntry entry)
+        private static Dictionary<string, int> LoadHeadingStyles(ZipArchiveEntry entry, XmlSizeBudget budget)
         {
             var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             if (entry == null) return map;
             try
             {
-                using (var s = entry.Open())
                 {
-                    var doc = XDocument.Load(s);
+                    var doc = XmlStreamHelper.LoadSafe(entry, budget: budget);
                     foreach (var style in doc.Descendants(W + "style"))
                     {
                         string styleId = (string)style.Attribute(W + "styleId");
@@ -142,6 +144,7 @@ namespace MdViewer.Core.Importers
                     }
                 }
             }
+            catch (FriendlyException) { throw; }
             catch (Exception) { }
             return map;
         }
@@ -164,16 +167,15 @@ namespace MdViewer.Core.Importers
             return 0;
         }
 
-        private static Dictionary<string, Dictionary<int, bool>> LoadNumbering(ZipArchiveEntry entry)
+        private static Dictionary<string, Dictionary<int, bool>> LoadNumbering(ZipArchiveEntry entry, XmlSizeBudget budget)
         {
             // numId -> (ilvl -> isOrdered)
             var result = new Dictionary<string, Dictionary<int, bool>>(StringComparer.Ordinal);
             if (entry == null) return result;
             try
             {
-                using (var s = entry.Open())
                 {
-                    var doc = XDocument.Load(s);
+                    var doc = XmlStreamHelper.LoadSafe(entry, budget: budget);
                     var abstractMap = new Dictionary<string, Dictionary<int, bool>>(StringComparer.Ordinal);
                     foreach (var abs in doc.Descendants(W + "abstractNum"))
                     {
@@ -203,6 +205,7 @@ namespace MdViewer.Core.Importers
                     }
                 }
             }
+            catch (FriendlyException) { throw; }
             catch (Exception) { }
             return result;
         }

@@ -784,20 +784,21 @@ namespace MdViewer
                 string relative = uri.Substring(prefix.Length);
                 int cut = relative.IndexOfAny(new[] { '?', '#' });
                 if (cut >= 0) relative = relative.Substring(0, cut);
-                relative = Uri.UnescapeDataString(relative);
+                e.Cancel = true;
                 if (relative.Length == 0)
                 {
-                    e.Cancel = true;   // 只有锚点，页面内已经跳完了
-                    return;
+                    return;   // 只有锚点，页面内已经跳完了
                 }
 
                 string dir = Path.GetDirectoryName(_currentPath) ?? App.DataDir;
-                string target = null;
-                try { target = Path.GetFullPath(Path.Combine(dir, relative.Replace('/', '\\'))); }
-                catch (Exception ex) { Log.Error("解析链接失败：" + uri, ex); }
+                if (!SafeLocalPath.TryResolveUnderRoot(relative, dir, out string target))
+                {
+                    StatusRight.Text = "已拦截越界或不安全的链接：" + relative;
+                    Log.Info("拦截越界链接导航：" + uri);
+                    return;
+                }
 
-                e.Cancel = true;
-                if (target != null && File.Exists(target))
+                if (File.Exists(target))
                 {
                     if (IsReadableDocument(target)) OpenFile(target, true);
                     else OpenLinkedFile(target);
@@ -831,17 +832,19 @@ namespace MdViewer
                 string relative = uri.Substring(prefix.Length);
                 int cut = relative.IndexOfAny(new[] { '?', '#' });
                 if (cut >= 0) relative = relative.Substring(0, cut);
-                relative = Uri.UnescapeDataString(relative);
-                if (relative.Length == 0) return;
+                if (string.IsNullOrEmpty(relative)) return;
 
                 string dir = string.IsNullOrEmpty(_currentPath)
                     ? App.DataDir
                     : (Path.GetDirectoryName(_currentPath) ?? App.DataDir);
-                string target = null;
-                try { target = Path.GetFullPath(Path.Combine(dir, relative.Replace('/', '\\'))); }
-                catch (Exception ex) { Log.Error("解析链接失败：" + uri, ex); }
+                if (!SafeLocalPath.TryResolveUnderRoot(relative, dir, out string target))
+                {
+                    StatusRight.Text = "已拦截越界或不安全的链接：" + relative;
+                    Log.Info("拦截越界链接导航：" + uri);
+                    return;
+                }
 
-                if (target != null && File.Exists(target))
+                if (File.Exists(target))
                 {
                     if (IsReadableDocument(target)) OpenFile(target, true);
                     else OpenLinkedFile(target);
@@ -1779,16 +1782,9 @@ namespace MdViewer
             if (double.IsNaN(ratio) || double.IsInfinity(ratio) || ratio < 0) ratio = 0;
             if (ratio > 1) ratio = 1;
 
-            if (App.Settings.ScrollPositions == null)
-                App.Settings.ScrollPositions = new Dictionary<string, double>();
-            App.Settings.ScrollPositions[path] = Math.Round(ratio, 4);
+            if (App.Settings.History == null) App.Settings.History = new HistoryData();
+            HistoryStore.RecordScroll(App.Settings.History, path, ratio);
 
-            if (App.Settings.ScrollPositions.Count > 20)
-            {
-                // 太多就只留最近的一批（字典无序，按值不重要，直接砍）
-                var keys = new List<string>(App.Settings.ScrollPositions.Keys);
-                for (int i = 0; i < keys.Count - 20; i++) App.Settings.ScrollPositions.Remove(keys[i]);
-            }
             if (deferSave) App.SaveSettingsDeferred();
             else App.SaveSettings();
         }
@@ -1800,6 +1796,8 @@ namespace MdViewer
             if (App.Settings.ScrollPositions == null) return false;
             if (!App.Settings.ScrollPositions.TryGetValue(path, out ratio)) return false;
             if (ratio <= 0.001) return false;
+            // 回忆成功也算一次最近访问，刷新 LRU 顺序
+            HistoryStore.TouchScroll(App.Settings.History, path);
             _restoreY = 0;
             _restoreRatio = ratio;
             return true;

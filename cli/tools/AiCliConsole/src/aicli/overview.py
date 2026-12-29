@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from .creds import CredsHealthError, health_report
-from .keys import list_profiles
+from .keys import build_key_lineage, list_profiles
 from .paths import AppPaths
 from .providers import BUILTIN_PRESETS, load_catalog, provider_base_url, strip_context_suffix
 from .secrets import SecretStore
@@ -90,6 +90,7 @@ def build_overview(paths: AppPaths, *, days: int = 14, sync: bool = True) -> dic
     providers, presets = load_catalog(paths.config_path)
     secret_store = SecretStore(paths.secrets_path)
     keys_report = list_profiles(paths)
+    keys_report["lineage"] = build_key_lineage(paths).get("items", [])
     current_keys = keys_report.get("current") or {}
 
     statuses: list[dict[str, Any]] = []
@@ -170,6 +171,7 @@ def build_overview(paths: AppPaths, *, days: int = 14, sync: bool = True) -> dic
                 "files_reset": stats.files_reset,
                 "files_removed": stats.files_removed,
                 "events_seen": stats.events_seen,
+                "attributed_events": getattr(stats, "attributed_events", 0),
                 "errors": stats.errors or [],
             }
         day_summary = store.query_summary(
@@ -208,8 +210,17 @@ def build_overview(paths: AppPaths, *, days: int = 14, sync: bool = True) -> dic
             filled_days.append({**row, "date": day_str})
     today_row = next((d for d in filled_days if d["date"] == date_to), None) or _empty_day(date_to, has_prices=has_prices)
 
+    workbench_tab = ""
+    try:
+        import json as _json
+        if paths.state_path.exists():
+            workbench_tab = str(_json.loads(paths.state_path.read_text(encoding="utf-8")).get("workbench_tab") or "")
+    except Exception:
+        workbench_tab = ""
+
     return {
         "ok": True,
+        "workbench_tab": workbench_tab,
         "generated_at": _now_iso(),
         "today": date_to,
         "days": days,

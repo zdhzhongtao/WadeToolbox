@@ -332,7 +332,14 @@ def search_messages(
             where_parts.append("(LOWER(s.cwd) LIKE ? OR LOWER(s.source_file) LIKE ?)")
             params.extend([like, like])
 
-        order_sql = "bm25(messages_fts) ASC, m.ts DESC" if sort != "recent" else "m.ts DESC, bm25(messages_fts) ASC"
+        order_map = {
+            "relevance": "bm25(messages_fts) ASC, m.ts DESC",
+            "recent": "m.ts DESC, bm25(messages_fts) ASC",
+            "oldest": "m.ts ASC, bm25(messages_fts) ASC",
+            "agent": "s.tool ASC, m.ts DESC, bm25(messages_fts) ASC",
+            "project": "s.project ASC, m.ts DESC, bm25(messages_fts) ASC",
+        }
+        order_sql = order_map.get(sort, order_map["relevance"])
         # Over-fetch slightly so local-date/phrase/negation post-filters preserve requested limit
         fetch_limit = min(max(safe_limit * 5, 100), 1000)
 
@@ -419,6 +426,7 @@ def list_sessions(
     date_from: str | None = None,
     date_to: str | None = None,
     path_substr: str | None = None,
+    sort: str = "recent",
     limit: int = 30,
 ) -> dict[str, Any]:
     cfg = config if config is not None else load_chat_config(paths.config_path)
@@ -449,6 +457,14 @@ def list_sessions(
         fetch_limit = min(max(safe_limit * 3, 60), 600)
         params.append(fetch_limit)
 
+        session_order_map = {
+            "recent": "s.updated_at DESC, s.id DESC",
+            "relevance": "s.updated_at DESC, s.id DESC",
+            "oldest": "s.updated_at ASC, s.id ASC",
+            "agent": "s.tool ASC, s.updated_at DESC, s.id DESC",
+            "project": "s.project ASC, s.updated_at DESC, s.id DESC",
+        }
+        session_order_sql = session_order_map.get(sort, session_order_map["recent"])
         rows = db.conn.execute(
             f"""
             SELECT
@@ -475,7 +491,7 @@ def list_sessions(
                 ) AS message_count
             FROM sessions s
             {where_sql}
-            ORDER BY s.updated_at DESC, s.id DESC
+            ORDER BY {session_order_sql}
             LIMIT ?
             """,
             tuple(params),

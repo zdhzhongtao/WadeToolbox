@@ -46,6 +46,7 @@ namespace MdViewer.Core.Importers
 
                     slides.Sort((a, b) => a.Item1.CompareTo(b.Item1));
 
+                    var budget = new XmlSizeBudget();
                     var sb = new StringBuilder(4096);
                     sb.Append("# ").Append(Path.GetFileNameWithoutExtension(path)).Append("\n\n");
 
@@ -54,8 +55,7 @@ namespace MdViewer.Core.Importers
                         int slideNum = slides[i].Item1;
                         var entry = slides[i].Item2;
 
-                        XDocument doc;
-                        using (var s = entry.Open()) doc = XDocument.Load(s);
+                        XDocument doc = XmlStreamHelper.LoadSafe(entry, budget: budget);
 
                         var paragraphs = new List<string>();
                         foreach (XElement sp in doc.Descendants(P + "sp"))
@@ -91,7 +91,7 @@ namespace MdViewer.Core.Importers
                         var notesEntry = zip.GetEntry("ppt/notesSlides/notesSlide" + slideNum + ".xml");
                         if (notesEntry != null)
                         {
-                            string notes = ExtractNotesText(notesEntry);
+                            string notes = ExtractNotesText(notesEntry, budget);
                             if (!string.IsNullOrWhiteSpace(notes))
                             {
                                 sb.Append("> **演讲者备注**：");
@@ -104,6 +104,10 @@ namespace MdViewer.Core.Importers
                     result.Success = true;
                     return result;
                 }
+            }
+            catch (FriendlyException ex)
+            {
+                return ImportResult.Fail(path, result.EngineName, ex.Message);
             }
             catch (InvalidDataException)
             {
@@ -144,13 +148,12 @@ namespace MdViewer.Core.Importers
             return DocxToMarkdownConverter.FormatPipeTable(rows, maxCols);
         }
 
-        private static string ExtractNotesText(ZipArchiveEntry notesEntry)
+        private static string ExtractNotesText(ZipArchiveEntry notesEntry, XmlSizeBudget budget)
         {
             try
             {
-                using (var s = notesEntry.Open())
                 {
-                    var doc = XDocument.Load(s);
+                    var doc = XmlStreamHelper.LoadSafe(notesEntry, budget: budget);
                     var lines = new List<string>();
                     foreach (XElement p in doc.Descendants(A + "p"))
                     {
@@ -161,6 +164,10 @@ namespace MdViewer.Core.Importers
                     }
                     return string.Join("\n", lines);
                 }
+            }
+            catch (FriendlyException)
+            {
+                throw;
             }
             catch (Exception)
             {

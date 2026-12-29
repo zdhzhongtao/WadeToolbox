@@ -12,7 +12,7 @@
 打开 WadeCliHub 的「AI CLI 控制台」后，左侧菜单保留 **3 组 9 项**：
 
 1. **Agent 工作台**（默认首页）：按 Agent 卡片快速切换模型/Key、顶栏「基准配置同步」以任意 Agent 为准覆盖其他支持工具、一键重置回官方默认登录账号；未配置 Agent 折叠收纳。
-2. **Key 档案**（列表页）：筛选/搜索全部 Key 档案，行内切换/启停/删除，点击「+ 新增 Key」或「编辑」跳转到表单页（密码框录入，提交后自动脱敏并 DPAPI 加密，可一键「← 返回」）。
+2. **密钥库（Key 档案）**：N:N 密钥主档视图（物理 Key 按指纹唯一，可自由起结算别名如 `DeepSeek 结算A`），支持改主档名/换 Key（联动所有绑定卡）、一键「分发…」到多个 Agent、展开各 Agent 供应商卡子表；与「密钥溯源」分页切换。
 3. **模型管理**（列表页）：按 Agent 浏览全部模型预设，行内一键切换或移除自定义模型，顶部支持「+ 添加模型」跳转表单及「自动同步模型」。
 4. **用量与报表**：近 7/14/30/90 天 KPI、每日 Token 柱状图与构成分析，支持弹窗预览/下载生成的 **HTML 报表** / **CSV 报表**，并可跳转「配置单价」。
 5. **会话检索**（独立 `chat.db`）：按需建立 Claude Code / Codex / Kimi Code 本地会话全文索引（FTS5），支持中英文检索、筛选、展开轮次完整问答、导出 Markdown 及终端恢复会话。
@@ -162,9 +162,13 @@
 - 修改 `[projects]` 前缀映射后，下次 `sync` 会重算缓存事件的 `project` 列（无需重建库）。
 - 成本为本地估算值，不代表服务商真实账单（Coding Plan 包月额度、阶梯折扣或调价请以官方账单为准）。
 
-## 多 Key 档案（别名 / 一键切换 / 健康自动切换）
+## 密钥主档与供应商卡（N:N）+ 健康自动切换
 
-多个 API Key 可登记为带**别名**的 Key 档案（`%APPDATA%\AiCliConsole\keys.json`），每个档案的密钥值单独加密存放在 DPAPI 密钥库的 `key:<id>` 项中；终端、JSON 输出与审计日志只显示末 4 位掩码。
+数据模型（参考 CC Switch 卡片体系，存于 `%APPDATA%\AiCliConsole\keys.json`）：
+- **密钥主档 `key_accounts`**：按物理密钥指纹 `key_fingerprint` 唯一，字段含结算主别名 `label`、`provider`、canonical DPAPI 槽位 `secret_name`、`notes`；同厂商多把不同结算 Key 各自独立主档。
+- **供应商卡 `profiles`**：归属单个 Agent（`tool`），绑定一个主档指纹，含卡片预设 `preset`、`custom_name`（卡片级显示名覆盖，留空跟随主档 `label`）与备注。**一把 Key 可分发给多个 Agent 各建卡（1:N）；同一 Agent 也可挂同厂商多张不同 Key 的卡（N:1）**，跨端复用不再是“重复密钥”。
+- **删除语义**：移除供应商卡（`keys delete`）默认只删卡、保留主档与共享密文槽；正在使用中的卡不可删除。
+- **密文安全**：多张卡共享同一 DPAPI 槽位；单独给某张卡换 Key 且槽位被共享时，自动为本卡分配独立新槽避免误伤其他卡；主档换 Key（`keys alias --api-key`）则联动更新所有绑定卡。终端、JSON 输出与审计日志只显示末 4 位掩码。
 
 ```powershell
 # 从旧切换脚本（switch_cc_model.ps1 / switch_codex_model.ps1 / switch_kimi_model.bat）与当前 CLI 配置导入 Key 档案
@@ -180,10 +184,19 @@
 .\aicli.cmd keys set-secret ant-tp
 .\aicli.cmd keys set-secret ant-tp --from-env MY_ANT_KEY
 
-# 修改别名 / 优先级 / 启停；删除档案（同时删除 DPAPI 密钥，不改 CLI 配置）
-.\aicli.cmd keys update ant-tp --alias "蚂蚁 Token Plan" --priority 10
-.\aicli.cmd keys update ant-tp --disable
+# 修改卡片显示名覆盖 / 预设 / 优先级；移除供应商卡（保留密钥库主档与共享密文）
+.\aicli.cmd keys update ant-tp --custom-name "蚂蚁 Token Plan" --priority 10
+.\aicli.cmd keys update ant-tp --clear-custom-name
 .\aicli.cmd keys delete ant-tp --yes
+
+# N:N 密钥库主档与卡片操作
+.\aicli.cmd keys account-add --label "DeepSeek 结算A" --provider deepseek --api-key "sk-..."
+.\aicli.cmd keys alias --fingerprint e175d5 --label "DeepSeek 结算主号"
+.\aicli.cmd keys card-add --tool codex --provider deepseek --preset ds-v4-flash --key-fingerprint e175d5
+.\aicli.cmd keys card-duplicate <卡片ID> --new-label "结算B 备用"
+.\aicli.cmd keys distribute --fingerprint e175d5 --tools claude,codex --dry-run   # 去掉 --dry-run 加 --yes 落盘
+.\aicli.cmd keys dedupe --yes   # 只统一同指纹 DPAPI 密文槽位并清理孤儿槽，绝不删除任何卡或主档
+.\aicli.cmd keys cleanup-stale --dry-run  # 清理早期同步合成的脏预设与多余模型段（可预览）
 
 # 一键切换（先预演脱敏 diff，--yes 落盘；自动备份、回读校验、失败回滚）
 .\aicli.cmd keys use ant-tp --dry-run
@@ -454,4 +467,4 @@
 python -X utf8 -W error::ResourceWarning -m unittest discover -s tests -v
 ```
 
-当前 171 项测试通过（含 Phase 3 ContextPack 多语言提取、敏感黑名单不读、>1MB 元数据保护、符号链接跳过、Git 热点降级与八进制中文路径解码、Token 预算硬上限、受托管区块字节级不变与回滚，以及 Phase 2 MemoryBridge 跨客户防串料、脱敏不误杀 UUID、Markdown 双向同步、历史记忆只读导入、stdio MCP 双帧协议端到端子进程测试，以及 Phase 1 AgentConfigHub 发现矩阵、局部合并、外部修改拦截、Junction 回退镜像、备份回滚与密钥红线测试，以及多 Key 档案/别名/自动切换/旧脚本导入、蚂蚁数科原生 1M 护栏、每日用量总览、CSV 导出、模型目录比对、凭据到期登记与续期校验、status --json 过期凭据契约与回归用例）。
+当前 190 项测试通过（含 Phase 3 ContextPack 多语言提取、敏感黑名单不读、>1MB 元数据保护、符号链接跳过、Git 热点降级与八进制中文路径解码、Token 预算硬上限、受托管区块字节级不变与回滚，以及 Phase 2 MemoryBridge 跨客户防串料、脱敏不误杀 UUID、Markdown 双向同步、历史记忆只读导入、stdio MCP 双帧协议端到端子进程测试，以及 Phase 1 AgentConfigHub 发现矩阵、局部合并、外部修改拦截、Junction 回退镜像、备份回滚与密钥红线测试，以及多 Key 档案/别名/自动切换/旧脚本导入、蚂蚁数科原生 1M 护栏、每日用量总览、CSV 导出、模型目录比对、凭据到期登记与续期校验、status --json 过期凭据契约与回归用例）。

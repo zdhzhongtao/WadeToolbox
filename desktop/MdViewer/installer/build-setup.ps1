@@ -50,7 +50,7 @@ if ($match) { $version = $match.Matches[0].Groups[1].Value }
 $kind = if ($Portable) { 'portable' } else { 'local' }
 Write-Host "`n== 构建 Markdown 阅读器 v$version 安装包 ($kind)" -ForegroundColor Cyan
 
-$stage = Join-Path $env:TEMP ("mdviewer-setup-stage-" + (Get-Date -Format 'HHmmss'))
+$stage = Join-Path $env:TEMP ("mdviewer-setup-stage-" + (Get-Date -Format 'HHmmss') + "-$PID-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 
 try {

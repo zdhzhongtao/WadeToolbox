@@ -84,17 +84,8 @@ namespace MdViewer.Core
         /// </summary>
         public static string ResolveTarget(string baseDir, string target)
         {
-            if (string.IsNullOrWhiteSpace(baseDir) || string.IsNullOrWhiteSpace(target)) return null;
-
-            string cleaned = target.Trim();
-            int hash = cleaned.IndexOf('#');
-            if (hash >= 0) cleaned = cleaned.Substring(0, hash).Trim();
-            if (cleaned.Length == 0) return null;
-
-            cleaned = cleaned.Replace('/', '\\');
             string candidate;
-            try { candidate = Path.GetFullPath(Path.Combine(baseDir, cleaned)); }
-            catch (Exception) { return null; }
+            if (!TryResolveSafeCandidate(baseDir, target, out candidate)) return null;
 
             if (File.Exists(candidate)) return candidate;
             if (string.IsNullOrEmpty(Path.GetExtension(candidate)))
@@ -102,10 +93,40 @@ namespace MdViewer.Core
                 foreach (string ext in DocumentExtensions)
                 {
                     string withExt = candidate + ext;
-                    if (File.Exists(withExt)) return withExt;
+                    if (ImagePathResolver.IsUnderRoot(withExt, baseDir) && File.Exists(withExt)) return withExt;
                 }
             }
             return null;
+        }
+
+        /// <summary>
+        /// 双链目标是否为越界/危险路径（绝对路径、UNC、.. 跳出 baseDir 或远程协议）。
+        /// 此类目标不做任何 File.Exists 磁盘探测。
+        /// </summary>
+        public static bool IsUnsafeTarget(string baseDir, string target)
+        {
+            string ignored;
+            return !TryResolveSafeCandidate(baseDir, target, out ignored);
+        }
+
+        private static bool TryResolveSafeCandidate(string baseDir, string target, out string candidate)
+        {
+            candidate = null;
+            if (string.IsNullOrWhiteSpace(baseDir) || string.IsNullOrWhiteSpace(target)) return false;
+            if (SafeLocalPath.LooksLikeUncOrDevice(baseDir)) return false;
+
+            string cleaned = target.Trim();
+            int pipe = cleaned.IndexOf('|');
+            if (pipe >= 0) cleaned = cleaned.Substring(0, pipe).Trim();
+            int hash = cleaned.IndexOf('#');
+            if (hash >= 0) cleaned = cleaned.Substring(0, hash).Trim();
+            if (cleaned.Length == 0) return false;
+
+            // 显式拒绝绝对路径、UNC、远程协议与盘符相对路径（C:foo）
+            if (Path.IsPathRooted(cleaned) || SafeLocalPath.LooksLikeUncOrDevice(cleaned)) return false;
+            if (ImagePathResolver.IsRemote(cleaned)) return false;
+
+            return SafeLocalPath.TryResolveUnderRoot(cleaned, baseDir, out candidate);
         }
 
         /// <summary>扫描目录找引用当前文档的 Markdown 文件（命中增量缓存时跳过磁盘读取与正则扫描）。</summary>

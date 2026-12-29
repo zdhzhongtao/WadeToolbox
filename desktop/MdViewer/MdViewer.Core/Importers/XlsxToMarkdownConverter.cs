@@ -37,11 +37,11 @@ namespace MdViewer.Core.Importers
                     if (wbEntry == null)
                         return ImportResult.Fail(path, result.EngineName, "无效的 Excel 文件：缺少 xl/workbook.xml。");
 
-                    var sharedStrings = LoadSharedStrings(zip.GetEntry("xl/sharedStrings.xml"));
-                    var rels = LoadRels(zip.GetEntry("xl/_rels/workbook.xml.rels"));
+                    var budget = new XmlSizeBudget();
+                    var sharedStrings = LoadSharedStrings(zip.GetEntry("xl/sharedStrings.xml"), budget);
+                    var rels = LoadRels(zip.GetEntry("xl/_rels/workbook.xml.rels"), budget);
 
-                    XDocument wbDoc;
-                    using (var s = wbEntry.Open()) wbDoc = XDocument.Load(s);
+                    XDocument wbDoc = XmlStreamHelper.LoadSafe(wbEntry, budget: budget);
 
                     var sb = new StringBuilder(4096);
                     sb.Append("# ").Append(Path.GetFileNameWithoutExtension(path)).Append("\n\n");
@@ -64,7 +64,7 @@ namespace MdViewer.Core.Importers
                         if (sheetEntry == null) continue;
 
                         sb.Append("## ").Append(name).Append("\n\n");
-                        string sheetMd = RenderSheet(sheetEntry, sharedStrings, maxRowsPerSheet, out int truncatedRows);
+                        string sheetMd = RenderSheet(sheetEntry, sharedStrings, maxRowsPerSheet, out int truncatedRows, budget);
                         if (string.IsNullOrEmpty(sheetMd))
                         {
                             sb.Append("_（空工作表）_\n\n");
@@ -86,6 +86,10 @@ namespace MdViewer.Core.Importers
                     return result;
                 }
             }
+            catch (FriendlyException ex)
+            {
+                return ImportResult.Fail(path, result.EngineName, ex.Message);
+            }
             catch (InvalidDataException)
             {
                 return ImportResult.Fail(path, result.EngineName, "无法解析 .xlsx 压缩包（文件可能损坏或并非标准 OOXML 格式）。");
@@ -96,15 +100,14 @@ namespace MdViewer.Core.Importers
             }
         }
 
-        private static List<string> LoadSharedStrings(ZipArchiveEntry entry)
+        private static List<string> LoadSharedStrings(ZipArchiveEntry entry, XmlSizeBudget budget)
         {
             var list = new List<string>();
             if (entry == null) return list;
             try
             {
-                using (var s = entry.Open())
                 {
-                    var doc = XDocument.Load(s);
+                    var doc = XmlStreamHelper.LoadSafe(entry, budget: budget);
                     foreach (XElement si in doc.Descendants(MainNs + "si"))
                     {
                         var sb = new StringBuilder();
@@ -114,19 +117,19 @@ namespace MdViewer.Core.Importers
                     }
                 }
             }
+            catch (FriendlyException) { throw; }
             catch (Exception) { }
             return list;
         }
 
-        private static Dictionary<string, string> LoadRels(ZipArchiveEntry entry)
+        private static Dictionary<string, string> LoadRels(ZipArchiveEntry entry, XmlSizeBudget budget)
         {
             var map = new Dictionary<string, string>(StringComparer.Ordinal);
             if (entry == null) return map;
             try
             {
-                using (var s = entry.Open())
                 {
-                    var doc = XDocument.Load(s);
+                    var doc = XmlStreamHelper.LoadSafe(entry, budget: budget);
                     foreach (XElement rel in doc.Descendants(PkgRelNs + "Relationship"))
                     {
                         string id = (string)rel.Attribute("Id");
@@ -136,6 +139,7 @@ namespace MdViewer.Core.Importers
                     }
                 }
             }
+            catch (FriendlyException) { throw; }
             catch (Exception) { }
             return map;
         }
@@ -144,11 +148,11 @@ namespace MdViewer.Core.Importers
             ZipArchiveEntry entry,
             List<string> sharedStrings,
             int maxRows,
-            out int truncatedRows)
+            out int truncatedRows,
+            XmlSizeBudget budget)
         {
             truncatedRows = 0;
-            XDocument doc;
-            using (var s = entry.Open()) doc = XDocument.Load(s);
+            XDocument doc = XmlStreamHelper.LoadSafe(entry, budget: budget);
 
             var rows = new List<List<string>>();
             int maxCols = 0;

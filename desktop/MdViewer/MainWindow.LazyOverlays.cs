@@ -66,7 +66,7 @@ namespace MdViewer
         private TextBox FindBox;
         private ToggleButton FindCaseToggle;
         private TextBlock FindLabel;
-        private StackPanel FindReplaceRow;
+        private DockPanel FindReplaceRow;
         private TextBox ReplaceBox;
 
         // ── 文件树面板 / 笔记面板（首次切到对应页签时实例化） ──
@@ -247,7 +247,7 @@ namespace MdViewer
             FindBox = FindChild<TextBox>(content, "FindBox");
             FindCaseToggle = FindChild<ToggleButton>(content, "FindCaseToggle");
             FindLabel = FindChild<TextBlock>(content, "FindLabel");
-            FindReplaceRow = FindChild<StackPanel>(content, "FindReplaceRow");
+            FindReplaceRow = FindChild<DockPanel>(content, "FindReplaceRow");
             ReplaceBox = FindChild<TextBox>(content, "ReplaceBox");
             return FindBox != null;
         }

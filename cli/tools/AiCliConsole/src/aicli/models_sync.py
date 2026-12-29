@@ -330,12 +330,20 @@ def build_preset_entry(
     name: str = "",
     is_1m: bool = False,
     description: str = "",
+    existing_presets: dict[str, Any] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Construct a guardrail-validated `(preset_name, toml_table_dict)` for `[presets.<tool>.<name>]`."""
     raw_model = strip_context_suffix((model_id or "").strip())
     if not raw_model:
         raise ValueError("模型 ID 不能为空")
-    preset_name = (name or "").strip() or f"{provider.id}-{_slug_model_name(raw_model)}"
+    model_slug_part = raw_model
+    if model_slug_part.lower().startswith(provider.id.lower() + "-"):
+        model_slug_part = model_slug_part[len(provider.id) + 1:]
+    clean_auto_name = f"{provider.id}-{_slug_model_name(model_slug_part)}"
+    preset_name = (name or "").strip() or clean_auto_name
+    # Avoid legacy duplicated names like deepseek-deepseek-flash when explicitly derived by old callers
+    if preset_name == f"{provider.id}-{provider.id}-{_slug_model_name(model_slug_part)}":
+        preset_name = clean_auto_name
     desc = (description or "").strip() or f"{provider.display_name} · {raw_model}"
 
     entry: dict[str, Any] = {
@@ -376,8 +384,22 @@ def build_preset_entry(
     elif tool == "kimi":
         entry["model"] = raw_model
         entry["alias"] = raw_model
-        entry["max_context_size"] = 262144
-        entry["max_output_size"] = 32768
+        inherit_ctx = 262144
+        inherit_out = 32768
+        if existing_presets:
+            same_prov = [
+                ps for ps in existing_presets.values()
+                if getattr(ps, "provider", None) == provider.id
+                and getattr(ps, "max_context_size", None)
+                and not getattr(ps, "clear_env", False)
+            ]
+            if same_prov:
+                best = max(same_prov, key=lambda ps: int(ps.max_context_size))
+                inherit_ctx = int(best.max_context_size)
+                if getattr(best, "max_output_size", None):
+                    inherit_out = int(best.max_output_size)
+        entry["max_context_size"] = inherit_ctx
+        entry["max_output_size"] = inherit_out
     elif tool in ("gemini", "opencode"):
         entry["model"] = raw_model
     else:
@@ -552,15 +574,29 @@ def add_custom_model(
         name=name,
         is_1m=is_1m,
         description=description,
+        existing_presets=presets.get(tool, {}),
     )
-    if preset_name in BUILTIN_PRESETS.get(tool, {}) and not name:
-        # Avoid silently shadowing a built-in preset when name was auto-derived
-        suffix = 2
-        candidate = f"{preset_name}-{suffix}"
-        while candidate in presets.get(tool, {}):
-            suffix += 1
+    if preset_name in BUILTIN_PRESETS.get(tool, {}):
+        # Avoid silently shadowing a built-in preset; reuse it if identical model, else suffix
+        builtin_ps = BUILTIN_PRESETS[tool][preset_name]
+        if not name and strip_context_suffix(str(builtin_ps.model)) == strip_context_suffix(str(entry["model"])) and builtin_ps.provider == provider_id:
+            return {
+                "ok": True,
+                "tool": tool,
+                "provider": provider_id,
+                "preset": preset_name,
+                "model": str(builtin_ps.model),
+                "description": builtin_ps.description,
+                "reused_builtin": True,
+                "message": f"模型 {entry['model']} 已有内置预设 {preset_name}，直接复用未重复写入",
+            }
+        if not name:
+            suffix = 2
             candidate = f"{preset_name}-{suffix}"
-        preset_name = candidate
+            while candidate in presets.get(tool, {}):
+                suffix += 1
+                candidate = f"{preset_name}-{suffix}"
+            preset_name = candidate
 
     old_text, has_bom = _read_config_text(paths.config_path)
     new_text = set_toml_keys(old_text, ("presets", tool, preset_name), entry)
@@ -596,3 +632,44 @@ def remove_custom_model(paths: AppPaths, *, tool: str, name: str) -> dict[str, A
         "removed": True,
         "message": f"已移除模型预设 {tool}/{name}",
     }
+
+
+def codex_model_catalog_warning(config_path: Path, model_name: str) -> str:
+    """Return a warning if Codex's configured model_catalog_json does not list `model_name` (empty string if ok)."""
+    import json as _json
+    import tomllib as _tomllib
+
+    clean_model = strip_context_suffix((model_name or "").strip())
+    if not clean_model or not config_path.exists():
+        return ""
+    try:
+        data = _tomllib.loads(config_path.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return ""
+    cat_path_raw = str(data.get("model_catalog_json") or "").strip()
+    if not cat_path_raw:
+        return ""
+    cat_path = Path(cat_path_raw)
+    if not cat_path.is_absolute():
+        cat_path = config_path.parent / cat_path
+    if not cat_path.exists():
+        return f"Codex 模型目录文件不存在: {cat_path}（当前模型 {clean_model} 可能无法在模型列表中加载）"
+    try:
+        cat_obj = _json.loads(cat_path.read_text(encoding="utf-8-sig"))
+    except Exception:
+        return ""
+    rows = cat_obj if isinstance(cat_obj, list) else (cat_obj.get("models") if isinstance(cat_obj, dict) else [])
+    if not isinstance(rows, list):
+        return ""
+    slugs = {
+        str(r.get("slug") or r.get("model") or "")
+        for r in rows
+        if isinstance(r, dict)
+    }
+    slugs.discard("")
+    if slugs and clean_model not in slugs:
+        return (
+            f"目标 Codex 的模型目录（{cat_path.name}）中不含模型 {clean_model}；"
+            f"Codex 可能无法正常加载该模型，建议改用目录内模型（如 deepseek-v4-flash）或先更新目录"
+        )
+    return ""

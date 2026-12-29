@@ -21,7 +21,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from aicli.cli import main as cli_main
-from aicli.keys import add_profile, discover_keys, list_profiles, update_profile
+from aicli.keys import add_profile, discover_keys, key_fingerprint, list_profiles, update_profile
 from aicli.models_sync import add_custom_model, remove_custom_model, sync_and_add_models
 from aicli.paths import get_paths
 from aicli.providers import load_catalog, validate_endpoint, validate_preset
@@ -224,15 +224,22 @@ class TestRefactorAgentsAndSync(unittest.TestCase):
             preview = discover_keys(self.paths, dry_run=True, legacy_scripts={})
             self.assertTrue(preview["ok"])
             self.assertFalse(preview["applied"])
-            tools_found = {(i["tool"], i["provider"]) for i in preview["items"]}
-            self.assertIn(("gemini", "google_gemini"), tools_found)
-            self.assertIn(("claude", "deepseek"), tools_found)
-            self.assertIn(("codex", "deepseek"), tools_found)
-            self.assertIn(("opencode", "deepseek"), tools_found)
+            gemini_items = [i for i in preview["items"] if "gemini" in i["tools_found"] and i["provider"] == "google_gemini"]
+            self.assertTrue(gemini_items)
+            # Global dedupe by physical key value: one deepseek env key found in multiple tools imports ONCE.
+            ds_fp = key_fingerprint("sk-deepseek-env-key-3344")
+            ds_items = [i for i in preview["items"] if i["key_fingerprint"] == ds_fp]
+            self.assertEqual(len(ds_items), 1)
+            # deepseek env key maps to any Agent offering a deepseek preset (claude/codex/kimi/opencode)
+            self.assertTrue({"claude", "codex", "kimi", "opencode"}.issubset(set(ds_items[0]["tools_found"])))
 
             applied = discover_keys(self.paths, yes=True, legacy_scripts={})
             self.assertTrue(applied["applied"])
-            self.assertGreaterEqual(applied["imported"], 4)
+            self.assertGreaterEqual(applied["imported"], 2)
+            listed = list_profiles(self.paths)
+            ds_profiles = [p for p in listed["profiles"] if p["key_fingerprint"] == ds_fp]
+            self.assertEqual(len(ds_profiles), 1)
+            self.assertEqual(set(ds_profiles[0]["usage_tools"]), set(ds_items[0]["tools_found"]))
 
             # Re-running skips existing keys
             again = discover_keys(self.paths, yes=True, legacy_scripts={})
@@ -268,7 +275,7 @@ class TestRefactorAgentsAndSync(unittest.TestCase):
         self.assertTrue(applied["applied"])
         self.assertEqual(applied["added_count"], 1)
         cfg = tomllib.loads(self.paths.config_path.read_text(encoding="utf-8"))
-        self.assertIn("deepseek-deepseek-reasoner-v5", cfg["presets"]["claude"])
+        self.assertIn("deepseek-reasoner-v5", cfg["presets"]["claude"])
 
         # Manual custom model add & remove
         res_add = add_custom_model(self.paths, tool="opencode", provider_id="deepseek", model="deepseek-coder-x", name="ds-coder-x")

@@ -311,12 +311,13 @@ namespace MdViewer
                 }
             }
 
-            ShowBusy("正在解析 EPUB…");
             string host = "epub" + (_docSeq + 1) + ".local";
             string dir = Path.Combine(App.EpubCacheDir, EpubKey(full));
 
             try
             {
+                // 放在所有 seq 校验之后进入 try，保证任何提前 return 或异常都能由 finally 清理 BusyPanel
+                ShowBusy("正在解析 EPUB…");
                 var document = await Task.Run(() =>
                     EpubReader.Open(full, dir, "https://" + host, keepScroll));
 
@@ -382,14 +383,17 @@ namespace MdViewer
             }
             finally
             {
-                if (seq == _openSeq) HideBusy();
+                // 无条件清理：切走文档后 seq 已变化，若仍判断 seq == _openSeq 会把「正在解析 EPUB…」留在屏幕上
+                HideBusy();
             }
         }
 
         private bool _busy { get { return _session.Busy; } set { _session.Busy = value; } }
+        private int _busyCount;
 
         private void ShowBusy(string text)
         {
+            _busyCount++;
             _busy = true;
             EnsureBusyPanel();
             if (BusyText != null) BusyText.Text = text;
@@ -403,6 +407,8 @@ namespace MdViewer
 
         private void HideBusy()
         {
+            if (_busyCount > 0) _busyCount--;
+            if (_busyCount > 0) return;
             _busy = false;
             BusyPanel.Visibility = Visibility.Collapsed;
             if (!_webFailed && _session.HasDocument)

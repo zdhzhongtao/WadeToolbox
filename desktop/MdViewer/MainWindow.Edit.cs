@@ -425,7 +425,10 @@ namespace MdViewer
             string relative = direct
                 ? ImageStore.SaveImage(bytes, ext, _currentPath, _draftId)
                 : ImageStore.SaveImage(bytes, ext, null, _draftId);
-            PostToPage("insertText", "![](" + relative + ")");
+            // 文档名含空格或括号时 folder（<名>.assets）也含空格/括号，用 CommonMark <...> 包裹避免链接被截断
+            string safeRelative = relative.Replace('\\', '/');
+            string mdTarget = "<" + safeRelative + ">";
+            PostToPage("insertText", "![](" + mdTarget + ")");
             _editDirty = true;
             UpdateEditChrome();
             SyncWatchForEdit();

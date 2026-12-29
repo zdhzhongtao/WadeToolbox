@@ -57,9 +57,13 @@ namespace MdViewer.Tests
                 string url = new Uri(file).AbsoluteUri;
                 string html = "<img src=\"" + url + "\">";
 
-                string result = ExportMediaInliner.InlineLocalImages(html, null);
-
+                // 目录内的 file:/// 仍可内联；未提供 baseDir 时按收紧后的安全策略拒绝内联
+                string result = ExportMediaInliner.InlineLocalImages(html, dir.Path);
                 Assert.Contains("data:image/gif;base64," + Convert.ToBase64String(TinyPng), result);
+
+                string noRoot = ExportMediaInliner.InlineLocalImages(html, null);
+                Assert.Contains(url, noRoot);
+                Assert.DoesNotContain("base64,", noRoot);
             }
         }
 

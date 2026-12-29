@@ -85,6 +85,13 @@ namespace MdViewer
                 return;
             }
 
+            if (WikiLinks.IsUnsafeTarget(baseDir, raw))
+            {
+                StatusRight.Text = "已拦截越界或不安全的 Wiki 链接（仅限当前文档目录内）：" + raw;
+                AppDialog.Warn(this, "这个 Wiki 链接指向当前目录之外或包含不安全的路径，已拒绝打开：\n" + raw, "链接已拦截");
+                return;
+            }
+
             string newPath = WikiLinks.SafeNewDocumentPath(baseDir, raw);
             if (newPath == null)
             {

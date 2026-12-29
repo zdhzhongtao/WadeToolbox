@@ -90,7 +90,12 @@ namespace MdViewer.Core
                     }
                 }
 
-                if (!options.HasFile) options.FilePath = arg;
+                if (!options.HasFile)
+                {
+                    // 立即转绝对路径：第二实例把相对路径（如 .\a.md）发给主实例时，主实例的工作目录未必相同
+                    try { options.FilePath = System.IO.Path.GetFullPath(arg); }
+                    catch (Exception) { options.FilePath = arg; }
+                }
             }
 
             if (unknown.Count > 0 && !options.HasFile && !options.Demo && !options.Help

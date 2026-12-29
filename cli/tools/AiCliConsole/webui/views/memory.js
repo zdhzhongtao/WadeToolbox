@@ -16,7 +16,7 @@ const styleEl = document.createElement("style");
 styleEl.textContent = `
   * { box-sizing: border-box; }
   body { font-family: var(--font-sans); font-size: 13px; line-height: 1.5; color: var(--text-primary); }
-  .page { display: flex; flex-direction: column; gap: 13px; }
+  .page { display: flex; flex-direction: column; gap: 14px; }
   .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .row-between { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
   .grow { flex: 1 1 0; min-width: 0; }
@@ -27,7 +27,7 @@ styleEl.textContent = `
   .page-head {
     display: flex; align-items: center; justify-content: space-between;
     gap: 12px; flex-wrap: wrap;
-    padding-bottom: 11px; border-bottom: 1px solid var(--border-subtle);
+    padding-bottom: 12px; border-bottom: 1px solid var(--border-subtle);
   }
   .page-title { font-size: 16px; font-weight: 700; margin: 0; letter-spacing: -0.01em; }
   .page-sub { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
@@ -88,12 +88,12 @@ styleEl.textContent = `
 
   .card {
     border: 1px solid var(--border-subtle); border-radius: var(--radius-lg);
-    background: var(--bg-surface); padding: 13px 15px;
+    background: var(--bg-surface); padding: 14px 16px;
   }
   .stats-strip {
     display: flex; align-items: center; justify-content: space-between;
-    gap: 8px 14px; flex-wrap: wrap;
-    padding: 8px 12px; border-radius: var(--radius-md);
+    gap: 10px 14px; flex-wrap: wrap;
+    padding: 10px 14px; border-radius: var(--radius-md);
     border: 1px solid var(--border-subtle); background: var(--bg-subtle);
     font-size: 12px; color: var(--text-secondary);
   }
@@ -121,8 +121,8 @@ styleEl.textContent = `
   mark.hl { background: rgba(250, 204, 21, 0.32); color: inherit; padding: 0 2px; border-radius: 3px; font-weight: 600; }
 
   .empty {
-    padding: 24px 18px; border: 1px dashed var(--border-strong); border-radius: var(--radius-lg);
-    color: var(--text-muted); font-size: 13px; text-align: center;
+    padding: 22px 16px; border: 1px dashed var(--border-strong); border-radius: var(--radius-md);
+    color: var(--text-muted); font-size: 12.5px; text-align: center;
     display: flex; flex-direction: column; align-items: center; gap: 10px;
   }
 
@@ -149,6 +149,7 @@ let formState = {
   kind: "",
   status: "all",
   cwd: "",
+  sort: "updated_desc",
   limit: 50,
 };
 
@@ -394,6 +395,17 @@ function renderFilterBar(data) {
   if (Number(byStatus.superseded || 0) > 0 || formState.status === "superseded") {
     statusOptions.push({ id: "superseded", label: "已替代" });
   }
+  const sortSel = h("select", {
+    class: "select sm",
+    "aria-label": "排序方式",
+    onchange: (e) => { formState.sort = e.target.value; triggerView({ id: "" }); },
+  }, [
+    h("option", { value: "updated_desc", text: "最近更新优先", selected: formState.sort === "updated_desc" }),
+    h("option", { value: "updated_asc", text: "最早更新优先", selected: formState.sort === "updated_asc" }),
+    h("option", { value: "title", text: "按标题排序", selected: formState.sort === "title" }),
+    h("option", { value: "scope", text: "按作用域排序", selected: formState.sort === "scope" }),
+  ]);
+
   const statusSeg = h("div", { class: "seg" }, statusOptions.map((s) => h("button", {
     class: `seg-btn${formState.status === s.id ? " active" : ""}`,
     text: s.label,
@@ -408,13 +420,14 @@ function renderFilterBar(data) {
         class: "btn ghost",
         text: "清空",
         onclick: () => {
-          formState = { query: "", scope: "", kind: "", status: "all", cwd: "", limit: 50 };
+          formState = { query: "", scope: "", kind: "", status: "all", cwd: "", sort: "updated_desc", limit: 50 };
           triggerView({ id: "" });
         },
       }),
     ]),
     h("div", { class: "filter-row" }, [
       statusSeg,
+      sortSel,
       scopeSel,
       kindSel,
       h("input", {
@@ -608,6 +621,7 @@ window.addEventListener("message", (evt) => {
       kind: f.kind || "",
       status: f.status || "all",
       cwd: f.cwd || "",
+      sort: f.sort || "updated_desc",
       limit: Number(f.limit || 50),
     };
   }

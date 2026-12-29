@@ -14,6 +14,7 @@ public sealed partial class CodeTabViewModel : ObservableObject
 {
     public string TabKey { get; }
     public bool IsDiffTab { get; }
+    public bool IsResourceTab { get; }
 
     [ObservableProperty] private bool _isActive;
     [ObservableProperty] private string _title;
@@ -29,6 +30,9 @@ public sealed partial class CodeTabViewModel : ObservableObject
     [ObservableProperty] private bool _isLoading;
     [ObservableProperty] private string _statusNote = "";
 
+    // Resource tab state (P7)
+    [ObservableProperty] private ResourcePayload? _resourcePayload;
+
     // Diff tab specific state
     [ObservableProperty] private SideBySideDiffModel? _diffModel;
     [ObservableProperty] private DifferenceType _diffType = DifferenceType.Modified;
@@ -40,9 +44,10 @@ public sealed partial class CodeTabViewModel : ObservableObject
 
     public DifferenceModel? SourceDifference { get; init; }
 
-    public bool IsCSharpOnly => !IsDiffTab && ViewMode == CodeViewMode.CSharp;
-    public bool IsIlOnly => !IsDiffTab && ViewMode == CodeViewMode.IL;
-    public bool IsSplitMode => !IsDiffTab && ViewMode == CodeViewMode.SplitCSharpAndIL;
+    public bool IsCSharpOnly => !IsDiffTab && !IsResourceTab && ViewMode == CodeViewMode.CSharp;
+    public bool IsIlOnly => !IsDiffTab && !IsResourceTab && ViewMode == CodeViewMode.IL;
+    public bool IsSplitMode => !IsDiffTab && !IsResourceTab && ViewMode == CodeViewMode.SplitCSharpAndIL;
+    public bool IsCodeTab => !IsDiffTab && !IsResourceTab;
 
     partial void OnViewModeChanged(CodeViewMode value)
     {
@@ -55,11 +60,13 @@ public sealed partial class CodeTabViewModel : ObservableObject
         string tabKey,
         string title,
         string breadcrumb,
-        bool isDiffTab = false)
+        bool isDiffTab = false,
+        bool isResourceTab = false)
     {
         TabKey = tabKey;
         _title = title;
         _breadcrumb = breadcrumb;
         IsDiffTab = isDiffTab;
+        IsResourceTab = isResourceTab;
     }
 }

@@ -8,4 +8,5 @@ public static class VersionInfo
     public const string MetadataSchemaVersion = "meta-v1";
     public const string IlNormalizerVersion = "ilnorm-v1";
     public const string DiffEngineVersion = "diff-v1";
+    public const string SearchIndexVersion = "fts5-v2";
 }

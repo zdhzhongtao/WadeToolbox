@@ -6,8 +6,12 @@
     <AssemblyName>NetPeek</AssemblyName>
     <RootNamespace>NetPeek.App</RootNamespace>
     <AssemblyTitle>NetPeek — .NET 反编译与差异诊断工作台</AssemblyTitle>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
   </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="Assets\app.ico" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="AvalonEdit" />
     <PackageReference Include="CommunityToolkit.Mvvm" />

@@ -20,7 +20,7 @@ public partial class CodeViewerControl : UserControl
 
     public static readonly DependencyProperty IsDarkThemeProperty =
         DependencyProperty.Register(nameof(IsDarkTheme), typeof(bool), typeof(CodeViewerControl),
-            new PropertyMetadata(true, OnThemeOrLangChanged));
+            new PropertyMetadata(false, OnThemeOrLangChanged));
 
     public static readonly DependencyProperty WordWrapEnabledProperty =
         DependencyProperty.Register(nameof(WordWrapEnabled), typeof(bool), typeof(CodeViewerControl),
@@ -88,7 +88,8 @@ public partial class CodeViewerControl : UserControl
     {
         var ctrl = (CodeViewerControl)d;
         var text = e.NewValue as string ?? "";
-        ctrl.Editor.Text = text;
+        ctrl._foldingManager.Clear();
+        ctrl.Editor.Document.Text = text;
         ctrl.UpdateBraceFoldings(text);
         if (ctrl.FindBar.Visibility == Visibility.Visible && !string.IsNullOrEmpty(ctrl.FindBox.Text))
             ctrl.RecomputeMatches();

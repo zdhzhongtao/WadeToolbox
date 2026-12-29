@@ -26,7 +26,9 @@ public sealed partial class AssemblyTreeNodeViewModel : ObservableObject
     public int MetadataToken { get; }
     public bool IsTypeNode { get; }
     public bool IsAssemblyHeader { get; }
-    public bool IsDecompilable => !string.IsNullOrEmpty(ModuleFilePath) && (IsAssemblyHeader || MetadataToken != 0);
+    public bool IsResourceNode { get; }
+    public string? ResourceName { get; }
+    public bool IsDecompilable => !string.IsNullOrEmpty(ModuleFilePath) && (IsAssemblyHeader || IsResourceNode || MetadataToken != 0);
     public string Breadcrumb { get; }
     public AssemblyModel? Assembly { get; init; }
     public TypeModel? TypeModel { get; init; }
@@ -41,7 +43,9 @@ public sealed partial class AssemblyTreeNodeViewModel : ObservableObject
         bool isHeader,
         string breadcrumb,
         Func<IEnumerable<AssemblyTreeNodeViewModel>>? lazyLoader,
-        string? secondaryText = null)
+        string? secondaryText = null,
+        bool isResource = false,
+        string? resourceName = null)
     {
         Title = title;
         SecondaryText = secondaryText;
@@ -50,6 +54,8 @@ public sealed partial class AssemblyTreeNodeViewModel : ObservableObject
         MetadataToken = metadataToken;
         IsTypeNode = isType;
         IsAssemblyHeader = isHeader;
+        IsResourceNode = isResource;
+        ResourceName = resourceName;
         Breadcrumb = breadcrumb;
         _lazyLoader = lazyLoader;
 
@@ -106,8 +112,8 @@ public sealed partial class AssemblyTreeNodeViewModel : ObservableObject
             yield return new AssemblyTreeNodeViewModel(
                 "Resources", TreeSymbolKind.Folder, null, 0, false, false, $"{asm.Name} › Resources",
                 () => asm.Resources.Select(r =>
-                    new AssemblyTreeNodeViewModel(r.Name, TreeSymbolKind.Resource, null, 0, false, false,
-                        $"{asm.Name} › Resources › {r.Name}", null, $"{r.Length:N0} B")),
+                    new AssemblyTreeNodeViewModel(r.Name, TreeSymbolKind.Resource, asm.FilePath, 0, false, false,
+                        $"{asm.Name} › Resources › {r.Name}", null, $"{r.Length:N0} B", isResource: true, resourceName: r.Name)),
                 $"({asm.Resources.Count})");
         }
 

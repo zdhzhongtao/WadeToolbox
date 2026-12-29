@@ -111,8 +111,95 @@ public interface IAnalysisCacheStore : IAsyncDisposable
         ComparisonReportModel report,
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<ComparisonSessionSummary>> GetRecentComparisonSessionsAsync(
+        int limit = 30,
+        CancellationToken cancellationToken = default);
+
+    Task<(ComparisonSessionSummary? Session, IReadOnlyList<DifferenceModel> Differences)> LoadComparisonSessionResultsAsync(
+        string sessionId,
+        CancellationToken cancellationToken = default);
+
     Task<CacheStats> GetStatsAsync(CancellationToken cancellationToken = default);
     Task ClearAllAsync(CancellationToken cancellationToken = default);
+}
+
+public interface IStaticReferenceAnalyzer
+{
+    Task<AssemblyIndexDocument> AnalyzeAssemblyAsync(
+        AssemblyModel assembly,
+        CancellationToken cancellationToken = default);
+}
+
+public interface ISearchIndexStore
+{
+    Task<bool> IsIndexedAsync(
+        string fileHash,
+        string indexVersion,
+        CancellationToken cancellationToken = default);
+
+    Task IndexAssemblyAsync(
+        AssemblyIndexDocument document,
+        string indexVersion,
+        CancellationToken cancellationToken = default);
+
+    Task IndexDecompiledTextAsync(
+        string fileHash,
+        string assemblyName,
+        string modulePath,
+        int metadataToken,
+        string displayName,
+        string containerName,
+        string decompiledCode,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<SearchHit>> SearchAsync(
+        SearchQuery query,
+        CancellationToken cancellationToken = default);
+
+    Task<ReferenceAnalysisResult> FindReferencesAsync(
+        string targetKey,
+        CancellationToken cancellationToken = default);
+}
+
+public interface IDataverseAnalyzer
+{
+    Task<IReadOnlyList<DataversePluginTypeInfo>> AnalyzePluginAssemblyAsync(
+        string assemblyPath,
+        CancellationToken cancellationToken = default);
+
+    Task<DataverseSolutionModel> AnalyzeSolutionAsync(
+        string solutionPathOrZip,
+        ArchiveSecurityOptions? archiveOptions = null,
+        CancellationToken cancellationToken = default);
+
+    Task<DataverseSolutionComparisonReport> CompareSolutionsAsync(
+        string solutionA,
+        string solutionB,
+        ComparisonOptions? options = null,
+        CancellationToken cancellationToken = default);
+}
+
+public interface ICodeExporterService
+{
+    Task<CodeExportResult> ExportAsync(
+        AssemblyModel assembly,
+        CodeExportOptions options,
+        IProgress<(int Done, int Total, string Current)>? progress = null,
+        CancellationToken cancellationToken = default);
+}
+
+public interface IResourceContentService
+{
+    Task<ResourcePayload> ReadEmbeddedResourceAsync(
+        string assemblyPath,
+        string resourceName,
+        CancellationToken cancellationToken = default);
+
+    Task SaveResourceAsync(
+        string assemblyPath,
+        string resourceName,
+        string outputPath,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>

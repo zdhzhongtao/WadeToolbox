@@ -1,10 +1,14 @@
 using System.Windows;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using NetPeek.Analysis.Adapters.Dataverse;
 using NetPeek.Analysis.Archives;
 using NetPeek.Analysis.Decompiler;
 using NetPeek.Analysis.Diff;
+using NetPeek.Analysis.Export;
 using NetPeek.Analysis.Metadata;
+using NetPeek.Analysis.Resources;
+using NetPeek.Analysis.Search;
 using NetPeek.App.ViewModels;
 using NetPeek.Core.Abstractions;
 using NetPeek.Storage;
@@ -19,7 +23,6 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
-        // Sweep orphaned archive temp workspaces (> 24h)
         SafeArchiveExtractor.SweepOrphanedWorkspaces();
 
         var services = new ServiceCollection();
@@ -29,9 +32,16 @@ public partial class App : Application
         services.AddSingleton<IDecompilerService, IcsDecompilerService>();
         services.AddSingleton<ISafeArchiveExtractor, SafeArchiveExtractor>();
         services.AddSingleton<ITextDiffService, MyersTextDiffService>();
-        services.AddSingleton<IAnalysisCacheStore>(_ => new SqliteAnalysisCacheStore());
+        services.AddSingleton<SqliteAnalysisCacheStore>();
+        services.AddSingleton<IAnalysisCacheStore>(sp => sp.GetRequiredService<SqliteAnalysisCacheStore>());
+        services.AddSingleton<ISearchIndexStore>(sp => sp.GetRequiredService<SqliteAnalysisCacheStore>());
+        services.AddSingleton<IStaticReferenceAnalyzer, StaticReferenceAnalyzer>();
         services.AddSingleton<IAssemblyComparisonEngine, AssemblyComparisonEngine>();
+        services.AddSingleton<IDataverseAnalyzer, DataverseAnalyzer>();
+        services.AddSingleton<ICodeExporterService, CodeExporterService>();
+        services.AddSingleton<IResourceContentService, ResourceContentService>();
         services.AddSingleton<IComparisonReportExporter, ComparisonReportExporter>();
+        services.AddSingleton<UserPreferencesStore>();
         services.AddSingleton<MainViewModel>();
         services.AddSingleton<MainWindow>();
 
@@ -44,11 +54,8 @@ public partial class App : Application
         MainWindow = mainWindow;
         mainWindow.Show();
 
-        // Support launching with command-line DLL/folder paths
         if (e.Args.Length > 0)
-        {
             _ = vm.LoadPathsAsync(e.Args);
-        }
     }
 
     public void ApplyTheme(bool isDark)

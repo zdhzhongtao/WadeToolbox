@@ -46,11 +46,29 @@ public partial class MainWindow : Window
             await _vm.LoadPathsAsync([dlg.FolderName]);
     }
 
+    private async void OpenDataverse_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog
+        {
+            Title = "打开 Dataverse 解决方案 ZIP 或插件 DLL",
+            Filter = "Dataverse 方案与插件 (*.zip;*.dll;*.nupkg)|*.zip;*.dll;*.nupkg|所有文件 (*.*)|*.*"
+        };
+        if (dlg.ShowDialog(this) == true)
+            await _vm.InspectDataverseSolutionAsync(dlg.FileName);
+    }
+
     private async void OpenCompareDialog_Click(object sender, RoutedEventArgs e)
     {
         var dlg = new CompareDialog { Owner = this };
         if (dlg.ShowDialog() == true)
             await _vm.RunComparisonAsync(dlg.SourceAPath, dlg.SourceBPath, dlg.UseCache);
+    }
+
+    private async void ExportCode_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFolderDialog { Title = "选择反编译源码导出目录（将生成 .sln / .csproj / .cs）" };
+        if (dlg.ShowDialog(this) == true)
+            await _vm.ExportSelectedAssemblyCodeAsync(dlg.FolderName);
     }
 
     private async void ExportHtml_Click(object sender, RoutedEventArgs e)
@@ -83,10 +101,38 @@ public partial class MainWindow : Window
             await _vm.OpenTreeNodeAsync(node);
     }
 
+    private async void SearchResultsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (SearchResultsList.SelectedItem is SearchHit hit && hit.MetadataToken != 0)
+            await _vm.OpenSymbolByTokenAsync(hit.ModuleFilePath, hit.MetadataToken, hit.DisplayName, $"{hit.AssemblyName} › {hit.ContainerName} › {hit.DisplayName}", hit.IsType);
+    }
+
     private async void MemberDiffList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (MemberDiffList.SelectedItem is DifferenceModel diff)
             await _vm.OpenDifferenceSideBySideAsync(diff);
+    }
+
+    private async void ReferencesGrid_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (ReferencesGrid.SelectedItem is SymbolReferenceHit hit && hit.SourceMemberToken != 0)
+            await _vm.OpenSymbolByTokenAsync(hit.SourceModulePath, hit.SourceMemberToken, hit.SourceMemberName,
+                $"{hit.SourceAssemblyName} › {hit.SourceTypeFullName} › {hit.SourceMemberName}", isType: false);
+    }
+
+    private async void HistoryGrid_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (HistoryGrid.SelectedItem is ComparisonSessionSummary session)
+            await _vm.ReopenHistorySessionAsync(session);
+    }
+
+    private async void GlobalSearchBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            await _vm.ExecuteSearchAsync();
+            e.Handled = true;
+        }
     }
 
     private void TabHeader_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -97,13 +143,15 @@ public partial class MainWindow : Window
 
     private void FindInCode_Click(object sender, RoutedEventArgs e)
     {
-        if (_vm.ActiveTab is null || _vm.ActiveTab.IsDiffTab) return;
+        if (_vm.ActiveTab is null || !_vm.ActiveTab.IsCodeTab) return;
         if (_vm.ActiveTab.IsCSharpOnly) PrimaryCSharpEditor.OpenFindBar();
         else if (_vm.ActiveTab.IsIlOnly) PrimaryIlEditor.OpenFindBar();
     }
 
     private void DiagTabDeps_Click(object sender, RoutedEventArgs e) => _vm.SelectedDiagnosticsTabIndex = 0;
-    private void DiagTabFail_Click(object sender, RoutedEventArgs e) => _vm.SelectedDiagnosticsTabIndex = 1;
+    private void DiagTabRefs_Click(object sender, RoutedEventArgs e) => _vm.SelectedDiagnosticsTabIndex = 1;
+    private void DiagTabHistory_Click(object sender, RoutedEventArgs e) => _vm.SelectedDiagnosticsTabIndex = 2;
+    private void DiagTabFail_Click(object sender, RoutedEventArgs e) => _vm.SelectedDiagnosticsTabIndex = 3;
 
     private void Window_DragOver(object sender, DragEventArgs e)
     {
@@ -125,10 +173,16 @@ public partial class MainWindow : Window
             else if (e.Key == Key.F) { FindInCode_Click(sender, e); e.Handled = true; }
             else if (e.Key == Key.T) { TreeFilterBox.Focus(); TreeFilterBox.SelectAll(); e.Handled = true; }
         }
-        else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.D)
+        else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
         {
-            OpenCompareDialog_Click(sender, e);
-            e.Handled = true;
+            if (e.Key == Key.D) { OpenCompareDialog_Click(sender, e); e.Handled = true; }
+            else if (e.Key == Key.F)
+            {
+                _vm.SwitchExplorerMode("Search");
+                GlobalSearchBox.Focus();
+                GlobalSearchBox.SelectAll();
+                e.Handled = true;
+            }
         }
         else if (Keyboard.Modifiers == ModifierKeys.Alt)
         {

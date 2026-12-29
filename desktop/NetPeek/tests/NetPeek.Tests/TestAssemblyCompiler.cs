@@ -123,6 +123,7 @@ internal static class TestAssemblyCompiler
             "System.Collections.dll",
             "System.Linq.dll",
             "System.Threading.Tasks.dll",
+            "System.ComponentModel.dll",
             "netstandard.dll"
         };
         return string.Join(" ", needed

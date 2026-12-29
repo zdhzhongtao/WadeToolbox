@@ -189,6 +189,8 @@ namespace MdViewer
             _switchingMode = true;
             try
             {
+                next = HistoryStore.NormalizeTabMode(next);
+
                 // 离开编辑态前先把页面里的字收回来，不然切到别的模式再切回来就没了
                 if (_currentMode == ModeSplit || _currentMode == ModeIr) await CaptureSourceTextAsync();
 
@@ -197,6 +199,8 @@ namespace MdViewer
                 await CaptureScrollAsync();
 
                 _currentMode = next;
+                if (!_session.IsUntitled && !string.IsNullOrEmpty(_currentPath))
+                    SetTabMode(_currentPath, next, deferSave: true);
                 if ((next == ModeSplit || next == ModeIr) && string.IsNullOrEmpty(_draftId))
                     _draftId = ImageStore.NewDraftId();
 
@@ -289,6 +293,7 @@ namespace MdViewer
 
             _sourceTimer.Stop();
             _sourceTimer.Start();
+            ScheduleRecoverySnapshot();
         }
 
         private async Task<string> ReadSourceTextAsync()
@@ -324,7 +329,7 @@ namespace MdViewer
         /// 防抖到期：只把正文换掉，不 Navigate、不重建页面。
         /// Markdig 渲染放到后台线程；回来后校验版本，迟到的结果不覆盖新一轮。
         /// </summary>
-        private async Task RefreshPreviewAsync(string overrideText = null)
+        private async Task RefreshPreviewAsync(string overrideText = null, bool forceFull = false)
         {
             if (_currentMode == ModeRead || _currentKind != KindMarkdown || !_session.HasDocument) return;
 
@@ -350,13 +355,19 @@ namespace MdViewer
             string body = ImageStore.InlineDraftImages(doc.BodyHtml, _draftId);
             if (!string.IsNullOrEmpty(_docHost))
             {
-                body = ImageRewriter.Rewrite(body, dir, _docHost);
+                string cacheBust = forceFull
+                    ? _docSeq.ToString(CultureInfo.InvariantCulture) + "-" + version.ToString(CultureInfo.InvariantCulture)
+                    : null;
+                body = ImageRewriter.Rewrite(body, dir, _docHost, cacheBust);
                 body = ImageRewriter.RewriteLinks(body, dir, _docHost);
             }
 
             FillToc();
             UpdateStatus();
-            PostToPage("previewHtml", body);
+            if (forceFull)
+                PostObjectToPage("previewHtml", new { html = body, force = true });
+            else
+                PostToPage("previewHtml", body);
             if (_currentMode != ModeIr) PostAnnotationsToPage();
         }
 
@@ -446,14 +457,32 @@ namespace MdViewer
             if (_saving) return false;
             if (!_session.HasDocument || _currentKind == KindEpub) return false;
             if (_session.IsUntitled) saveAs = true;
-            if (!_editDirty && !saveAs) return false;
+            bool refreshSplitOnly = !_editDirty && !saveAs && _currentMode == ModeSplit && _webReady;
+            if (!_editDirty && !saveAs && !refreshSplitOnly) return false;
 
             _saving = true;
             try
             {
                 _previewVersion++;
 
-                string text = _currentMode == ModeRead ? _currentText : await ReadSourceTextAsync();
+                string preReadText = _currentMode == ModeRead ? _currentText : await ReadSourceTextAsync();
+                if (refreshSplitOnly)
+                {
+                    if (preReadText != null && !string.Equals(preReadText, _currentText, StringComparison.Ordinal))
+                    {
+                        _editDirty = true;
+                    }
+                    else
+                    {
+                        _sourceTimer.Stop();
+                        await RefreshPreviewAsync(preReadText ?? _currentText, forceFull: true);
+                        _ = RefreshBacklinksAsync();
+                        StatusRight.Text = "已刷新右侧预览";
+                        return true;
+                    }
+                }
+
+                string text = preReadText;
                 if (text == null)
                 {
                     StatusRight.Text = "读不到当前源码，保存取消了";
@@ -507,6 +536,7 @@ namespace MdViewer
                         WikiLinks.InvalidateCache(oldPath);
                     }
                     ImageStore.CleanupDraft(_draftId);
+                    ClearCurrentRecoveryDraft();
                     _draftId = ImageStore.NewDraftId();
 
                     bool pathChanged = _session.IsUntitled || !NoteStore.SamePath(target, oldPath);
@@ -532,9 +562,20 @@ namespace MdViewer
                         }
                         finally { _editRenderAllowed = false; }
                     }
-                    else if (promotedMap != null && promotedMap.Count > 0)
+                    else
                     {
-                        PostObjectToPage("replaceAssetLinks", promotedMap);
+                        if (promotedMap != null && promotedMap.Count > 0)
+                            PostObjectToPage("replaceAssetLinks", promotedMap);
+
+                        if (_currentMode == ModeSplit && _webReady)
+                        {
+                            await RefreshPreviewAsync(text, forceFull: true);
+                            _ = RefreshBacklinksAsync();
+                        }
+                        else if (_currentMode == ModeIr && _webReady)
+                        {
+                            await RefreshPreviewAsync(text);
+                        }
                     }
 
                     UpdateWindowTitle();
@@ -564,14 +605,7 @@ namespace MdViewer
         /// <summary>把草稿里的 assets/ 前缀换成目标文档自己的 &lt;名&gt;.assets/。</summary>
         private static string ReplaceAssetLinks(string text, Dictionary<string, string> map)
         {
-            if (string.IsNullOrEmpty(text) || map == null || map.Count == 0) return text;
-            foreach (var pair in map)
-            {
-                text = text.Replace("](" + pair.Key + ")", "](" + pair.Value + ")")
-                           .Replace("src=\"" + pair.Key + "\"", "src=\"" + pair.Value + "\"")
-                           .Replace("src='" + pair.Key + "'", "src='" + pair.Value + "'");
-            }
-            return text;
+            return ImageStore.ReplaceAssetLinks(text, map);
         }
 
         private void Discard_Click(object sender, RoutedEventArgs e)
@@ -619,6 +653,8 @@ namespace MdViewer
 
             DiscardDraft();
             _currentMode = ModeRead;
+            if (!string.IsNullOrEmpty(_currentPath))
+                SetTabMode(_currentPath, ModeRead, deferSave: true);
             _editRenderAllowed = true;
             try { Render(); }
             finally { _editRenderAllowed = false; }
@@ -653,6 +689,7 @@ namespace MdViewer
         private void DiscardDraft()
         {
             ImageStore.CleanupDraft(_draftId);
+            ClearCurrentRecoveryDraft();
             _draftId = null;
             _editDirty = false;
             UpdateEditChrome();

@@ -306,7 +306,7 @@ def _generate_profile_id(tool: str, provider_id: str, existing_ids: set[str]) ->
 def _clean_base_alias(alias: str, tool: str = "") -> str:
     s = (alias or "").strip()
     s = re.sub(r"\s*[（(]\s*当前[^）)]*配置\s*[）)]\s*$", "", s)
-    s = re.sub(r"\s*\((?:claude|codex|kimi|gemini|opencode)\)\s*$", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"\s*\((?:claude|codex|kimi|gemini|opencode|copilot|dsh)\)\s*$", "", s, flags=re.IGNORECASE)
     s = re.sub(r"\s+共享\s*Key$", "", s, flags=re.IGNORECASE)
     s = re.sub(r"\s+#\d+$", "", s)
     return s.strip()

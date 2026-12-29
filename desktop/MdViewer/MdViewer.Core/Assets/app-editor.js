@@ -403,12 +403,35 @@
         }
     }
 
-    function applyPreviewHtml(html) {
+    function applyPreviewHtml(payload) {
         if (!editing) return;
+        var forceFull = false;
+        var html = payload;
+        if (payload && typeof payload === 'object') {
+            forceFull = !!payload.force;
+            html = payload.html;
+        }
         var markup = String(html == null ? '' : html);
 
         // Vditor / IR 自己渲染正文，宿主的回传只用于更新目录 / 状态
         if (vditor || irMode) return;
+
+        if (forceFull) {
+            var keepScrollY = window.scrollY || 0;
+            hideImageOverlay();
+            M.invalidateAnchors();
+            root.innerHTML = markup;
+            stampRawHashes(root);
+            enhanceInsertedNodes(Array.prototype.slice.call(root.children));
+            updateSplitFocusBlock();
+            if (typeof window.scrollTo === 'function' && window.scrollY !== keepScrollY) {
+                scrollSyncing = true;
+                window.scrollTo(0, keepScrollY);
+                clearTimeout(scrollSyncTimer);
+                scrollSyncTimer = setTimeout(function () { scrollSyncing = false; }, 90);
+            }
+            return;
+        }
 
         var tmp = document.createElement('div');
         tmp.innerHTML = markup;
@@ -482,14 +505,21 @@
         { id: 'h3', label: '三级标题', keys: 'h3 heading 标题 三级', insert: '### ' },
         { id: 'todo', label: '任务列表', keys: 'todo task check 待办 任务', insert: '- [ ] ' },
         { id: 'table', label: '3×3 表格', keys: 'table tab grid 表格', insert: '| 列 1 | 列 2 | 列 3 |\n| --- | --- | --- |\n| 内容 | 内容 | 内容 |\n| 内容 | 内容 | 内容 |\n' },
+        { id: 'table-picker', label: '表格行列选择器…', keys: 'table picker grid 表格 选择', custom: 'tablePicker' },
         { id: 'code', label: '代码块', keys: 'code fence 代码', insert: '```\n\n```\n' },
         { id: 'mermaid', label: 'Mermaid 流程图', keys: 'mermaid flow chart 图表 流程', insert: '```mermaid\nflowchart TD\n    A[开始] --> B[处理] --> C[结束]\n```\n' },
+        { id: 'plantuml', label: 'PlantUML 时序图', keys: 'plantuml puml uml 时序', insert: '```plantuml\n@startuml\nAlice -> Bob: Hello\n@enduml\n```\n' },
+        { id: 'vega', label: 'Vega-Lite 图表', keys: 'vega chart 图表', insert: '```vega-lite\n{\n  "mark": "bar",\n  "data": { "values": [{ "a": "A", "b": 28 }, { "a": "B", "b": 55 }] },\n  "encoding": { "x": { "field": "a", "type": "nominal" }, "y": { "field": "b", "type": "quantitative" } }\n}\n```\n' },
         { id: 'math', label: 'KaTeX 公式块', keys: 'math katex latex 公式', insert: '$$\nE = mc^2\n$$\n' },
         { id: 'note', label: 'Callout 备注', keys: 'note callout info 备注', insert: '> [!NOTE]\n> ' },
         { id: 'tip', label: 'Callout 提示', keys: 'tip callout 提示', insert: '> [!TIP]\n> ' },
         { id: 'warning', label: 'Callout 注意', keys: 'warning callout 注意', insert: '> [!WARNING]\n> ' },
         { id: 'caution', label: 'Callout 警告', keys: 'caution danger callout 警告', insert: '> [!CAUTION]\n> ' },
         { id: 'hr', label: '分割线', keys: 'hr divider line 分割线', insert: '\n---\n' },
+        { id: 'turn-p', label: '转为普通段落', keys: 'turn paragraph 段落 普通', custom: 'cmd:paragraph' },
+        { id: 'turn-quote', label: '转为引用块', keys: 'turn quote 引用', custom: 'cmd:quote' },
+        { id: 'turn-dup', label: '复制当前行', keys: 'duplicate copy line 复制行', custom: 'cmd:duplicateLine' },
+        { id: 'turn-del', label: '删除当前行', keys: 'delete line 删行 删除行', custom: 'cmd:deleteLine' },
         { id: 'date', label: '当前日期时间', keys: 'date time now 日期 时间', dynamic: function () {
             var d = new Date();
             var pad = function (n) { return n < 10 ? '0' + n : String(n); };
@@ -595,6 +625,16 @@
         if (cmd.hostAction) {
             insertAtCursor('', sourceBox);
             post(cmd.hostAction, '1');
+            return;
+        }
+        if (cmd.custom === 'tablePicker') {
+            insertAtCursor('', sourceBox);
+            openTablePicker();
+            return;
+        }
+        if (cmd.custom && cmd.custom.indexOf('cmd:') === 0) {
+            insertAtCursor('', sourceBox);
+            execEditCommand(cmd.custom.substring(4));
             return;
         }
         textToInsert = typeof cmd.dynamic === 'function' ? cmd.dynamic() : (cmd.insert || '');
@@ -712,10 +752,32 @@
             if (e.key === 'Tab') {
                 e.preventDefault();
                 handleTextareaTab(sourceBox, e.shiftKey);
+            } else if (handleEditorShortcutKeydown(e, sourceBox)) {
+                return;
+            } else if (handleAutoPairKeydown(sourceBox, e)) {
+                return;
             } else if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.isComposing && splitMode) {
                 if (handleSmartEnter(sourceBox)) e.preventDefault();
             }
         });
+        sourceBox.addEventListener('mouseup', function () {
+            setTimeout(function () {
+                updateFormatOverlay();
+                updateTableToolbarFromSource();
+                updateSplitFocusBlock();
+                if (typewriterMode) centerSourceCaret();
+            }, 0);
+        });
+        sourceBox.addEventListener('keyup', function () {
+            updateFormatOverlay();
+            updateTableToolbarFromSource();
+            updateSplitFocusBlock();
+            if (typewriterMode) centerSourceCaret();
+        });
+        sourceBox.addEventListener('scroll', function () {
+            hideFormatOverlay();
+            hideTableToolbar();
+        }, { passive: true });
 
         var grip = document.getElementById('split-grip');
         if (grip) {
@@ -776,10 +838,28 @@
         var holder = document.getElementById('vditor');
         if (!holder) return;
         // 仅监听真正编辑（characterData / 键盘 / 剪切 / 粘贴 / 失焦），不再因纯点击展开节点全量序列化大文档
-        holder.addEventListener('keyup', scheduleVditorSync, true);
+        holder.addEventListener('keydown', function (e) {
+            handleEditorShortcutKeydown(e, null);
+        }, true);
+        holder.addEventListener('keyup', function () {
+            scheduleVditorSync();
+            updateFormatOverlay();
+            updateIrFocusBlock();
+            if (typewriterMode) centerIrCaret();
+        }, true);
+        holder.addEventListener('mouseup', function () {
+            setTimeout(function () {
+                updateFormatOverlay();
+                updateIrFocusBlock();
+                if (typewriterMode) centerIrCaret();
+            }, 0);
+        }, true);
         holder.addEventListener('cut', scheduleVditorSync, true);
         holder.addEventListener('paste', scheduleVditorSync, true);
-        holder.addEventListener('blur', syncVditorSource, true);
+        holder.addEventListener('blur', function () {
+            syncVditorSource();
+            setTimeout(hideFormatOverlay, 120);
+        }, true);
         if (typeof MutationObserver !== 'undefined') {
             vditorObserver = new MutationObserver(function (mutations) {
                 for (var i = 0; i < mutations.length; i++) {
@@ -879,6 +959,731 @@
         if (!initVditor()) showIrFallback();
     }
 
+    // ───────────────────────── 1.3 通用 Markdown 编辑快捷键与命令引擎 ─────────────────────────
+
+    var typewriterMode = false;
+    var formatBarEl = null;
+    var tablePickerEl = null;
+    var tableToolbarEl = null;
+    var imgOverlayEl = null;
+    var activeEditImage = null;
+
+    function getCurrentLineBounds(val, pos) {
+        var start = val.lastIndexOf('\n', Math.max(0, pos - 1)) + 1;
+        var end = val.indexOf('\n', pos);
+        if (end < 0) end = val.length;
+        return { start: start, end: end };
+    }
+
+    function wrapSelection(target, left, right, placeholder) {
+        if (target) {
+            var val = target.value;
+            var start = target.selectionStart || 0;
+            var end = target.selectionEnd || 0;
+            var sel = val.substring(start, end);
+            if (sel && sel.length >= left.length + right.length &&
+                sel.substring(0, left.length) === left &&
+                sel.substring(sel.length - right.length) === right) {
+                var unwrapped = sel.substring(left.length, sel.length - right.length);
+                insertAtCursor(unwrapped, target);
+                try { target.setSelectionRange(start, start + unwrapped.length); } catch (e) { }
+                return;
+            }
+            var body = sel || placeholder || '';
+            var wrapped = left + body + right;
+            insertAtCursor(wrapped, target);
+            try {
+                target.setSelectionRange(start + left.length, start + left.length + body.length);
+            } catch (e) { }
+            return;
+        }
+        if (vditor && vditorReady) {
+            var vSel = '';
+            try { vSel = typeof vditor.getSelection === 'function' ? (vditor.getSelection() || '') : ''; } catch (e) { }
+            if (vSel && vSel.length >= left.length + right.length &&
+                vSel.substring(0, left.length) === left &&
+                vSel.substring(vSel.length - right.length) === right) {
+                insertAtCursor(vSel.substring(left.length, vSel.length - right.length), null);
+            } else {
+                insertAtCursor(left + (vSel || placeholder || '') + right, null);
+            }
+        }
+    }
+
+    function clearInlineFormat(text) {
+        return String(text || '')
+            .replace(/\*\*\*([\s\S]+?)\*\*\*/g, '$1')
+            .replace(/\*\*([\s\S]+?)\*\*/g, '$1')
+            .replace(/__([\s\S]+?)__/g, '$1')
+            .replace(/\*([^*\n]+)\*/g, '$1')
+            .replace(/~~([\s\S]+?)~~/g, '$1')
+            .replace(/==([\s\S]+?)==/g, '$1')
+            .replace(/`([^`\n]+)`/g, '$1');
+    }
+
+    function setLinePrefix(target, prefix, stripHeadingFirst) {
+        if (!target) {
+            insertAtCursor(prefix, null);
+            return;
+        }
+        var val = target.value;
+        var start = target.selectionStart || 0;
+        var end = target.selectionEnd || 0;
+        var ls = val.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
+        var le = val.indexOf('\n', end);
+        if (le < 0) le = val.length;
+        var lines = val.substring(ls, le).split('\n');
+        var next = [];
+        for (var i = 0; i < lines.length; i++) {
+            var line = lines[i];
+            if (stripHeadingFirst) {
+                line = line.replace(/^\s{0,3}#{1,6}\s+/, '');
+                next.push(prefix ? prefix + line : line);
+            } else if (prefix && line.indexOf(prefix) === 0) {
+                next.push(line.substring(prefix.length));
+            } else {
+                next.push(prefix + line);
+            }
+        }
+        var out = next.join('\n');
+        target.setSelectionRange(ls, le);
+        insertAtCursor(out, target);
+        try { target.setSelectionRange(ls, ls + out.length); } catch (e) { }
+    }
+
+    function moveOrCopyLines(target, dir, duplicate) {
+        if (!target) return;
+        var val = target.value;
+        var start = target.selectionStart || 0;
+        var end = target.selectionEnd || 0;
+        var allLines = val.split('\n');
+        var startLine = val.substring(0, start).split('\n').length - 1;
+        var endLine = val.substring(0, end).split('\n').length - 1;
+
+        if (duplicate) {
+            var slice = allLines.slice(startLine, endLine + 1);
+            allLines.splice(endLine + 1, 0, slice.join('\n'));
+            setSourceText(allLines.join('\n'));
+            var insertedLen = slice.join('\n').length + 1;
+            try { target.setSelectionRange(start + insertedLen, end + insertedLen); } catch (e) { }
+            return;
+        }
+        if (dir < 0 && startLine > 0) {
+            var above = allLines[startLine - 1];
+            allLines.splice(startLine - 1, 1);
+            allLines.splice(endLine, 0, above);
+            setSourceText(allLines.join('\n'));
+            var deltaUp = above.length + 1;
+            try { target.setSelectionRange(Math.max(0, start - deltaUp), Math.max(0, end - deltaUp)); } catch (e) { }
+        } else if (dir > 0 && endLine < allLines.length - 1) {
+            var below = allLines[endLine + 1];
+            allLines.splice(endLine + 1, 1);
+            allLines.splice(startLine, 0, below);
+            setSourceText(allLines.join('\n'));
+            var deltaDown = below.length + 1;
+            try { target.setSelectionRange(start + deltaDown, end + deltaDown); } catch (e) { }
+        }
+    }
+
+    function deleteCurrentLine(target) {
+        if (!target) return;
+        var val = target.value;
+        var pos = target.selectionStart || 0;
+        var b = getCurrentLineBounds(val, pos);
+        var delStart = b.start;
+        var delEnd = b.end < val.length ? b.end + 1 : b.end;
+        if (delEnd === val.length && delStart > 0) delStart--;
+        target.setSelectionRange(delStart, delEnd);
+        insertAtCursor('', target);
+    }
+
+    function toggleTaskLine(target) {
+        if (!target) { insertAtCursor('- [ ] ', null); return; }
+        var val = target.value;
+        var pos = target.selectionStart || 0;
+        var b = getCurrentLineBounds(val, pos);
+        var line = val.substring(b.start, b.end);
+        var next;
+        if (/^(\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[) (\]\s*.*)/.test(line)) {
+            next = line.replace(/^(\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[) (\]\s*.*)/, '$1x$2');
+        } else if (/^(\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[)[xX](\]\s*.*)/.test(line)) {
+            next = line.replace(/^(\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[)[xX](\]\s*.*)/, '$1 $2');
+        } else {
+            next = '- [ ] ' + line;
+        }
+        target.setSelectionRange(b.start, b.end);
+        insertAtCursor(next, target);
+    }
+
+    function execEditCommand(cmd, arg) {
+        var target = (splitMode || !vditor) ? sourceBox : null;
+        if (cmd === 'bold') wrapSelection(target, '**', '**', '加粗文本');
+        else if (cmd === 'italic') wrapSelection(target, '*', '*', '斜体文本');
+        else if (cmd === 'strike') wrapSelection(target, '~~', '~~', '删除线文本');
+        else if (cmd === 'inlineCode') wrapSelection(target, '`', '`', 'code');
+        else if (cmd === 'highlight') wrapSelection(target, '==', '==', '高亮文本');
+        else if (cmd === 'link') wrapSelection(target, '[', '](https://example.com)', '链接文本');
+        else if (cmd === 'image') post('shortcut', 'insertImageDialog');
+        else if (cmd === 'clearFormat') {
+            if (target) {
+                var s = target.selectionStart || 0;
+                var e = target.selectionEnd || 0;
+                if (e > s) {
+                    var cleaned = clearInlineFormat(target.value.substring(s, e));
+                    insertAtCursor(cleaned, target);
+                    try { target.setSelectionRange(s, s + cleaned.length); } catch (err) { }
+                }
+            } else if (vditor && typeof vditor.getSelection === 'function') {
+                var vSel = vditor.getSelection() || '';
+                if (vSel) insertAtCursor(clearInlineFormat(vSel), null);
+            }
+        }
+        else if (cmd === 'heading') {
+            var lv = Math.max(1, Math.min(6, parseInt(arg, 10) || 1));
+            setLinePrefix(target, new Array(lv + 1).join('#') + ' ', true);
+        }
+        else if (cmd === 'paragraph') setLinePrefix(target, '', true);
+        else if (cmd === 'quote') setLinePrefix(target, '> ', false);
+        else if (cmd === 'ul') setLinePrefix(target, '- ', false);
+        else if (cmd === 'ol') setLinePrefix(target, '1. ', false);
+        else if (cmd === 'task') setLinePrefix(target, '- [ ] ', false);
+        else if (cmd === 'toggleTask') toggleTaskLine(target);
+        else if (cmd === 'codeBlock') insertAtCursor('\n```\n\n```\n', target);
+        else if (cmd === 'table') openTablePicker();
+        else if (cmd === 'math') insertAtCursor('\n$$\nE = mc^2\n$$\n', target);
+        else if (cmd === 'hr') insertAtCursor('\n---\n', target);
+        else if (cmd === 'moveUp') moveOrCopyLines(target, -1, false);
+        else if (cmd === 'moveDown') moveOrCopyLines(target, 1, false);
+        else if (cmd === 'duplicateLine') moveOrCopyLines(target, 0, true);
+        else if (cmd === 'deleteLine') deleteCurrentLine(target);
+        else if (cmd === 'insertParagraphAfter' && target) {
+            var b = getCurrentLineBounds(target.value, target.selectionEnd || 0);
+            target.setSelectionRange(b.end, b.end);
+            insertAtCursor('\n\n', target);
+        }
+        hideFormatOverlay();
+    }
+
+    function isCtrlKLinkEnabled() {
+        return !document.body || document.body.getAttribute('data-edit-ctrlk-link') !== '0';
+    }
+
+    function handleEditorShortcutKeydown(e, target) {
+        if (!editing || e.isComposing) return false;
+        var ctrl = e.ctrlKey || e.metaKey;
+        var shift = e.shiftKey;
+        var alt = e.altKey;
+        var key = e.key || '';
+        var lower = key.toLowerCase();
+
+        // Alt+↑ / Alt+↓ / Alt+Shift+↓
+        if (alt && !ctrl && !shift && key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); execEditCommand('moveUp'); return true; }
+        if (alt && !ctrl && !shift && key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); execEditCommand('moveDown'); return true; }
+        if (alt && !ctrl && shift && key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); execEditCommand('duplicateLine'); return true; }
+        if (alt && !ctrl && shift && key === '5') { e.preventDefault(); e.stopPropagation(); execEditCommand('strike'); return true; }
+
+        // Ctrl+Alt+0 / X / T / M
+        if (ctrl && alt && !shift) {
+            if (lower === '0') { e.preventDefault(); e.stopPropagation(); execEditCommand('paragraph'); return true; }
+            if (lower === 'x') { e.preventDefault(); e.stopPropagation(); execEditCommand('task'); return true; }
+            if (lower === 't') { e.preventDefault(); e.stopPropagation(); execEditCommand('table'); return true; }
+            if (lower === 'm') { e.preventDefault(); e.stopPropagation(); execEditCommand('math'); return true; }
+            return false;
+        }
+
+        // Ctrl+Shift+...
+        if (ctrl && shift && !alt) {
+            if (lower === 'x') { e.preventDefault(); e.stopPropagation(); execEditCommand('strike'); return true; }
+            if (lower === 'h') { e.preventDefault(); e.stopPropagation(); execEditCommand('highlight'); return true; }
+            if (lower === 'i') { e.preventDefault(); e.stopPropagation(); execEditCommand('image'); return true; }
+            if (lower === 'q') { e.preventDefault(); e.stopPropagation(); execEditCommand('quote'); return true; }
+            if (lower === 'u') { e.preventDefault(); e.stopPropagation(); execEditCommand('ul'); return true; }
+            if (lower === 'o') { e.preventDefault(); e.stopPropagation(); execEditCommand('ol'); return true; }
+            if (lower === 'k') { e.preventDefault(); e.stopPropagation(); execEditCommand('codeBlock'); return true; }
+            if (key === '-' || key === '_') { e.preventDefault(); e.stopPropagation(); execEditCommand('hr'); return true; }
+            if (key === 'Backspace') { e.preventDefault(); e.stopPropagation(); execEditCommand('deleteLine'); return true; }
+            return false;
+        }
+
+        // Ctrl+...
+        if (ctrl && !shift && !alt) {
+            if (lower === 'b') { e.preventDefault(); e.stopPropagation(); execEditCommand('bold'); return true; }
+            if (lower === 'i') { e.preventDefault(); e.stopPropagation(); execEditCommand('italic'); return true; }
+            if (key === '`') { e.preventDefault(); e.stopPropagation(); execEditCommand('inlineCode'); return true; }
+            if (key === '\\') { e.preventDefault(); e.stopPropagation(); execEditCommand('clearFormat'); return true; }
+            if (lower === 'k' && isCtrlKLinkEnabled()) { e.preventDefault(); e.stopPropagation(); execEditCommand('link'); return true; }
+            if (key === 'Enter') { e.preventDefault(); e.stopPropagation(); execEditCommand('toggleTask'); return true; }
+            if (key >= '1' && key <= '6') { e.preventDefault(); e.stopPropagation(); execEditCommand('heading', key); return true; }
+        }
+        return false;
+    }
+
+    // ───────────────────────── 1.8 括号 / 引号上下文自动配对 ─────────────────────────
+
+    var AUTO_PAIRS = {
+        '(': ')', '[': ']', '{': '}', '"': '"', "'": "'", '`': '`',
+        '（': '）', '【': '】', '《': '》', '“': '”'
+    };
+    var AUTO_CLOSES = { ')': '(', ']': '[', '}': '{', '"': '"', "'": "'", '`': '`', '）': '（', '】': '【', '》': '《', '”': '“' };
+
+    function isInsideFenceOrMath(val, pos) {
+        var before = val.substring(0, pos);
+        var lines = before.split('\n');
+        var inFence = false;
+        var fenceChar = '';
+        var fenceLen = 0;
+        var mathCount = 0;
+        for (var i = 0; i < lines.length; i++) {
+            var line = lines[i];
+            var fm = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+            if (fm) {
+                if (!inFence) {
+                    if (fm[1][0] !== '`' || fm[2].indexOf('`') < 0) {
+                        inFence = true; fenceChar = fm[1][0]; fenceLen = fm[1].length;
+                    }
+                } else if (fm[1][0] === fenceChar && fm[1].length >= fenceLen && /^\s*$/.test(fm[2])) {
+                    inFence = false;
+                }
+            }
+            if (!inFence && /^\s*\$\$\s*$/.test(line)) mathCount++;
+        }
+        if (inFence || (mathCount % 2 === 1)) return true;
+        return false;
+    }
+
+    function isInsideInlineCode(val, pos) {
+        var lineStart = val.lastIndexOf('\n', Math.max(0, pos - 1)) + 1;
+        var beforeCaret = val.substring(lineStart, pos);
+        var ticks = 0;
+        for (var i = 0; i < beforeCaret.length; i++) {
+            if (beforeCaret[i] === '`' && (i === 0 || beforeCaret[i - 1] !== '\\')) ticks++;
+        }
+        return (ticks % 2) === 1;
+    }
+
+    function handleAutoPairKeydown(target, e) {
+        if (!target || e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return false;
+        var val = target.value;
+        var start = target.selectionStart;
+        var end = target.selectionEnd;
+        if (start === null || end === null) return false;
+
+        if (e.key === 'Backspace' && start === end && start > 0 && end < val.length) {
+            var prev = val[start - 1];
+            var next = val[end];
+            if (AUTO_PAIRS[prev] === next) {
+                e.preventDefault();
+                target.setSelectionRange(start - 1, end + 1);
+                insertAtCursor('', target);
+                return true;
+            }
+            return false;
+        }
+
+        var ch = e.key;
+        if (!ch || ch.length !== 1) return false;
+        if (start > 0 && val[start - 1] === '\\') return false;
+
+        // 已有选区时直接用成对符号包裹
+        if (end > start && AUTO_PAIRS[ch]) {
+            e.preventDefault();
+            var sel = val.substring(start, end);
+            insertAtCursor(ch + sel + AUTO_PAIRS[ch], target);
+            try { target.setSelectionRange(start + 1, start + 1 + sel.length); } catch (err) { }
+            return true;
+        }
+
+        // 光标右侧已是同一闭合符则直接跳过
+        if (start === end && AUTO_CLOSES[ch] && val[end] === ch) {
+            e.preventDefault();
+            try { target.setSelectionRange(end + 1, end + 1); } catch (err) { }
+            return true;
+        }
+
+        if (!AUTO_PAIRS[ch]) return false;
+        if (isInsideFenceOrMath(val, start)) return false;
+        if (ch !== '`' && isInsideInlineCode(val, start)) return false;
+
+        e.preventDefault();
+        insertAtCursor(ch + AUTO_PAIRS[ch], target);
+        try { target.setSelectionRange(start + 1, start + 1); } catch (err) { }
+        return true;
+    }
+
+    // ───────────────────────── 1.4 编辑态选区格式浮层 ─────────────────────────
+
+    function hideFormatOverlay() {
+        if (formatBarEl) formatBarEl.classList.remove('on');
+    }
+
+    function ensureFormatOverlay() {
+        if (formatBarEl) return formatBarEl;
+        formatBarEl = document.createElement('div');
+        formatBarEl.className = 'edit-format-bar';
+        formatBarEl.setAttribute('role', 'toolbar');
+        formatBarEl.setAttribute('aria-label', '编辑格式');
+        formatBarEl.innerHTML =
+            '<button type="button" data-ecmd="bold" title="加粗 (Ctrl+B)"><b>B</b></button>' +
+            '<button type="button" data-ecmd="italic" title="斜体 (Ctrl+I)"><i>I</i></button>' +
+            '<button type="button" data-ecmd="strike" title="删除线 (Alt+Shift+5)"><s>S</s></button>' +
+            '<button type="button" data-ecmd="inlineCode" title="行内代码 (Ctrl+`)">&lt;/&gt;</button>' +
+            '<button type="button" data-ecmd="highlight" title="高亮 (Ctrl+Shift+H)">高亮</button>' +
+            '<button type="button" data-ecmd="link" title="链接 (Ctrl+K)">链接</button>' +
+            '<button type="button" data-ecmd="clearFormat" title="清除格式 (Ctrl+\\)">清格式</button>';
+        formatBarEl.addEventListener('mousedown', function (e) { e.preventDefault(); });
+        formatBarEl.addEventListener('click', function (e) {
+            var btn = e.target && e.target.closest ? e.target.closest('button[data-ecmd]') : null;
+            if (!btn) return;
+            execEditCommand(btn.getAttribute('data-ecmd'));
+        });
+        document.body.appendChild(formatBarEl);
+        return formatBarEl;
+    }
+
+    function updateFormatOverlay() {
+        if (!editing) { hideFormatOverlay(); return; }
+        var show = false;
+        var top = 16;
+        var left = 24;
+
+        if (splitMode && sourceBox && document.activeElement === sourceBox) {
+            var s = sourceBox.selectionStart || 0;
+            var e = sourceBox.selectionEnd || 0;
+            if (e > s && sourceBox.value.substring(s, e).trim().length > 0) {
+                var rect = sourceBox.getBoundingClientRect();
+                var beforeLines = sourceBox.value.substring(0, s).split('\n').length;
+                top = rect.top + Math.max(8, Math.min(rect.height - 48, beforeLines * 22 - (sourceBox.scrollTop || 0) - 38));
+                left = rect.left + 20;
+                show = true;
+            }
+        } else if (irMode && window.getSelection) {
+            var sel = window.getSelection();
+            if (sel && !sel.isCollapsed && sel.rangeCount > 0 && String(sel.toString() || '').trim().length > 0) {
+                var range = sel.getRangeAt(0);
+                var r = range.getBoundingClientRect ? range.getBoundingClientRect() : null;
+                if (r && (r.width > 0 || r.height > 0)) {
+                    top = r.top - 40;
+                    if (top < 8) top = r.bottom + 8;
+                    left = r.left + r.width / 2 - 140;
+                    show = true;
+                }
+            }
+        }
+
+        if (!show) { hideFormatOverlay(); return; }
+        var bar = ensureFormatOverlay();
+        bar.classList.add('on');
+        top = Math.max(8, Math.min(top, window.innerHeight - 44));
+        left = Math.max(8, Math.min(left, window.innerWidth - 320));
+        bar.style.top = Math.round(top) + 'px';
+        bar.style.left = Math.round(left) + 'px';
+    }
+
+    // ───────────────────────── 1.6 表格结构工具与行列选择器 ─────────────────────────
+
+    function buildPipeTable(rows, cols) {
+        var r = Math.max(2, Math.min(12, rows || 3));
+        var c = Math.max(2, Math.min(10, cols || 3));
+        var head = [];
+        var sep = [];
+        var body = [];
+        for (var j = 0; j < c; j++) { head.push('列 ' + (j + 1)); sep.push('---'); body.push('内容'); }
+        var lines = ['| ' + head.join(' | ') + ' |', '| ' + sep.join(' | ') + ' |'];
+        for (var i = 0; i < r - 1; i++) lines.push('| ' + body.join(' | ') + ' |');
+        return '\n' + lines.join('\n') + '\n';
+    }
+
+    function closeTablePicker() {
+        if (tablePickerEl) tablePickerEl.classList.remove('on');
+    }
+
+    function openTablePicker() {
+        if (!editing) return;
+        if (!tablePickerEl) {
+            tablePickerEl = document.createElement('div');
+            tablePickerEl.className = 'table-picker';
+            var html = '<div class="tp-title">插入表格（选择行列）</div><div class="tp-grid">';
+            for (var r = 2; r <= 6; r++) {
+                for (var c = 2; c <= 6; c++) {
+                    html += '<button type="button" class="tp-cell" data-r="' + r + '" data-c="' + c + '">' + r + '×' + c + '</button>';
+                }
+            }
+            html += '</div>';
+            tablePickerEl.innerHTML = html;
+            tablePickerEl.addEventListener('mousedown', function (e) { e.preventDefault(); });
+            tablePickerEl.addEventListener('click', function (e) {
+                var btn = e.target && e.target.closest ? e.target.closest('.tp-cell') : null;
+                if (!btn) return;
+                var rr = parseInt(btn.getAttribute('data-r'), 10);
+                var cc = parseInt(btn.getAttribute('data-c'), 10);
+                closeTablePicker();
+                insertAtCursor(buildPipeTable(rr, cc), (splitMode || !vditor) ? sourceBox : null);
+            });
+            document.body.appendChild(tablePickerEl);
+        }
+        tablePickerEl.style.left = '24px';
+        tablePickerEl.style.top = '56px';
+        tablePickerEl.classList.add('on');
+    }
+
+    function parsePipeCells(line) {
+        var trimmed = line.trim();
+        if (trimmed.charAt(0) === '|') trimmed = trimmed.substring(1);
+        if (trimmed.charAt(trimmed.length - 1) === '|') trimmed = trimmed.substring(0, trimmed.length - 1);
+        return trimmed.split('|').map(function (c) { return c.trim(); });
+    }
+
+    function findTableBlockAtCaret(val, pos) {
+        var lines = val.split('\n');
+        var lineIdx = val.substring(0, pos).split('\n').length - 1;
+        if (lineIdx < 0 || lineIdx >= lines.length || lines[lineIdx].indexOf('|') < 0) return null;
+        var start = lineIdx;
+        while (start > 0 && lines[start - 1].indexOf('|') >= 0 && lines[start - 1].trim().length > 0) start--;
+        var end = lineIdx;
+        while (end < lines.length - 1 && lines[end + 1].indexOf('|') >= 0 && lines[end + 1].trim().length > 0) end++;
+        if (end - start < 1) return null;
+        if (!/^[\s|:\-]+$/.test(lines[start + 1])) return null;
+        var beforeInLine = lines[lineIdx].substring(0, pos - lines.slice(0, lineIdx).join('\n').length - (lineIdx > 0 ? 1 : 0));
+        var colIdx = Math.max(0, (beforeInLine.replace(/^\s*\|/, '').match(/\|/g) || []).length);
+        return { lines: lines, start: start, end: end, rowIdx: lineIdx - start, colIdx: colIdx };
+    }
+
+    function operateSourceTable(op, arg) {
+        if (!sourceBox) return;
+        var info = findTableBlockAtCaret(sourceBox.value, sourceBox.selectionStart || 0);
+        if (!info) return;
+        var grid = [];
+        for (var i = info.start; i <= info.end; i++) grid.push(parsePipeCells(info.lines[i]));
+        var cols = grid[0].length;
+        var c = Math.max(0, Math.min(cols - 1, info.colIdx));
+        var r = info.rowIdx;
+
+        if (op === 'rowAbove') grid.splice(Math.max(2, r), 0, new Array(cols).fill(''));
+        else if (op === 'rowBelow') grid.splice(Math.max(2, r + 1), 0, new Array(cols).fill(''));
+        else if (op === 'delRow' && r >= 2 && grid.length > 3) grid.splice(r, 1);
+        else if (op === 'colLeft') { for (var a = 0; a < grid.length; a++) grid[a].splice(c, 0, a === 1 ? '---' : ''); cols++; }
+        else if (op === 'colRight') { for (var b = 0; b < grid.length; b++) grid[b].splice(c + 1, 0, b === 1 ? '---' : ''); cols++; }
+        else if (op === 'delCol' && cols > 2) { for (var d = 0; d < grid.length; d++) grid[d].splice(c, 1); cols--; }
+        else if (op === 'align') {
+            grid[1][c] = arg === 'center' ? ':---:' : (arg === 'right' ? '---:' : ':---');
+        } else if (op === 'moveColLeft' && c > 0) {
+            for (var ml = 0; ml < grid.length; ml++) { var tmpL = grid[ml][c - 1]; grid[ml][c - 1] = grid[ml][c]; grid[ml][c] = tmpL; }
+        } else if (op === 'moveColRight' && c < cols - 1) {
+            for (var mr = 0; mr < grid.length; mr++) { var tmpR = grid[mr][c + 1]; grid[mr][c + 1] = grid[mr][c]; grid[mr][c] = tmpR; }
+        }
+
+        // 格式化对齐：统一竖线和列宽
+        var widths = new Array(cols).fill(3);
+        for (var rr = 0; rr < grid.length; rr++) {
+            for (var cc = 0; cc < cols; cc++) {
+                var cellText = String(grid[rr][cc] == null ? '' : grid[rr][cc]);
+                grid[rr][cc] = cellText;
+                if (rr !== 1 && cellText.length > widths[cc]) widths[cc] = cellText.length;
+            }
+        }
+        var formatted = grid.map(function (row, ri) {
+            return '| ' + row.map(function (cell, ci) {
+                if (ri === 1) {
+                    var leftColon = cell.charAt(0) === ':';
+                    var rightColon = cell.charAt(cell.length - 1) === ':';
+                    var dashes = new Array(Math.max(3, widths[ci] - (leftColon ? 1 : 0) - (rightColon ? 1 : 0)) + 1).join('-');
+                    return (leftColon ? ':' : '') + dashes + (rightColon ? ':' : '');
+                }
+                return cell + new Array(Math.max(0, widths[ci] - cell.length) + 1).join(' ');
+            }).join(' | ') + ' |';
+        });
+
+        info.lines.splice.apply(info.lines, [info.start, info.end - info.start + 1].concat(formatted));
+        setSourceText(info.lines.join('\n'));
+    }
+
+    function hideTableToolbar() {
+        if (tableToolbarEl) tableToolbarEl.classList.remove('on');
+    }
+
+    function updateTableToolbarFromSource() {
+        if (!splitMode || !sourceBox) { hideTableToolbar(); return; }
+        var info = findTableBlockAtCaret(sourceBox.value, sourceBox.selectionStart || 0);
+        if (!info) { hideTableToolbar(); return; }
+        if (!tableToolbarEl) {
+            tableToolbarEl = document.createElement('div');
+            tableToolbarEl.className = 'table-edit-toolbar';
+            tableToolbarEl.innerHTML =
+                '<button type="button" data-top="rowAbove">+上行</button>' +
+                '<button type="button" data-top="rowBelow">+下行</button>' +
+                '<button type="button" data-top="delRow">删行</button>' +
+                '<button type="button" data-top="colLeft">+左列</button>' +
+                '<button type="button" data-top="colRight">+右列</button>' +
+                '<button type="button" data-top="delCol">删列</button>' +
+                '<button type="button" data-top="align" data-arg="left">左</button>' +
+                '<button type="button" data-top="align" data-arg="center">中</button>' +
+                '<button type="button" data-top="align" data-arg="right">右</button>' +
+                '<button type="button" data-top="moveColLeft">←列</button>' +
+                '<button type="button" data-top="moveColRight">列→</button>' +
+                '<button type="button" data-top="format">对齐</button>';
+            tableToolbarEl.addEventListener('mousedown', function (e) { e.preventDefault(); });
+            tableToolbarEl.addEventListener('click', function (e) {
+                var btn = e.target && e.target.closest ? e.target.closest('button[data-top]') : null;
+                if (!btn) return;
+                operateSourceTable(btn.getAttribute('data-top'), btn.getAttribute('data-arg'));
+            });
+            document.body.appendChild(tableToolbarEl);
+        }
+        var rect = sourceBox.getBoundingClientRect();
+        tableToolbarEl.style.left = Math.max(12, Math.round(rect.left + 12)) + 'px';
+        tableToolbarEl.style.top = Math.max(8, Math.round(rect.top + 8)) + 'px';
+        tableToolbarEl.classList.add('on');
+    }
+
+    // ───────────────────────── 1.7 编辑态打字机 / 专注行 ─────────────────────────
+
+    function setTypewriterMode(on) {
+        typewriterMode = on === true || on === 1 || on === '1' || on === 'true';
+        document.body.classList.toggle('typewriter-mode', typewriterMode);
+        if (typewriterMode) {
+            if (splitMode) centerSourceCaret();
+            else if (irMode) centerIrCaret();
+        }
+    }
+
+    function centerSourceCaret() {
+        if (!sourceBox || !typewriterMode) return;
+        var pos = sourceBox.selectionStart || 0;
+        var line = sourceBox.value.substring(0, pos).split('\n').length;
+        var lineHeight = parseFloat(getComputedStyle(sourceBox).lineHeight) || 24;
+        sourceBox.scrollTop = Math.max(0, line * lineHeight - sourceBox.clientHeight / 2);
+    }
+
+    function centerIrCaret() {
+        if (!irMode || !typewriterMode || !window.getSelection) return;
+        var sel = window.getSelection();
+        if (!sel || sel.rangeCount === 0) return;
+        var node = sel.anchorNode;
+        var el = node && node.nodeType === 1 ? node : (node ? node.parentElement : null);
+        if (el && el.scrollIntoView) {
+            try { el.scrollIntoView({ block: 'center', behavior: 'auto' }); } catch (e) { }
+        }
+    }
+
+    function updateIrFocusBlock() {
+        if (!irMode) return;
+        var holder = document.querySelector('#vditor .vditor-reset');
+        if (!holder) return;
+        var old = holder.querySelectorAll('.md-focus-active');
+        for (var i = 0; i < old.length; i++) old[i].classList.remove('md-focus-active');
+        var sel = window.getSelection ? window.getSelection() : null;
+        if (!sel || sel.rangeCount === 0) return;
+        var node = sel.anchorNode;
+        while (node && node.parentNode && node.parentNode !== holder) node = node.parentNode;
+        if (node && node.nodeType === 1) node.classList.add('md-focus-active');
+    }
+
+    function updateSplitFocusBlock() {
+        if (!splitMode || !sourceBox || !root) return;
+        var old = root.querySelectorAll('.md-focus-active');
+        for (var i = 0; i < old.length; i++) old[i].classList.remove('md-focus-active');
+        var line = sourceBox.value.substring(0, sourceBox.selectionStart || 0).split('\n').length - 1;
+        var nodes = root.querySelectorAll('[data-source-line]');
+        var best = null;
+        for (var j = 0; j < nodes.length; j++) {
+            var ln = parseInt(nodes[j].getAttribute('data-source-line'), 10);
+            if (isFinite(ln) && ln <= line) best = nodes[j];
+        }
+        if (best) best.classList.add('md-focus-active');
+    }
+
+    // ───────────────────────── 1.9 图片尺寸拖柄与对齐 ─────────────────────────
+
+    function hideImageOverlay() {
+        if (imgOverlayEl) imgOverlayEl.classList.remove('on');
+        activeEditImage = null;
+    }
+
+    function rewriteImageTagInSource(srcHint, widthPx, align) {
+        if (!srcHint) return;
+        var rawSrc = srcHint.replace(/^https:\/\/md(?:\d+|-doc)\.local\//i, '').replace(/[?&]_mdv=[^&#]*/i, '');
+        try { rawSrc = decodeURIComponent(rawSrc); } catch (e) { }
+        var cur = M.editor.getSource ? M.editor.getSource() : (sourceBox ? sourceBox.value : '');
+        var alignStyle = align === 'center' ? 'display:block;margin:12px auto;'
+            : align === 'right' ? 'display:block;margin:12px 0 12px auto;'
+            : 'display:block;margin:12px auto 12px 0;';
+        var newTag = '<img src="' + rawSrc + '" width="' + Math.round(widthPx) + '" style="max-width:100%;' + alignStyle + '" />';
+        var escaped = rawSrc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        var mdRe = new RegExp('!\\[[^\\]]*\\]\\(<?' + escaped + '>?\\)', 'i');
+        var htmlRe = new RegExp('<img\\b[^>]*src=["\']' + escaped + '["\'][^>]*>', 'i');
+        var updated = cur;
+        if (mdRe.test(cur)) updated = cur.replace(mdRe, newTag);
+        else if (htmlRe.test(cur)) updated = cur.replace(htmlRe, newTag);
+        if (updated !== cur) setSourceText(updated);
+    }
+
+    function showImageOverlay(img) {
+        if (!editing || !img) return;
+        activeEditImage = img;
+        if (!imgOverlayEl) {
+            imgOverlayEl = document.createElement('div');
+            imgOverlayEl.className = 'img-resize-overlay';
+            imgOverlayEl.innerHTML =
+                '<div class="img-resize-bar">' +
+                '<button type="button" data-isize="25">25%</button>' +
+                '<button type="button" data-isize="50">50%</button>' +
+                '<button type="button" data-isize="75">75%</button>' +
+                '<button type="button" data-isize="100">100%</button>' +
+                '<button type="button" data-ialign="left">左</button>' +
+                '<button type="button" data-ialign="center">中</button>' +
+                '<button type="button" data-ialign="right">右</button>' +
+                '<button type="button" data-iact="close">×</button>' +
+                '</div>' +
+                '<div class="img-resize-handle" title="拖动调整宽度"></div>';
+            imgOverlayEl.addEventListener('click', function (e) {
+                var btn = e.target && e.target.closest ? e.target.closest('button') : null;
+                if (!btn || !activeEditImage) return;
+                if (btn.getAttribute('data-iact') === 'close') { hideImageOverlay(); return; }
+                var sz = btn.getAttribute('data-isize');
+                var al = btn.getAttribute('data-ialign');
+                var baseW = (activeEditImage.parentElement && activeEditImage.parentElement.clientWidth) || 720;
+                var w = sz ? Math.max(80, Math.round(baseW * parseInt(sz, 10) / 100)) : (activeEditImage.getBoundingClientRect().width || 400);
+                rewriteImageTagInSource(activeEditImage.getAttribute('src') || activeEditImage.src, w, al || 'center');
+                hideImageOverlay();
+            });
+            var handle = imgOverlayEl.querySelector('.img-resize-handle');
+            handle.addEventListener('mousedown', function (e) {
+                if (!activeEditImage) return;
+                e.preventDefault();
+                var startX = e.clientX;
+                var startW = activeEditImage.getBoundingClientRect().width || 300;
+                function onMove(ev) {
+                    var nw = Math.max(80, Math.min(1400, startW + (ev.clientX - startX)));
+                    activeEditImage.style.width = Math.round(nw) + 'px';
+                }
+                function onUp(ev) {
+                    window.removeEventListener('mousemove', onMove);
+                    window.removeEventListener('mouseup', onUp);
+                    var finalW = Math.max(80, Math.min(1400, startW + (ev.clientX - startX)));
+                    rewriteImageTagInSource(activeEditImage.getAttribute('src') || activeEditImage.src, finalW, 'center');
+                    hideImageOverlay();
+                }
+                window.addEventListener('mousemove', onMove);
+                window.addEventListener('mouseup', onUp);
+            });
+            document.body.appendChild(imgOverlayEl);
+        }
+        var r = img.getBoundingClientRect();
+        imgOverlayEl.style.left = Math.max(8, Math.round(r.left)) + 'px';
+        imgOverlayEl.style.top = Math.max(8, Math.round(r.top)) + 'px';
+        imgOverlayEl.style.width = Math.max(120, Math.round(r.width)) + 'px';
+        imgOverlayEl.style.height = Math.max(40, Math.round(r.height)) + 'px';
+        imgOverlayEl.classList.add('on');
+    }
+
+    if (editing && root) {
+        root.addEventListener('click', function (e) {
+            var img = e.target && e.target.closest ? e.target.closest('img') : null;
+            if (img) showImageOverlay(img);
+            else hideImageOverlay();
+        });
+    }
+
 
     M.editor = {
         bindSourceInput: bindSourceInput,
@@ -889,6 +1694,8 @@
         replaceAssetLinksInEditor: replaceAssetLinksInEditor,
         applyVditorTheme: applyVditorTheme,
         syncScrollFromPage: syncScrollFromPage,
+        execEditCommand: execEditCommand,
+        setTypewriterMode: setTypewriterMode,
         stampInitialHashes: function () { if (splitMode) stampRawHashes(root); },
         getSource: function () {
             if (vditor && vditorReady && typeof vditor.getValue === 'function') {

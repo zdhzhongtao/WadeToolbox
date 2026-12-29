@@ -1136,3 +1136,154 @@ test('复制富文本与公众号格式会把虚拟域名还原为相对路径',
   assert.doesNotMatch(wechat, /参考链接/, '站内相对链接不应被当成外链脚注');
   assert.match(wechat, /<a href="sub\/other\.md" style=/);
 });
+
+test('EPUB 虚拟域名还原、公众号五色批注内联与纯视图标题折叠', () => {
+  const dom = makePage(
+    'read',
+    '<div class="markdown-body">' +
+      '<h1 id="s1">章节一</h1>' +
+      '<p><img src="https://epub3.local/OEBPS/cover.jpg" alt="封面">' +
+      '<mark class="annot annot-c-green" data-color="green">绿高亮</mark>' +
+      '<mark class="annot annot-c-underline" data-color="underline">下划线</mark></p>' +
+      '<h2 id="s2">子节</h2><p>内容</p>' +
+      '</div>'
+  );
+  const w = dom.window;
+  const wechat = w.__mdviewer.exportInlineHtmlForWechat(true);
+  assert.match(wechat, /src="OEBPS\/cover\.jpg"/);
+  assert.doesNotMatch(wechat, /epub3\.local/);
+  assert.match(wechat, /border-bottom:2px solid/);
+
+  const foldBtn = w.document.querySelector('#s1 .heading-fold-btn');
+  assert.ok(foldBtn, '标题应带折叠按钮');
+  assert.ok(foldBtn.querySelector('svg'), '折叠按钮应使用 SVG 箭头而非原生字符');
+  assert.equal(foldBtn.textContent, '', '折叠按钮不应向标题 textContent 混入字符');
+  foldBtn.click();
+  assert.equal(w.document.querySelector('#s2').classList.contains('heading-folded-hidden'), true);
+  // 导出 HTML 与复制富文本时折叠按钮与隐藏状态会被清除
+  const exported = w.__mdviewer.exportHtml();
+  assert.doesNotMatch(exported, /heading-fold-btn/);
+  assert.doesNotMatch(exported, /heading-folded-hidden/);
+  const rich = w.__mdviewer.copyRichHtml();
+  assert.doesNotMatch(rich, /heading-fold-btn/);
+});
+
+test('分屏编辑快捷键、自动配对与离线图表卡片可用', () => {
+  const dom = makePage(
+    'mode-split',
+    '<div class="markdown-body"><p>预览</p></div><textarea id="source">hello</textarea>'
+  );
+  const w = dom.window;
+  const box = w.document.getElementById('source');
+  box.focus();
+  box.setSelectionRange(0, 5);
+  box.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'b', ctrlKey: true, bubbles: true, cancelable: true }));
+  assert.equal(box.value, '**hello**');
+
+  // Ctrl+Shift+T 不应被编辑态劫持为建表，仍保持软件内恢复标签
+  box.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'T', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+  assert.ok(messages(w, 'shortcut').some((m) => m.payload === 'reopenTab'));
+
+  // 自动配对括号
+  box.value = '';
+  box.setSelectionRange(0, 0);
+  box.dispatchEvent(new w.KeyboardEvent('keydown', { key: '(', bubbles: true, cancelable: true }));
+  assert.equal(box.value, '()');
+
+  // PlantUML 离线未装扩展时降级卡片展示
+  const dom2 = makePage(
+    'read',
+    '<div class="markdown-body"><pre><code class="language-plantuml">@startuml\n@enduml</code></pre></div>'
+  );
+  assert.ok(dom2.window.document.querySelector('.diagram-ext-fallback'), 'PlantUML 应渲染为离线降级卡片');
+});
+
+test('滚动后挂载 is-scrolled 过渡阴影且 readbar 位于底部不干扰融合标签', async () => {
+  const styleCss = fs.readFileSync(path.join(here, '..', 'MdViewer.Core', 'Assets', 'style.css'), 'utf8');
+  const rbMatch = /#readbar\s*\{([^}]*)\}/.exec(styleCss);
+  assert.ok(rbMatch, 'style.css 应定义 #readbar');
+  assert.match(rbMatch[1], /bottom:\s*0/);
+  assert.doesNotMatch(rbMatch[1], /(?<![a-z-])top:\s*0\s*;/);
+
+  const dom = makePage('read', '<div class="markdown-body"><p>内容</p></div>');
+  const w = dom.window;
+  Object.defineProperty(w, 'scrollY', { value: 120, configurable: true });
+  w.dispatchEvent(new w.Event('scroll'));
+  await new Promise((r) => w.requestAnimationFrame(() => r()));
+  assert.equal(w.document.body.classList.contains('is-scrolled'), true);
+
+  const exported = w.__mdviewer.exportHtml(null);
+  assert.doesNotMatch(exported, /class="[^"]*\bis-scrolled\b/);
+});
+
+test('分屏强制刷新 previewHtml(force:true) 重建右侧 DOM 与 Mermaid，且后续增量 Patch 仍复用哈希', async () => {
+  let mermaidRunCount = 0;
+  const dom = makePage(
+    'mode-split',
+    '<div class="markdown-body">' +
+      '<pre data-source-line="0"><code class="language-mermaid">graph TD; A--&gt;B;</code></pre>' +
+      '<p data-source-line="4"><img src="https://md1.local/pic.png?_mdv=1-1" alt="图"></p>' +
+    '</div><textarea id="source"># 原文\n\n保持选区</textarea>',
+    '',
+    (w) => {
+      w.scrollTo = () => {};
+      w.mermaid = {
+        initialize: () => {},
+        run: ({ nodes }) => {
+          mermaidRunCount += nodes.length;
+          for (const n of nodes) {
+            n.setAttribute('data-processed', 'true');
+            n.innerHTML = '<svg class="mock-svg"></svg>';
+          }
+          return Promise.resolve();
+        }
+      };
+    }
+  );
+  const w = dom.window;
+  const d = w.document;
+  const box = d.getElementById('source');
+  box.setSelectionRange(2, 4);
+
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const beforeMermaid = d.querySelector('.markdown-body .mermaid');
+  assert.ok(beforeMermaid, '初始应渲染 Mermaid 容器');
+  const initialRuns = mermaidRunCount;
+  assert.equal(initialRuns, 1, '初始应执行 1 次 mermaid.run');
+
+  // 即使 Mermaid 块哈希未变，force: true 也必须重建右侧 DOM 并重跑 mermaid.run，同时刷新图片 _mdv 参数
+  sendHostMessage(w, {
+    kind: 'previewHtml',
+    payload: {
+      force: true,
+      html:
+        '<pre data-source-line="0"><code class="language-mermaid">graph TD; A--&gt;B;</code></pre>' +
+        '<p data-source-line="4"><img src="https://md1.local/pic.png?_mdv=1-2" alt="图"></p>'
+    }
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  const afterMermaid = d.querySelector('.markdown-body .mermaid');
+  assert.ok(afterMermaid, '强制刷新后应存在 Mermaid 容器');
+  assert.notStrictEqual(afterMermaid, beforeMermaid, 'force: true 应重建右侧 DOM');
+  assert.ok(mermaidRunCount > initialRuns, 'force: true 应重新执行 mermaid.run');
+  assert.equal(d.querySelector('.markdown-body img').getAttribute('src'), 'https://md1.local/pic.png?_mdv=1-2');
+  assert.equal(box.value, '# 原文\n\n保持选区', '左侧源码不应被修改');
+  assert.equal(box.selectionStart, 2, '左侧光标选区起点应保留');
+  assert.equal(box.selectionEnd, 4, '左侧光标选区终点应保留');
+
+  // 强制刷新后应已补打 data-raw-hash，后续普通字符串增量 Patch 仍能复用未改 Mermaid 节点
+  const runsAfterForce = mermaidRunCount;
+  sendHostMessage(w, {
+    kind: 'previewHtml',
+    payload:
+      '<pre data-source-line="0"><code class="language-mermaid">graph TD; A--&gt;B;</code></pre>' +
+      '<p data-source-line="4"><img src="https://md1.local/pic.png?_mdv=1-2" alt="图"></p>' +
+      '<p data-source-line="6">追加段落</p>'
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  assert.strictEqual(d.querySelector('.markdown-body .mermaid'), afterMermaid, '后续增量 Patch 应继续复用未改 Mermaid 节点');
+  assert.equal(mermaidRunCount, runsAfterForce, '后续增量 Patch 不应重跑未改 Mermaid');
+  assert.match(d.querySelector('.markdown-body').textContent, /追加段落/);
+});

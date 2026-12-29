@@ -5,7 +5,7 @@
   "package": "aicli",
   "src_dir": "src",
   "entry": "aicli.cmd",
-  "description": "按 Agent 工具集中管理 API Key、模型切换、跨工具同步与用量报表（Claude / Codex / Kimi / Gemini / OpenCode）",
+  "description": "按 Agent 工具集中管理 API Key、模型切换、跨工具同步与用量报表（Claude / Codex / Kimi / Gemini / OpenCode / Copilot CLI / DeepSeek Harness）",
   "icon": "terminal",
   "color": "#6366f1",
   "order": 10,
@@ -28,7 +28,13 @@
     "%USERPROFILE%/.gemini/.env",
     "%USERPROFILE%/.config/opencode/opencode.json",
     "%USERPROFILE%/.copilot/mcp-config.json",
-    "%USERPROFILE%/.workbuddy/mcp.json"
+    "%USERPROFILE%/.workbuddy/mcp.json",
+    "%USERPROFILE%/.copilot/providers.json",
+    "%USERPROFILE%/.copilot/copilot-instructions.md",
+    "%USERPROFILE%/.dsh/profiles/desktop/cordis.patch.yml",
+    "%USERPROFILE%/.dsh/.credentials.yaml",
+    "%APPDATA%/Code/User/mcp.json",
+    "%USERPROFILE%/.mcp.json"
   ],
   "log_files": [
     {
@@ -234,7 +240,9 @@
             "codex",
             "kimi",
             "gemini",
-            "opencode"
+            "opencode",
+            "copilot",
+            "dsh"
           ],
           "required": true,
           "default": "claude"
@@ -257,7 +265,9 @@
             "codex",
             "kimi",
             "gemini",
-            "opencode"
+            "opencode",
+            "copilot",
+            "dsh"
           ],
           "multiple": true,
           "join": ","
@@ -312,7 +322,9 @@
             "codex",
             "kimi",
             "gemini",
-            "opencode"
+            "opencode",
+            "copilot",
+            "dsh"
           ],
           "required": false
         },
@@ -366,7 +378,9 @@
             "codex",
             "kimi",
             "gemini",
-            "opencode"
+            "opencode",
+            "copilot",
+            "dsh"
           ],
           "required": true
         },
@@ -526,7 +540,9 @@
             "codex",
             "kimi",
             "gemini",
-            "opencode"
+            "opencode",
+            "copilot",
+            "dsh"
           ]
         },
         {
@@ -573,7 +589,9 @@
             "codex",
             "kimi",
             "gemini",
-            "opencode"
+            "opencode",
+            "copilot",
+            "dsh"
           ],
           "required": true
         },
@@ -843,7 +861,9 @@
             "codex",
             "kimi",
             "gemini",
-            "opencode"
+            "opencode",
+            "copilot",
+            "dsh"
           ]
         },
         {
@@ -893,7 +913,9 @@
             "codex",
             "kimi",
             "gemini",
-            "opencode"
+            "opencode",
+            "copilot",
+            "dsh"
           ]
         },
         {
@@ -948,7 +970,9 @@
             "codex",
             "kimi",
             "gemini",
-            "opencode"
+            "opencode",
+            "copilot",
+            "dsh"
           ],
           "required": true
         },
@@ -1031,7 +1055,9 @@
             "codex",
             "kimi",
             "gemini",
-            "opencode"
+            "opencode",
+            "copilot",
+            "dsh"
           ],
           "required": true
         },
@@ -1154,7 +1180,9 @@
             "codex",
             "kimi",
             "gemini",
-            "opencode"
+            "opencode",
+            "copilot",
+            "dsh"
           ]
         },
         {
@@ -1281,7 +1309,9 @@
             "codex",
             "kimi",
             "gemini",
-            "opencode"
+            "opencode",
+            "copilot",
+            "dsh"
           ],
           "required": true
         },
@@ -1812,6 +1842,9 @@
             "codex",
             "gemini",
             "copilot",
+            "dsh",
+            "vscode",
+            "visualstudio",
             "workbuddy",
             "opencode",
             "agents",
@@ -1874,6 +1907,9 @@
             "codex",
             "gemini",
             "copilot",
+            "dsh",
+            "vscode",
+            "visualstudio",
             "workbuddy",
             "opencode",
             "agents",
@@ -1936,6 +1972,9 @@
             "codex",
             "gemini",
             "copilot",
+            "dsh",
+            "vscode",
+            "visualstudio",
             "workbuddy",
             "opencode",
             "agents",
@@ -2064,6 +2103,9 @@
             "codex",
             "gemini",
             "copilot",
+            "dsh",
+            "vscode",
+            "visualstudio",
             "workbuddy",
             "opencode"
           ],
@@ -2219,6 +2261,7 @@
           "enum": [
             "claude",
             "codex",
+            "copilot",
             "workbuddy",
             "agents"
           ],
@@ -2301,6 +2344,9 @@
             "codex",
             "gemini",
             "copilot",
+            "dsh",
+            "vscode",
+            "visualstudio",
             "workbuddy",
             "opencode"
           ],
@@ -2374,6 +2420,9 @@
             "codex",
             "gemini",
             "copilot",
+            "dsh",
+            "vscode",
+            "visualstudio",
             "workbuddy",
             "opencode"
           ],
@@ -3047,7 +3096,7 @@
         "inject"
       ],
       "label": "注入受托管 Rules 区块",
-      "description": "先预演 diff，确认后备份到 backups\\pack\\ 并原子更新 CLAUDE.md / AGENTS.md / GEMINI.md 受托管区块",
+      "description": "先预演 diff，确认后备份到 backups\\pack\\ 并原子更新 CLAUDE.md / AGENTS.md / GEMINI.md / .github/copilot-instructions.md",
       "mode": "danger",
       "menu": false,
       "confirm": true,
@@ -3109,7 +3158,7 @@
         "restore"
       ],
       "label": "回滚 ContextPack 规则区块",
-      "description": "从 backups\\pack\\ 备份回滚仓库 CLAUDE.md / AGENTS.md / GEMINI.md",
+      "description": "从 backups\\pack\\ 备份回滚仓库 CLAUDE.md / AGENTS.md / GEMINI.md / .github/copilot-instructions.md",
       "mode": "danger",
       "menu": false,
       "confirm": true,
@@ -3142,7 +3191,8 @@
           "enum": [
             "claude",
             "codex",
-            "gemini"
+            "gemini",
+            "copilot"
           ],
           "required": true
         },
@@ -3242,7 +3292,9 @@
             "codex",
             "kimi",
             "gemini",
-            "opencode"
+            "opencode",
+            "copilot",
+            "dsh"
           ],
           "required": true
         },
@@ -3363,7 +3415,9 @@
             "codex",
             "kimi",
             "gemini",
-            "opencode"
+            "opencode",
+            "copilot",
+            "dsh"
           ]
         },
         {
@@ -3461,7 +3515,9 @@
             "codex",
             "kimi",
             "gemini",
-            "opencode"
+            "opencode",
+            "copilot",
+            "dsh"
           ],
           "multiple": true,
           "join": ",",

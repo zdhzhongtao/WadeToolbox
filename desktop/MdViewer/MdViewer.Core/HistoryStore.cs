@@ -38,6 +38,9 @@ namespace MdViewer.Core
 
         /// <summary>被固定的标签（会话恢复后仍保持固定；关闭其他标签时保留）。</summary>
         public List<string> PinnedTabs { get; set; } = new List<string>();
+
+        /// <summary>每个标签的编辑/阅读模式（仅记录非默认 read 的值：split / ir）。</summary>
+        public Dictionary<string, string> TabModes { get; set; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>history.json 的读写与迁移。</summary>
@@ -188,6 +191,15 @@ namespace MdViewer.Core
             }
         }
 
+        /// <summary>将任意标签模式字符串归一化为 read / split / ir。</summary>
+        public static string NormalizeTabMode(string mode)
+        {
+            if (string.IsNullOrWhiteSpace(mode)) return "read";
+            string m = mode.Trim().ToLowerInvariant();
+            if (m == "split" || m == "ir") return m;
+            return "read";
+        }
+
         public static void Normalize(HistoryData data)
         {
             if (data == null) return;
@@ -282,6 +294,28 @@ namespace MdViewer.Core
                     kept.Add(full);
                 }
                 data.PinnedTabs = kept;
+            }
+
+            if (data.TabModes == null)
+            {
+                data.TabModes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            }
+            else
+            {
+                var open = new HashSet<string>(data.OpenTabs, StringComparer.OrdinalIgnoreCase);
+                var cleanedModes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var pair in data.TabModes)
+                {
+                    if (string.IsNullOrWhiteSpace(pair.Key)) continue;
+                    string mode = NormalizeTabMode(pair.Value);
+                    if (mode == "read") continue;
+                    string full;
+                    try { full = Path.GetFullPath(pair.Key.Trim()); }
+                    catch (Exception) { full = pair.Key.Trim(); }
+                    if (!open.Contains(full)) continue;
+                    cleanedModes[full] = mode;
+                }
+                data.TabModes = cleanedModes;
             }
         }
     }

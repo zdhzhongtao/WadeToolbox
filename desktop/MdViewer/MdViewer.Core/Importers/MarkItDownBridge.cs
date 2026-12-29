@@ -71,6 +71,22 @@ namespace MdViewer.Core.Importers
             return null;
         }
 
+        /// <summary>是否是 Windows 批处理脚本（.cmd / .bat），此类入口会经过 cmd.exe 解析参数。</summary>
+        public static bool IsBatchScript(string exePath)
+        {
+            if (string.IsNullOrWhiteSpace(exePath)) return false;
+            string ext = Path.GetExtension(exePath.Trim().Trim('"'));
+            return string.Equals(ext, ".cmd", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(ext, ".bat", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>是否包含可能被 cmd.exe 解释为命令分隔或变量展开的元字符（BatBadBut 防护）。</summary>
+        public static bool ContainsCmdMetacharacters(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            return path.IndexOfAny(new[] { '&', '|', '^', '%', '!', '(', ')', '<', '>', '\r', '\n', '"', ';' }) >= 0;
+        }
+
         public static ImportResult ConvertFile(
             string inputPath,
             string customExecutable = null,
@@ -89,6 +105,16 @@ namespace MdViewer.Core.Importers
                     + "如需转换 .pdf，可在本机终端安装：\n"
                     + "  pip install markitdown\n"
                     + "安装后无需重启，或在「设置」中指定 markitdown 路径即可自动启用。");
+            }
+
+            if (OperatingSystem.IsWindows() && IsBatchScript(exe) && ContainsCmdMetacharacters(inputPath))
+            {
+                return ImportResult.Fail(
+                    inputPath,
+                    engine,
+                    "出于安全考虑，当前检测到 markitdown 为批处理脚本（" + Path.GetFileName(exe) + "），"
+                    + "已拒绝包含特殊命令字符（如 & | ^ % ! ( ) < > \" ;）的文件路径。\n\n"
+                    + "请重命名文件移除特殊字符，或在「设置」中直接指定 markitdown.exe。");
             }
 
             try

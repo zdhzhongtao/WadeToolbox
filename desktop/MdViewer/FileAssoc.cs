@@ -48,7 +48,7 @@ namespace MdViewer
         public static AssocPlan Register(string exePath)
         {
             var existing = new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var ext in FileAssociation.Extensions)
+            foreach (var ext in FileAssociation.AllExtensions)
             {
                 try
                 {
@@ -92,11 +92,13 @@ namespace MdViewer
             {
                 try
                 {
+                    string ext = keyPath.Substring(keyPath.LastIndexOf('\\') + 1);
+                    string progId = FileAssociation.ProgIdFor(ext);
                     using (var key = Registry.CurrentUser.OpenSubKey(keyPath, true))
                     {
                         if (key == null) continue;
                         string value = key.GetValue(null) as string;
-                        if (!string.Equals(value, FileAssociation.ProgId, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (!string.Equals(value, progId, StringComparison.OrdinalIgnoreCase)) continue;
 
                         key.DeleteValue(string.Empty, false);
                         key.DeleteValue("Content Type", false);
@@ -104,7 +106,7 @@ namespace MdViewer
                     }
                     using (var openWith = Registry.CurrentUser.OpenSubKey(keyPath + @"\OpenWithProgids", true))
                     {
-                        if (openWith != null) openWith.DeleteValue(FileAssociation.ProgId, false);
+                        if (openWith != null) openWith.DeleteValue(progId, false);
                     }
                 }
                 catch (Exception ex)

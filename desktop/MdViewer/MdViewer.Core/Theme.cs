@@ -66,6 +66,10 @@ namespace MdViewer.Core
         public string NavActiveFg { get; set; } = "#1D4ED8";
         public string NavFg { get; set; } = "#475569";
 
+        /// <summary>标签栏槽位底色与非活动标签悬停底色。</summary>
+        public string TabStripBg { get; set; } = "#E6EBF2";
+        public string TabHoverBg { get; set; } = "#F1F5F9";
+
         /// <summary>滚动条滑块。</summary>
         public string ScrollThumb { get; set; } = "#CBD5E1";
         public string TrackBg { get; set; } = "#F1F5F9";
@@ -118,6 +122,9 @@ namespace MdViewer.Core
             NavActiveFg = "#93C5FD",
             NavFg = "#94A3B8",
 
+            TabStripBg = "#263244",
+            TabHoverBg = "#313F54",
+
             ScrollThumb = "#475569",
             TrackBg = "#1E293B"
         };
@@ -155,13 +162,17 @@ namespace MdViewer.Core
             theme.TextPrimary = fg;
             string navBg = Mix(bg, fg, markdown.IsDark ? 0.05 : 0.035);
             string hoverBg = Mix(bg, fg, 0.07);
+            string tabStripBg = Mix(bg, fg, 0.085);
+            string tabHoverBg = markdown.IsDark ? Mix(bg, fg, 0.135) : Mix(bg, fg, 0.042);
             string inputBg = Mix(bg, fg, 0.02);
 
-            // 可读性优先：浅色/低对比主题下不让次级与弱化文字在窗口/卡片/侧栏/悬停底上跌破 WCAG AA 4.5:1，
+            // 可读性优先：浅色/低对比主题下不让次级与弱化文字在窗口/卡片/侧栏/悬停/标签栏底上跌破 WCAG AA 4.5:1，
             // 也不让输入框边界跌破非文本对比度 3:1；高对比主题仍保留原来的层次感。
-            string[] textBgs = { bg, card, navBg, hoverBg };
+            string[] textBgs = { bg, card, navBg, hoverBg, tabStripBg, tabHoverBg };
             theme.TextSecondary = MixForMinContrast(fg, bg, 0.20, 0.20, 4.5, increaseAmount: false, textBgs);
             theme.TextMuted = MixForMinContrast(fg, bg, 0.42, 0.42, 4.5, increaseAmount: false, textBgs);
+            theme.TabStripBg = tabStripBg;
+            theme.TabHoverBg = tabHoverBg;
 
             theme.InputBg = inputBg;
             theme.InputBorder = MixForMinContrast(bg, fg, 0.28, 0.70, 3.0, increaseAmount: true, bg, card, inputBg);
@@ -533,6 +544,8 @@ namespace MdViewer.Core
                 { "ThemeNavActiveBg", NavActiveBg },
                 { "ThemeNavActiveFg", NavActiveFg },
                 { "ThemeNavFg", NavFg },
+                { "ThemeTabStripBg", TabStripBg },
+                { "ThemeTabHoverBg", TabHoverBg },
                 { "ThemeScrollThumb", ScrollThumb },
                 { "ThemeTrackBg", TrackBg }
             };

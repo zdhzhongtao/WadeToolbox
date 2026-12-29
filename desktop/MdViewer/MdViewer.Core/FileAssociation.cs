@@ -45,16 +45,32 @@ namespace MdViewer.Core
         public const string FriendlyName = "Markdown 文档";
         public const string ContentType = "text/markdown";
 
-        /// <summary>要接管的扩展名（写入时全部注册）。</summary>
+        public const string EpubProgId = "MdViewer.epub";
+        public const string EpubFriendlyName = "EPUB 电子书";
+        public const string EpubContentType = "application/epub+zip";
+        public const string EpubExtension = ".epub";
+
+        /// <summary>Markdown 扩展名列表（兼容历史引用）。</summary>
         public static readonly string[] Extensions = { ".md", ".markdown", ".mdown" };
 
+        /// <summary>全部关联扩展名（与 install.ps1 / MdViewer.iss 三端一致）。</summary>
+        public static readonly string[] AllExtensions = { ".md", ".markdown", ".mdown", ".epub" };
+
         public static string ProgIdKey => @"Software\Classes\" + ProgId;
+        public static string EpubProgIdKey => @"Software\Classes\" + EpubProgId;
 
         public static string ExtensionKey(string extension)
         {
             string ext = extension ?? string.Empty;
             if (!ext.StartsWith(".", StringComparison.Ordinal)) ext = "." + ext;
             return @"Software\Classes\" + ext;
+        }
+
+        public static string ProgIdFor(string extension)
+        {
+            return string.Equals(extension, EpubExtension, StringComparison.OrdinalIgnoreCase)
+                ? EpubProgId
+                : ProgId;
         }
 
         /// <summary>打开命令："C:\path\with space\MdViewer.exe" "%1"</summary>
@@ -77,48 +93,58 @@ namespace MdViewer.Core
         {
             var plan = new AssocPlan();
 
-            plan.Set.Add(new AssocValue { Key = ProgIdKey, Name = null, Value = FriendlyName });
-            plan.Set.Add(new AssocValue { Key = ProgIdKey + @"\DefaultIcon", Name = null, Value = IconFor(exePath) });
-            plan.Set.Add(new AssocValue { Key = ProgIdKey + @"\shell\open\command", Name = null, Value = CommandFor(exePath) });
+            AddProgIdEntries(plan, ProgIdKey, FriendlyName, exePath);
+            AddProgIdEntries(plan, EpubProgIdKey, EpubFriendlyName, exePath);
 
-            foreach (var ext in Extensions)
+            foreach (var ext in AllExtensions)
             {
                 string key = ExtensionKey(ext);
+                string progId = ProgIdFor(ext);
+                bool isEpub = string.Equals(ext, EpubExtension, StringComparison.OrdinalIgnoreCase);
 
                 string existing = LookupIgnoreCase(existingDefaults, ext);
 
                 bool canTakeDefault = string.IsNullOrWhiteSpace(existing)
-                                      || string.Equals(existing, ProgId, StringComparison.OrdinalIgnoreCase);
+                                      || string.Equals(existing, progId, StringComparison.OrdinalIgnoreCase);
                 if (canTakeDefault)
                 {
-                    plan.Set.Add(new AssocValue { Key = key, Name = null, Value = ProgId });
+                    plan.Set.Add(new AssocValue { Key = key, Name = null, Value = progId });
                 }
                 else
                 {
                     plan.SkippedDefaults.Add(ext + " 现在指向 " + existing);
                 }
 
-                plan.Set.Add(new AssocValue { Key = key, Name = "Content Type", Value = ContentType });
-                plan.Set.Add(new AssocValue { Key = key, Name = "PerceivedType", Value = "text" });
-                plan.Set.Add(new AssocValue { Key = key + @"\OpenWithProgids", Name = ProgId, Value = string.Empty });
+                plan.Set.Add(new AssocValue { Key = key, Name = "Content Type", Value = isEpub ? EpubContentType : ContentType });
+                if (!isEpub) plan.Set.Add(new AssocValue { Key = key, Name = "PerceivedType", Value = "text" });
+                plan.Set.Add(new AssocValue { Key = key + @"\OpenWithProgids", Name = progId, Value = string.Empty });
             }
 
             plan.DeleteKeys.Add(ProgIdKey);
+            plan.DeleteKeys.Add(EpubProgIdKey);
             plan.ConditionalClear.AddRange(ExtensionsToKeys());
             return plan;
+        }
+
+        private static void AddProgIdEntries(AssocPlan plan, string progIdKey, string friendlyName, string exePath)
+        {
+            plan.Set.Add(new AssocValue { Key = progIdKey, Name = null, Value = friendlyName });
+            plan.Set.Add(new AssocValue { Key = progIdKey + @"\DefaultIcon", Name = null, Value = IconFor(exePath) });
+            plan.Set.Add(new AssocValue { Key = progIdKey + @"\shell\open\command", Name = null, Value = CommandFor(exePath) });
         }
 
         public static AssocPlan PlanUnregister()
         {
             var plan = new AssocPlan();
             plan.DeleteKeys.Add(ProgIdKey);
+            plan.DeleteKeys.Add(EpubProgIdKey);
             plan.ConditionalClear.AddRange(ExtensionsToKeys());
-            foreach (var ext in Extensions)
+            foreach (var ext in AllExtensions)
             {
                 plan.DeleteValues.Add(new AssocValue
                 {
                     Key = ExtensionKey(ext) + @"\OpenWithProgids",
-                    Name = ProgId
+                    Name = ProgIdFor(ext)
                 });
             }
             return plan;
@@ -138,7 +164,7 @@ namespace MdViewer.Core
 
         private static IEnumerable<string> ExtensionsToKeys()
         {
-            foreach (var ext in Extensions) yield return ExtensionKey(ext);
+            foreach (var ext in AllExtensions) yield return ExtensionKey(ext);
         }
 
         /// <summary>注册表里 command 的值是不是指向当前这个 exe（判断"已关联"用）。</summary>

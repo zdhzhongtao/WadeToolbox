@@ -26,6 +26,7 @@ namespace MdViewer
         private MenuItem BreadcrumbMenuItem;
         private MenuItem QuietStatusBarMenuItem;
         private MenuItem FocusReadingMenuItem;
+        private MenuItem TypewriterMenuItem;
         private MenuItem AutoScrollOffMenuItem;
         private MenuItem AutoScroll1MenuItem;
         private MenuItem AutoScroll2MenuItem;
@@ -93,6 +94,7 @@ namespace MdViewer
             if (BreadcrumbMenuItem != null) BreadcrumbMenuItem.IsChecked = App.Settings != null && App.Settings.ShowBreadcrumb;
             if (QuietStatusBarMenuItem != null) QuietStatusBarMenuItem.IsChecked = App.Settings == null || App.Settings.QuietStatusBar;
             if (FocusReadingMenuItem != null) FocusReadingMenuItem.IsChecked = _focusReading;
+            if (TypewriterMenuItem != null) TypewriterMenuItem.IsChecked = App.Settings != null && App.Settings.TypewriterMode;
             if (PinMenuItem != null) PinMenuItem.IsChecked = Topmost;
             UpdateAutoScrollMenu();
             UpdateModeMenuChecks();
@@ -226,6 +228,10 @@ namespace MdViewer
             focus.IsChecked = _focusReading;
             if (bindFields) FocusReadingMenuItem = focus;
             items.Add(focus);
+            var typewriter = NewMenuCheckable("打字机模式（光标居中）", null, MenuTypewriter_Click);
+            typewriter.IsChecked = App.Settings != null && App.Settings.TypewriterMode;
+            if (bindFields) TypewriterMenuItem = typewriter;
+            items.Add(typewriter);
             items.Add(NewMenuLeaf("幻灯片演示", "Shift+F5", MenuSlideshow_Click));
 
             var autoScroll = NewMenuGroup("自动滚动");
@@ -312,6 +318,7 @@ namespace MdViewer
         private void PopulateHelpMenu(ItemCollection items)
         {
             items.Add(NewMenuLeaf("快捷键速查", "Ctrl+/", MenuShortcuts_Click));
+            items.Add(NewMenuLeaf("快捷键设置…", null, (s, e) => ShowSettings(SettingsWindow.SectionShortcuts)));
             items.Add(NewMenuLeaf("使用文档（HTML）", null, MenuHelpDoc_Click));
             items.Add(NewMenuLeaf("关于 Markdown 阅读器", null, MenuAbout_Click));
         }
@@ -386,6 +393,7 @@ namespace MdViewer
         private void MenuQuietStatusBar_Click(object sender, RoutedEventArgs e) => ToggleQuietStatusBar();
         private void MenuZen_Click(object sender, RoutedEventArgs e) => HandleShortcut("zen");
         private void MenuFocusReading_Click(object sender, RoutedEventArgs e) => ToggleFocusReading();
+        private void MenuTypewriter_Click(object sender, RoutedEventArgs e) => ToggleTypewriterMode();
         private void MenuSlideshow_Click(object sender, RoutedEventArgs e) => ToggleSlideshow();
         private void MenuAutoScroll_Click(object sender, RoutedEventArgs e)
         {

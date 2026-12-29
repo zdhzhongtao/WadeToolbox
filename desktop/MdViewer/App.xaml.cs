@@ -90,6 +90,9 @@ namespace MdViewer
             get { return _assetsReady; }
         }
 
+        /// <summary>启动时若配置文件损坏或回退备份，在此暂存提醒文案，主窗就绪后弹窗/Toast 提示。</summary>
+        public static string StartupSettingsWarning { get; private set; }
+
         /// <summary>后台释放/校验 vendor 与静态资源的任务；Render 前 await 确保就绪。</summary>
         public static Task AssetsInitTask { get; private set; } = Task.CompletedTask;
 
@@ -349,7 +352,10 @@ namespace MdViewer
             // 标注预读独立并行，不阻塞 AssetsInitTask 与首屏 HTML 预构建。
             NotesInitTask = Task.Run(InitNotesInBackground);
 
-            Settings = SettingsStore.Load(DataDir);
+            Settings = SettingsStore.LoadWithDiagnostics(DataDir, out string settingsWarning);
+            StartupSettingsWarning = settingsWarning;
+            if (!string.IsNullOrEmpty(settingsWarning))
+                Log.Info(settingsWarning);
             // 历史单独存 history.json；HistoryStore.Load 内部已执行 HistoryStore.Normalize，无需重复 Normalize。
             Settings.History = HistoryStore.Load(DataDir);
             StartupPerf.Mark("SettingsLoaded");

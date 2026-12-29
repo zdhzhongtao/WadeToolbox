@@ -50,6 +50,21 @@ namespace MdViewer
             get { return !_disposed && View.CoreWebView2 != null; }
         }
 
+        public bool IsDisposed
+        {
+            get { return _disposed; }
+        }
+
+        /// <summary>
+        /// 浏览器进程异常退出后丢弃已失效的控制器，供下一次 EnsureAsync 重建。
+        /// 不调用控制器的 Close：进程已经没了，跨进程释放只会干等。
+        /// </summary>
+        public void AbandonController()
+        {
+            if (_disposed) return;
+            View.AbandonController();
+        }
+
         /// <summary>在窗口建树之前轻量预热 CoreWebView2Environment。</summary>
         public static async Task<CoreWebView2Environment> PrewarmEnvironmentAsync(
             string userDataFolder, string browserArgs)
@@ -75,6 +90,7 @@ namespace MdViewer
             int initialWidth = 1000,
             int initialHeight = 700)
         {
+            if (_disposed) return null;
             if (IsReady) return View.CoreWebView2;
             StartupPerf.Mark("EnsureStart");
 

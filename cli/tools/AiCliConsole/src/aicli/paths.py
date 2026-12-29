@@ -59,7 +59,14 @@ class AppPaths:
     gemini_settings: Path
     gemini_rules_path: Path
     opencode_config: Path
+    copilot_providers_path: Path
     copilot_mcp_path: Path
+    copilot_skills_dir: Path
+    copilot_rules_path: Path
+    dsh_config: Path
+    dsh_credentials: Path
+    vscode_mcp_path: Path
+    visualstudio_mcp_path: Path
     workbuddy_mcp_path: Path
     workbuddy_skills_dir: Path
     workbuddy_rules_path: Path
@@ -77,6 +84,10 @@ class AppPaths:
             return self.gemini_env
         if tool == "opencode":
             return self.opencode_config
+        if tool == "copilot":
+            return self.copilot_providers_path
+        if tool == "dsh":
+            return self.dsh_config
         raise ValueError(f"未知工具: {tool}")
 
     def sessions_for(self, tool: str) -> Path | None:
@@ -86,7 +97,7 @@ class AppPaths:
             return self.codex_sessions
         if tool == "kimi":
             return self.kimi_sessions
-        if tool in ("gemini", "opencode"):
+        if tool in ("gemini", "opencode", "copilot", "dsh"):
             return None
         raise ValueError(f"未知工具: {tool}")
 
@@ -119,6 +130,10 @@ def get_paths() -> AppPaths:
         localappdata_dir = (Path(raw) if raw else home / "AppData" / "Local") / "AiCliConsole"
 
     hub_dir = appdata_dir / "hub"
+    roaming_root = (home / "AppData" / "Roaming") if home_env else Path(os.environ.get("APPDATA") or str(home / "AppData" / "Roaming"))
+    dsh_desktop = home / ".dsh" / "profiles" / "desktop" / "cordis.patch.yml"
+    dsh_web = home / ".dsh" / "profiles" / "web" / "cordis.patch.yml"
+    dsh_config = dsh_web if (not dsh_desktop.exists() and dsh_web.exists()) else dsh_desktop
 
     return AppPaths(
         home=home,
@@ -165,7 +180,14 @@ def get_paths() -> AppPaths:
         gemini_settings=home / ".gemini" / "settings.json",
         gemini_rules_path=home / ".gemini" / "GEMINI.md",
         opencode_config=home / ".config" / "opencode" / "opencode.json",
+        copilot_providers_path=home / ".copilot" / "providers.json",
         copilot_mcp_path=home / ".copilot" / "mcp-config.json",
+        copilot_skills_dir=home / ".copilot" / "skills",
+        copilot_rules_path=home / ".copilot" / "copilot-instructions.md",
+        dsh_config=dsh_config,
+        dsh_credentials=home / ".dsh" / ".credentials.yaml",
+        vscode_mcp_path=roaming_root / "Code" / "User" / "mcp.json",
+        visualstudio_mcp_path=home / ".mcp.json",
         workbuddy_mcp_path=home / ".workbuddy" / "mcp.json",
         workbuddy_skills_dir=home / ".workbuddy" / "skills",
         workbuddy_rules_path=home / ".workbuddy" / "USER.md",

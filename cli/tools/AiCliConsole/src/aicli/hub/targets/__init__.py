@@ -8,9 +8,12 @@ from .base import HubTargetAdapter
 from .claude import ClaudeAdapter
 from .codex import CodexAdapter
 from .copilot import CopilotAdapter
+from .dsh import DshAdapter
 from .gemini import GeminiAdapter
 from .kimi import KimiAdapter
 from .opencode import OpenCodeAdapter
+from .visualstudio import VisualStudioAdapter
+from .vscode import VSCodeAdapter
 from .workbuddy import WorkBuddyAdapter
 
 _TARGET_ADAPTERS: dict[str, HubTargetAdapter] = {
@@ -18,6 +21,9 @@ _TARGET_ADAPTERS: dict[str, HubTargetAdapter] = {
     "codex": CodexAdapter(),
     "gemini": GeminiAdapter(),
     "copilot": CopilotAdapter(),
+    "dsh": DshAdapter(),
+    "vscode": VSCodeAdapter(),
+    "visualstudio": VisualStudioAdapter(),
     "workbuddy": WorkBuddyAdapter(),
     "opencode": OpenCodeAdapter(),
     "agents": AgentsDirAdapter(),

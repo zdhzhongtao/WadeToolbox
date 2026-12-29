@@ -37,7 +37,8 @@ namespace MdViewer
 
                 if (hasTabs)
                 {
-                    Toolbar.SetResourceReference(Border.BackgroundProperty, "ThemeNavBg");
+                    Toolbar.SetResourceReference(Border.BackgroundProperty, "ThemeTabStripBg");
+                    if (ToolbarBottomDivider != null) ToolbarBottomDivider.Visibility = Visibility.Visible;
                     if (TitleGroup != null) TitleGroup.Visibility = Visibility.Collapsed;
                     if (ToolbarLeftCol != null) ToolbarLeftCol.Width = new GridLength(1, GridUnitType.Star);
                     if (ToolbarCenterCol != null) ToolbarCenterCol.Width = new GridLength(0);
@@ -46,6 +47,7 @@ namespace MdViewer
                 else
                 {
                     Toolbar.SetResourceReference(Border.BackgroundProperty, "ThemeCardBg");
+                    if (ToolbarBottomDivider != null) ToolbarBottomDivider.Visibility = Visibility.Visible;
                     if (ToolbarLeftCol != null) ToolbarLeftCol.Width = new GridLength(1, GridUnitType.Star);
                     if (ToolbarCenterCol != null) ToolbarCenterCol.Width = GridLength.Auto;
                     if (ToolbarRightCol != null) ToolbarRightCol.Width = new GridLength(1, GridUnitType.Star);

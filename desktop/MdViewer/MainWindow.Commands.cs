@@ -135,7 +135,7 @@ namespace MdViewer
 
         private bool _focusReading;
 
-        /// <summary>专注段落：只保留鼠标悬停段落的清晰度，其余淡化。只影响阅读态。</summary>
+        /// <summary>专注段落：阅读态保留悬停段清晰，分屏/IR 编辑态保留当前光标所在块清晰，其余淡化。</summary>
         private void ToggleFocusReading()
         {
             if (!_session.HasDocument)
@@ -152,7 +152,18 @@ namespace MdViewer
                 ? "专注段落：已关闭"
                 : _currentMode == ModeRead
                     ? "专注段落：已开启，鼠标悬停的段落保持清晰"
-                    : "专注段落：已开启，切回阅读模式后生效";
+                    : "专注段落：已开启，当前编辑块保持清晰";
+        }
+
+        private void ToggleTypewriterMode()
+        {
+            App.Settings.TypewriterMode = !App.Settings.TypewriterMode;
+            App.SaveSettings();
+            if (TypewriterMenuItem != null) TypewriterMenuItem.IsChecked = App.Settings.TypewriterMode;
+            if (_webReady) PostToPage("typewriterMode", App.Settings.TypewriterMode ? "1" : "0");
+            StatusRight.Text = App.Settings.TypewriterMode
+                ? "打字机模式：已开启（编辑时光标行自动居中）"
+                : "打字机模式：已关闭";
         }
 
         private void ThemeRow_Click(object sender, MouseButtonEventArgs e)
@@ -360,6 +371,10 @@ namespace MdViewer
             }
             if (string.IsNullOrEmpty(_currentPath)) return;
 
+            var pdfDialog = new PdfExportDialog(this, App.Settings.WideMode);
+            if (pdfDialog.ShowDialog() != true) return;
+            PdfResolvedSettings resolved = PdfExportPlan.Resolve(pdfDialog.Options, App.Settings.WideMode);
+
             var dialog = new SaveFileDialog
             {
                 Title = "导出 PDF",
@@ -369,37 +384,33 @@ namespace MdViewer
             };
             if (dialog.ShowDialog(this) != true) return;
 
+            bool setKeepTheme = resolved.KeepTheme;
             try
             {
                 // PrintToPdfAsync 不会等 <img>：长文档 / 大图直接打会缺图
                 await WaitForImagesAsync();
+                if (setKeepTheme)
+                    await _web.ExecuteScriptAsync("document.documentElement.setAttribute('data-pdf-keep-theme','1')");
 
                 var settings = _web.Core.Environment.CreatePrintSettings();
-
-                // A4：宽 8.27 × 高 11.69 英寸；边距 12mm ≈ 0.472 英寸。
-                // 宽屏模式下宽表本来就靠横向铺开，纸上也得横着 —— 否则 30 列又被挤成竖条。
-                // 只改 Orientation，宽高一律按竖版 A4 写：WebView2 的 Landscape 自己会把宽高对调，
-                // 再手写成 11.69×8.27 就被换两次又回到竖版（实测 MediaBox 594.96×841.92）。
-                bool landscape = App.Settings.WideMode;
-                settings.Orientation = landscape
+                settings.Orientation = resolved.Landscape
                     ? CoreWebView2PrintOrientation.Landscape
                     : CoreWebView2PrintOrientation.Portrait;
-                settings.PageWidth = 8.27;
-                settings.PageHeight = 11.69;
-                settings.MarginTop = 0.472;
-                settings.MarginBottom = 0.472;
-                settings.MarginLeft = 0.472;
-                settings.MarginRight = 0.472;
+                settings.PageWidth = resolved.PageWidthInches;
+                settings.PageHeight = resolved.PageHeightInches;
+                settings.MarginTop = resolved.MarginInches;
+                settings.MarginBottom = resolved.MarginInches;
+                settings.MarginLeft = resolved.MarginInches;
+                settings.MarginRight = resolved.MarginInches;
                 settings.ShouldPrintBackgrounds = true;
-                settings.ShouldPrintHeaderAndFooter = false;
+                settings.ShouldPrintHeaderAndFooter = resolved.ShouldPrintHeaderAndFooter;
 
                 bool ok = await _web.Core.PrintToPdfAsync(dialog.FileName, settings);
                 if (ok)
                 {
-                    StatusRight.Text = "已导出 PDF" + (landscape ? "（A4 横向）" : string.Empty)
-                                       + "：" + Path.GetFileName(dialog.FileName);
-                    ShowToast("已导出 PDF" + (landscape ? "（A4 横向）" : "（A4 竖版）"),
-                        Path.GetFileName(dialog.FileName), dialog.FileName);
+                    string tag = resolved.Landscape ? "（横向）" : string.Empty;
+                    StatusRight.Text = "已导出 PDF" + tag + "：" + Path.GetFileName(dialog.FileName);
+                    ShowToast("已导出 PDF" + tag, Path.GetFileName(dialog.FileName), dialog.FileName);
                 }
                 else
                 {
@@ -410,6 +421,14 @@ namespace MdViewer
             {
                 Log.Error("导出 PDF 失败", ex);
                 AppDialog.Error(this, "导出 PDF 失败：" + ex.Message, "出错了");
+            }
+            finally
+            {
+                if (setKeepTheme)
+                {
+                    try { await _web.ExecuteScriptAsync("document.documentElement.removeAttribute('data-pdf-keep-theme')"); }
+                    catch (Exception) { }
+                }
             }
         }
 

@@ -15,6 +15,7 @@ namespace MdViewer
     public partial class SettingsWindow : Window
     {
         public const string SectionUpdate = "update";
+        public const string SectionShortcuts = "shortcuts";
 
         private bool _loading = true;
         private string _requestedSection;
@@ -76,6 +77,8 @@ namespace MdViewer
             if (PageAppearance == null) return;
             PageAppearance.Visibility = NavAppearance.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             PageReading.Visibility = NavReading.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            if (PageShortcuts != null)
+                PageShortcuts.Visibility = NavShortcuts != null && NavShortcuts.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             PageAssoc.Visibility = NavAssoc.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             PageUpdate.Visibility = NavUpdate.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             PageAbout.Visibility = NavAbout.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
@@ -96,6 +99,10 @@ namespace MdViewer
             if (string.Equals(_requestedSection, SectionUpdate, StringComparison.Ordinal))
             {
                 if (NavUpdate != null) NavUpdate.IsChecked = true;
+            }
+            else if (string.Equals(_requestedSection, SectionShortcuts, StringComparison.Ordinal))
+            {
+                if (NavShortcuts != null) NavShortcuts.IsChecked = true;
             }
         }
 
@@ -151,6 +158,11 @@ namespace MdViewer
             EditorBox.Text = App.Settings.ExternalEditor ?? string.Empty;
             SmartHtmlPasteBox.IsChecked = App.Settings.SmartHtmlPaste;
             MarkItDownPathBox.Text = App.Settings.MarkItDownPath ?? string.Empty;
+
+            if (EditCtrlKLinkBox != null) EditCtrlKLinkBox.IsChecked = App.Settings.EditCtrlKInsertsLink;
+            if (GlobalHotkeyBox != null) GlobalHotkeyBox.IsChecked = App.Settings.GlobalHotkeyEnabled;
+            if (GlobalHotkeyInput != null) GlobalHotkeyInput.Text = App.Settings.GlobalHotkeyGesture ?? ShortcutRegistry.DefaultGlobalHotkey;
+            RefreshSettingsShortcuts();
 
             CheckOnStartBox.IsChecked = App.Settings.CheckUpdateOnStart;
             RepoBox.Text = App.Settings.UpdateRepo;
@@ -302,6 +314,7 @@ namespace MdViewer
             if (level < 2 || level > 6 || level == App.Settings.TocMaxLevel) return;
             App.Settings.TocMaxLevel = level;
             App.SaveSettings();
+            (Owner as MainWindow)?.ApplySkinOrTocChangedPreview();
         }
 
         private void LoadSkinBox()
@@ -335,6 +348,7 @@ namespace MdViewer
             if (string.Equals(next, App.Settings.SkinFile ?? string.Empty, StringComparison.OrdinalIgnoreCase)) return;
             App.Settings.SkinFile = next;
             App.SaveSettings();
+            (Owner as MainWindow)?.ApplySkinOrTocChangedPreview();
         }
 
         private void OpenSkinsDir_Click(object sender, RoutedEventArgs e)
@@ -632,6 +646,63 @@ namespace MdViewer
             if (owner != null) owner.ApplySettingsPreview();
         }
 
+        // ───────────────────────── 快捷键管理与筛选 ─────────────────────────
+
+        private void RefreshSettingsShortcuts()
+        {
+            if (SettingsShortcutsList == null) return;
+            ShortcutScope? scope = null;
+            if (ScopeFilterApp != null && ScopeFilterApp.IsChecked == true) scope = ShortcutScope.App;
+            else if (ScopeFilterEditor != null && ScopeFilterEditor.IsChecked == true) scope = ShortcutScope.Editor;
+            else if (ScopeFilterGlobal != null && ScopeFilterGlobal.IsChecked == true) scope = ShortcutScope.Global;
+            string q = ShortcutSearchBox != null ? ShortcutSearchBox.Text : string.Empty;
+            SettingsShortcutsList.ItemsSource = ShortcutRegistry.Search(q, scope);
+        }
+
+        private void ShortcutSearch_Changed(object sender, TextChangedEventArgs e) => RefreshSettingsShortcuts();
+
+        private void ShortcutFilter_Changed(object sender, RoutedEventArgs e) => RefreshSettingsShortcuts();
+
+        private void ShortcutOption_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_loading) return;
+            if (EditCtrlKLinkBox != null) App.Settings.EditCtrlKInsertsLink = EditCtrlKLinkBox.IsChecked == true;
+            if (GlobalHotkeyBox != null) App.Settings.GlobalHotkeyEnabled = GlobalHotkeyBox.IsChecked == true;
+            App.SaveSettings();
+            NotifyOwner();
+            ApplyGlobalHotkeyFromUi();
+        }
+
+        private void ApplyGlobalHotkey_Click(object sender, RoutedEventArgs e)
+        {
+            if (GlobalHotkeyInput == null) return;
+            string raw = (GlobalHotkeyInput.Text ?? string.Empty).Trim();
+            if (!ShortcutRegistry.TryParseHotkey(raw, out HotkeySpec spec))
+            {
+                if (GlobalHotkeyStatus != null)
+                    GlobalHotkeyStatus.Text = "格式无效：需至少包含 Ctrl 或 Alt，例如 Ctrl+Shift+Alt+M。";
+                return;
+            }
+            GlobalHotkeyInput.Text = spec.Normalized;
+            App.Settings.GlobalHotkeyGesture = spec.Normalized;
+            if (GlobalHotkeyBox != null) App.Settings.GlobalHotkeyEnabled = GlobalHotkeyBox.IsChecked == true;
+            App.SaveSettings();
+            ApplyGlobalHotkeyFromUi();
+        }
+
+        private void ApplyGlobalHotkeyFromUi()
+        {
+            var main = Owner as MainWindow;
+            if (main == null || GlobalHotkeyStatus == null) return;
+            bool ok = main.ApplyGlobalHotkey(App.Settings.GlobalHotkeyEnabled, App.Settings.GlobalHotkeyGesture, out string error);
+            if (!App.Settings.GlobalHotkeyEnabled)
+                GlobalHotkeyStatus.Text = "系统全局热键已关闭（软件内与编辑态快捷键仍仅在窗口前台生效）。";
+            else if (ok)
+                GlobalHotkeyStatus.Text = "已生效：任意软件下按 " + App.Settings.GlobalHotkeyGesture + " 唤起 MdViewer。";
+            else
+                GlobalHotkeyStatus.Text = error ?? "注册全局热键失败。";
+        }
+
         // ───────────────────────── 文件关联 ─────────────────────────
 
         private void Assoc_Click(object sender, RoutedEventArgs e)
@@ -798,12 +869,29 @@ namespace MdViewer
 
             try
             {
+                bool isInno = IsInnoInstallation(Environment.ProcessPath);
+                string downloadUrl = isInno && !string.IsNullOrEmpty(_pendingUpdate.InstallerAssetUrl)
+                    ? _pendingUpdate.InstallerAssetUrl
+                    : _pendingUpdate.AssetUrl;
+                string assetName = isInno && !string.IsNullOrEmpty(_pendingUpdate.InstallerAssetName)
+                    ? _pendingUpdate.InstallerAssetName
+                    : _pendingUpdate.AssetName;
+                string shaUrl = isInno && !string.IsNullOrEmpty(_pendingUpdate.InstallerSha256Url)
+                    ? _pendingUpdate.InstallerSha256Url
+                    : _pendingUpdate.Sha256Url;
+
+                if (string.IsNullOrEmpty(downloadUrl) || string.IsNullOrEmpty(assetName))
+                {
+                    UpdateStatus.Text = "未找到匹配的更新包地址，请前往发布页手动下载。";
+                    return;
+                }
+
                 string dir = Path.Combine(App.DataDir, "update");
                 string staged;
                 try
                 {
                     Directory.CreateDirectory(dir);
-                    staged = Path.Combine(dir, _pendingUpdate.AssetName);
+                    staged = Path.Combine(dir, assetName);
                 }
                 catch (Exception ex)
                 {
@@ -816,9 +904,24 @@ namespace MdViewer
                 SkipButton.IsEnabled = false;
                 DownloadBar.Value = 0;
                 DownloadBar.Visibility = Visibility.Visible;
-                UpdateStatus.Text = "正在下载 " + _pendingUpdate.AssetName + "…";
+                UpdateStatus.Text = "正在获取校验信息（.sha256）…";
 
                 CancellationToken token = ResetUpdateToken();
+                var (expectedSha, shaErr) = await UpdateChecker.FetchSha256Async(shaUrl, assetName, token);
+                if (!IsLoaded || token.IsCancellationRequested) return;
+
+                if (string.IsNullOrEmpty(expectedSha))
+                {
+                    CheckButton.IsEnabled = true;
+                    InstallButton.IsEnabled = true;
+                    SkipButton.IsEnabled = true;
+                    DownloadBar.Visibility = Visibility.Collapsed;
+                    UpdateStatus.Text = (shaErr ?? "未提供 .sha256 校验文件") + "，为确保安全已暂停自动安装；可前往发布页手动下载。";
+                    return;
+                }
+
+                UpdateStatus.Text = "正在下载 " + assetName + "…";
+
                 var progress = new Progress<double>(value =>
                 {
                     if (!IsLoaded) return;
@@ -827,7 +930,7 @@ namespace MdViewer
                 });
 
                 string error = await UpdateChecker.DownloadAsync(
-                    _pendingUpdate.AssetUrl, staged, progress, token);
+                    downloadUrl, staged, progress, token, expectedSha);
                 if (!IsLoaded || token.IsCancellationRequested) return;
 
                 CheckButton.IsEnabled = true;
@@ -841,7 +944,10 @@ namespace MdViewer
                     return;
                 }
 
-                ReplaceSelf(staged);
+                if (isInno && assetName.IndexOf("-Setup-", StringComparison.OrdinalIgnoreCase) >= 0)
+                    LaunchInnoUpdater(staged);
+                else
+                    ReplaceSelf(staged);
             }
             catch (Exception ex)
             {
@@ -854,6 +960,45 @@ namespace MdViewer
                     DownloadBar.Visibility = Visibility.Collapsed;
                     UpdateStatus.Text = "下载更新失败：" + ex.Message;
                 }
+            }
+        }
+
+        private static bool IsInnoInstallation(string exePath)
+        {
+            if (string.IsNullOrWhiteSpace(exePath)) return false;
+            try
+            {
+                string dir = Path.GetDirectoryName(exePath);
+                if (string.IsNullOrEmpty(dir)) return false;
+                return File.Exists(Path.Combine(dir, "unins000.exe"))
+                    || File.Exists(Path.Combine(dir, "MdViewer.Core.dll"));
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        private void LaunchInnoUpdater(string setupExe)
+        {
+            if (!AppDialog.Confirm(this,
+                "新版本安装包已通过 SHA-256 校验。\n\n将关闭本程序并运行安装程序完成升级（同步更新 CLI 与卸载信息）。确定继续吗？",
+                "安装更新", "立即升级", "稍后", AppDialogIcon.Info))
+                return;
+
+            try
+            {
+                Process.Start(new ProcessStartInfo(setupExe)
+                {
+                    Arguments = "/VERYSILENT /SUPPRESSMSGBOXES /CLOSEAPPLICATIONS /NORESTART",
+                    UseShellExecute = true
+                });
+                Application.Current.Shutdown();
+            }
+            catch (Exception ex)
+            {
+                Log.Error("启动安装程序升级失败", ex);
+                UpdateStatus.Text = "启动安装包失败：" + ex.Message + "\n\n可手动运行：\n" + setupExe;
             }
         }
 

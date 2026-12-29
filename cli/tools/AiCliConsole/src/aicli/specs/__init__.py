@@ -7,7 +7,7 @@ from typing import Any
 
 from ..providers import PresetSpec, ProviderSpec
 from ..secrets import SecretStore
-from . import claude, codex, gemini, kimi, opencode
+from . import claude, codex, copilot, dsh, gemini, kimi, opencode
 from .base import AgentSpec, ToolStatus, WritePlan
 
 AGENT_SPECS: dict[str, AgentSpec] = {
@@ -56,6 +56,24 @@ AGENT_SPECS: dict[str, AgentSpec] = {
         config_rel_path="~/.config/opencode/opencode.json",
         supports_usage=False,
     ),
+    "copilot": AgentSpec(
+        id="copilot",
+        display_name="Copilot CLI",
+        short_name="Copilot",
+        config_format="json",
+        color="#8b5cf6",
+        config_rel_path="~/.copilot/providers.json",
+        supports_usage=False,
+    ),
+    "dsh": AgentSpec(
+        id="dsh",
+        display_name="DeepSeek Harness",
+        short_name="DSH",
+        config_format="yaml",
+        color="#06b6d4",
+        config_rel_path="~/.dsh/profiles/desktop/cordis.patch.yml",
+        supports_usage=False,
+    ),
 }
 
 _ADAPTERS: dict[str, Any] = {
@@ -64,6 +82,8 @@ _ADAPTERS: dict[str, Any] = {
     "kimi": kimi,
     "gemini": gemini,
     "opencode": opencode,
+    "copilot": copilot,
+    "dsh": dsh,
 }
 
 TOOLS: tuple[str, ...] = tuple(AGENT_SPECS.keys())

@@ -70,9 +70,16 @@ namespace MdViewer
         private static IntPtr _mainHwnd;
         private static Action<string> _onAction;
         private static Func<bool> _isIrEditing;
+        private static Func<bool> _isAnyEditing;
+        private static Func<bool> _editCtrlKInsertsLink;
 
         /// <summary>在主窗口 Loaded 之后调用一次。</summary>
-        public static void Install(Window window, Action<string> onAction, Func<bool> isIrEditing = null)
+        public static void Install(
+            Window window,
+            Action<string> onAction,
+            Func<bool> isIrEditing = null,
+            Func<bool> isAnyEditing = null,
+            Func<bool> editCtrlKInsertsLink = null)
         {
             if (_hook != IntPtr.Zero || window == null || onAction == null) return;
 
@@ -80,6 +87,8 @@ namespace MdViewer
             _mainHwnd = new WindowInteropHelper(window).Handle;
             _onAction = onAction;
             _isIrEditing = isIrEditing;
+            _isAnyEditing = isAnyEditing;
+            _editCtrlKInsertsLink = editCtrlKInsertsLink;
             _proc = Callback;
 
             try
@@ -108,6 +117,8 @@ namespace MdViewer
             _mainHwnd = IntPtr.Zero;
             _onAction = null;
             _isIrEditing = null;
+            _isAnyEditing = null;
+            _editCtrlKInsertsLink = null;
             _proc = null;
         }
 
@@ -123,8 +134,10 @@ namespace MdViewer
                     bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
                     bool alt = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
                     bool inIr = _isIrEditing != null && _isIrEditing();
+                    bool isEditing = _isAnyEditing != null ? _isAnyEditing() : inIr;
+                    bool ctrlKLink = _editCtrlKInsertsLink == null || _editCtrlKInsertsLink();
 
-                    string action = MapKey(data.vkCode, ctrl, shift, alt, inIr);
+                    string action = MapKey(data.vkCode, ctrl, shift, alt, isEditing, inIr, ctrlKLink);
                     if (action != null)
                     {
                         Post(action);
@@ -164,68 +177,10 @@ namespace MdViewer
             }));
         }
 
-        private static string MapKey(int vk, bool ctrl, bool shift, bool alt, bool inIr)
+        private static string MapKey(int vk, bool ctrl, bool shift, bool alt, bool isEditing, bool inIr, bool editCtrlKInsertsLink)
         {
-            const int VK_O = 0x4F, VK_P = 0x50, VK_F = 0x46, VK_E = 0x45, VK_T = 0x54;
-            const int VK_D = 0x44, VK_W = 0x57, VK_R = 0x52, VK_B = 0x42, VK_S = 0x53;
-            const int VK_M = 0x4D, VK_N = 0x4E, VK_C = 0x43, VK_K = 0x4B, VK_TAB = 0x09;
-            const int VK_OEM_COMMA = 0xBC, VK_OEM_PLUS = 0xBB, VK_OEM_MINUS = 0xBD, VK_OEM_2 = 0xBF, VK_0 = 0x30;
-            const int VK_F5 = 0x74, VK_F11 = 0x7A, VK_LEFT = 0x25, VK_RIGHT = 0x27;
-
-            // 必须校验 !alt，防止误拦截国际键盘的 AltGr（Ctrl+Alt）组合字符
-            if (ctrl && !alt && shift)
-            {
-                switch (vk)
-                {
-                    case VK_P: return "commandPalette";
-                    case VK_T: return "reopenTab";
-                    case VK_E: return "editor";
-                    case VK_D: return "theme";
-                    case VK_W: return "wide";
-                    case VK_R: return "speak";
-                    case VK_B: return "bookmark";
-                    case VK_S: return "exportPng";
-                    case VK_M: return "mode";
-                    case VK_C: return "copyRich";
-                    case VK_TAB: return "prevTab";
-                }
-                return null;
-            }
-
-            if (ctrl && !alt)
-            {
-                switch (vk)
-                {
-                    case VK_N: return "newDoc";
-                    case VK_K: return "quickSwitch";
-                    case VK_OEM_2: return "shortcutsHelp";
-                    case VK_W: return "closeTab";
-                    case VK_TAB: return "nextTab";
-                    case VK_O: return "open";
-                    case VK_F: return "find";
-                    case VK_P: return "exportPdf";
-                    case VK_S: return "save";
-                    case VK_E: return inIr ? null : "recent";
-                    case VK_T: return "toc";
-                    case VK_OEM_COMMA: return "settings";
-                    case VK_OEM_PLUS:
-                    case 0x6B: return "fontUp";
-                    case VK_OEM_MINUS:
-                    case 0x6D: return "fontDown";
-                    case VK_0:
-                    case 0x60: return "fontReset";
-                }
-                if (vk >= 0x31 && vk <= 0x39) return "tab:" + (vk - 0x31);
-                return null;
-            }
-
-            // Esc 不在低级钩子里抢（避免在 WPF 控件与输入法候选框下双触发）；由 WPF PreviewKeyDown 与页面分别处理
-            if (vk == VK_F11) return "zen";
-            if (vk == VK_F5) return "reload";
-            if (alt && !ctrl && vk == VK_P) return "pinWindow";
-            if (alt && !ctrl && vk == VK_LEFT) return "back";
-            if (alt && !ctrl && vk == VK_RIGHT) return "forward";
-            return null;
+            // 统一交由 Core 的 ShortcutRegistry 匹配，确保与设置页、速查表及编辑态让位策略 100% 一致
+            return MdViewer.Core.ShortcutRegistry.TryMatchApp(vk, ctrl, shift, alt, isEditing, inIr, editCtrlKInsertsLink);
         }
     }
 }

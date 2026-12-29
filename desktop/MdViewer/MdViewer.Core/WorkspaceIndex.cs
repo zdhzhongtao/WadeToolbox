@@ -110,7 +110,7 @@ namespace MdViewer.Core
     /// 按 (LastWriteUtcTicks, FileLength) 增量跳过未改文件，并发受控扫描，
     /// 统一支撑书库全文检索、Ctrl+K 快切、反链查询、标签聚合与跨书库待办视图。
     /// </summary>
-    public sealed class WorkspaceIndex
+    public sealed class WorkspaceIndex : IDisposable
     {
         public const long MaxIndexedFileBytes = 2L * 1024 * 1024;
         public const int MaxSearchableTextChars = 512 * 1024;
@@ -130,7 +130,7 @@ namespace MdViewer.Core
             ".git", ".svn", ".hg", "node_modules", "bin", "obj", ".vs", ".idea", "packages"
         };
 
-        private static readonly Regex FenceLineRegex = new Regex(@"^\s{0,3}(`{3,}|~{3,})", RegexOptions.Compiled);
+        private static readonly Regex FenceLineRegex = new Regex(@"^\s{0,3}(?:>\s*)*(`{3,}|~{3,})(.*)$", RegexOptions.Compiled);
         private static readonly Regex HeadingLineRegex = new Regex(@"^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$", RegexOptions.Compiled);
         private static readonly Regex TaskLineRegex = new Regex(@"^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[([ xX])\](?:\s+(.*))?$", RegexOptions.Compiled);
         private static readonly Regex WikiLinkRegex = new Regex(@"\[\[([^\[\]\r\n]+)\]\]", RegexOptions.Compiled);
@@ -153,11 +153,22 @@ namespace MdViewer.Core
             new MdViewerJsonContext(new JsonSerializerOptions(CacheJsonOptions));
 
         private readonly ReaderWriterLockSlim _lock = new ReaderWriterLockSlim(LockRecursionPolicy.NoRecursion);
+        private readonly object _cacheLoadLock = new object();
+        private readonly SemaphoreSlim _refreshGate = new SemaphoreSlim(1, 1);
         private readonly Dictionary<string, IndexedDocument> _docs =
             new Dictionary<string, IndexedDocument>(StringComparer.OrdinalIgnoreCase);
         private readonly List<string> _roots = new List<string>();
         private readonly string _cachePath;
         private bool _cacheLoaded;
+        private bool _disposed;
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            try { _refreshGate.Dispose(); } catch (Exception) { }
+            try { _lock.Dispose(); } catch (Exception) { }
+        }
 
         public WorkspaceIndex(string cachePath = null)
         {
@@ -197,33 +208,36 @@ namespace MdViewer.Core
 
         public void LoadCacheIfNeeded()
         {
-            if (_cacheLoaded || string.IsNullOrWhiteSpace(_cachePath)) return;
-            _cacheLoaded = true;
-
-            try
+            if (string.IsNullOrWhiteSpace(_cachePath)) return;
+            lock (_cacheLoadLock)
             {
-                var snapshot = AtomicFile.ReadJsonTyped(_cachePath, CacheJsonCtx.WorkspaceIndexSnapshot);
-                if (snapshot == null || snapshot.Version != 1 || snapshot.Documents == null) return;
-
-                _lock.EnterWriteLock();
+                if (_cacheLoaded) return;
+                _cacheLoaded = true;
                 try
                 {
-                    foreach (var doc in snapshot.Documents)
+                    var snapshot = AtomicFile.ReadJsonTyped(_cachePath, CacheJsonCtx.WorkspaceIndexSnapshot);
+                    if (snapshot == null || snapshot.Version != 1 || snapshot.Documents == null) return;
+
+                    _lock.EnterWriteLock();
+                    try
                     {
-                        if (doc == null || string.IsNullOrWhiteSpace(doc.Path)) continue;
-                        if (doc.Headings == null) doc.Headings = new List<string>();
-                        if (doc.Tags == null) doc.Tags = new List<string>();
-                        if (doc.Tasks == null) doc.Tasks = new List<IndexedTask>();
-                        if (doc.WikiRefs == null) doc.WikiRefs = new List<IndexedWikiRef>();
-                        if (!_docs.ContainsKey(doc.Path))
-                            _docs[doc.Path] = doc;
+                        foreach (var doc in snapshot.Documents)
+                        {
+                            if (doc == null || string.IsNullOrWhiteSpace(doc.Path)) continue;
+                            if (doc.Headings == null) doc.Headings = new List<string>();
+                            if (doc.Tags == null) doc.Tags = new List<string>();
+                            if (doc.Tasks == null) doc.Tasks = new List<IndexedTask>();
+                            if (doc.WikiRefs == null) doc.WikiRefs = new List<IndexedWikiRef>();
+                            if (!_docs.ContainsKey(doc.Path))
+                                _docs[doc.Path] = doc;
+                        }
                     }
+                    finally { _lock.ExitWriteLock(); }
                 }
-                finally { _lock.ExitWriteLock(); }
-            }
-            catch (Exception)
-            {
-                // 缓存损坏时静默忽略，后续增量扫描自动重建
+                catch (Exception)
+                {
+                    // 缓存损坏时静默忽略，后续增量扫描自动重建
+                }
             }
         }
 
@@ -262,6 +276,20 @@ namespace MdViewer.Core
         }
 
         public int BuildOrRefresh(IReadOnlyList<string> roots, CancellationToken ct = default)
+        {
+            if (_disposed) return 0;
+            _refreshGate.Wait(ct);
+            try
+            {
+                return BuildOrRefreshCore(roots, ct);
+            }
+            finally
+            {
+                if (!_disposed) _refreshGate.Release();
+            }
+        }
+
+        private int BuildOrRefreshCore(IReadOnlyList<string> roots, CancellationToken ct)
         {
             LoadCacheIfNeeded();
 
@@ -962,17 +990,22 @@ namespace MdViewer.Core
                     if (fence.Success)
                     {
                         string marker = fence.Groups[1].Value;
+                        string info = fence.Groups[2].Value;
                         if (fenceChar == '\0')
                         {
-                            fenceChar = marker[0];
-                            fenceLen = marker.Length;
+                            if (marker[0] != '`' || info.IndexOf('`') < 0)
+                            {
+                                fenceChar = marker[0];
+                                fenceLen = marker.Length;
+                                continue;
+                            }
                         }
-                        else if (marker[0] == fenceChar && marker.Length >= fenceLen)
+                        else if (marker[0] == fenceChar && marker.Length >= fenceLen && string.IsNullOrWhiteSpace(info))
                         {
                             fenceChar = '\0';
                             fenceLen = 0;
+                            continue;
                         }
-                        continue;
                     }
                 }
 

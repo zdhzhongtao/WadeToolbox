@@ -263,7 +263,38 @@
 
     // ───────────────────────── Mermaid ─────────────────────────
 
+    function renderOptionalDiagrams(scope) {
+        var blocks = queryScoped(scope, 'pre > code.language-plantuml, pre > code.language-puml, pre > code.language-vega-lite, pre > code.language-vega');
+        for (var i = 0; i < blocks.length; i++) {
+            var code = blocks[i];
+            var pre = code.parentNode;
+            if (!pre || (pre.parentNode && pre.parentNode.classList && pre.parentNode.classList.contains('diagram-ext-fallback'))) continue;
+            var cls = code.className || '';
+            var isPuml = /language-(?:plantuml|puml)/i.test(cls);
+            var kind = isPuml ? 'PlantUML' : 'Vega-Lite';
+            var wrap = document.createElement('div');
+            wrap.className = 'diagram-ext-fallback';
+            var head = document.createElement('div');
+            head.className = 'diagram-ext-head';
+            head.innerHTML = '<span>' + kind + ' 图表（离线扩展未安装，已展示源码）</span>';
+            wrap.appendChild(head);
+            pre.parentNode.insertBefore(wrap, pre);
+            wrap.appendChild(pre);
+
+            if (!isPuml && window.vegaEmbed) {
+                try {
+                    var spec = JSON.parse(code.textContent || '{}');
+                    var target = document.createElement('div');
+                    wrap.appendChild(target);
+                    pre.style.display = 'none';
+                    window.vegaEmbed(target, spec, { actions: false });
+                } catch (e) { }
+            }
+        }
+    }
+
     function renderMermaid(scope) {
+        renderOptionalDiagrams(scope);
         var blocks = queryScoped(scope, 'pre > code.language-mermaid, pre > code.lang-mermaid');
         if (blocks.length === 0) return null;
         var containers = [];
@@ -589,12 +620,24 @@
         for (var i = 0; i < codes.length; i++) applyCodeLineNumbers(codes[i]);
     }
 
-    // 标题悬停 # 锚点复制（阅读态，点击由 root 统一事件委托处理，避免每标题一个闭包）
+    // 标题悬停 # 锚点复制与纯视图标题折叠（阅读态与分屏预览态，点击由 root 统一事件委托处理）
     function setupHeadingAnchors(scope) {
         if (exporting || irMode) return;
         var headings = queryScoped(scope, 'h1[id], h2[id], h3[id], h4[id], h5[id], h6[id]');
         for (var i = 0; i < headings.length; i++) {
             var h = headings[i];
+            if (!h.querySelector('.heading-fold-btn')) {
+                var fbtn = document.createElement('button');
+                fbtn.type = 'button';
+                fbtn.className = 'heading-fold-btn';
+                fbtn.setAttribute('aria-expanded', 'true');
+                fbtn.setAttribute('aria-label', '折叠/展开此节');
+                fbtn.setAttribute('title', '折叠/展开此节');
+                fbtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">'
+                    + '<path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>'
+                    + '</svg>';
+                h.insertBefore(fbtn, h.firstChild);
+            }
             if (h.querySelector('.heading-anchor')) continue;
             var btn = document.createElement('button');
             btn.type = 'button';
@@ -606,6 +649,53 @@
             btn.textContent = '#';
             h.appendChild(btn);
         }
+    }
+
+    function toggleHeadingFold(headingEl, forceExpand) {
+        if (!headingEl || !root) return;
+        var lv = parseInt((headingEl.tagName || 'H6').substring(1), 10) || 6;
+        var folded = forceExpand === true ? false : !headingEl.classList.contains('heading-folded');
+        headingEl.classList.toggle('heading-folded', folded);
+        var fbtn = headingEl.querySelector('.heading-fold-btn');
+        if (fbtn) {
+            fbtn.setAttribute('aria-expanded', folded ? 'false' : 'true');
+        }
+        var cur = headingEl.nextElementSibling;
+        while (cur) {
+            if (/^H[1-6]$/.test(cur.tagName)) {
+                var nextLv = parseInt(cur.tagName.substring(1), 10);
+                if (nextLv <= lv) break;
+            }
+            cur.classList.toggle('heading-folded-hidden', folded);
+            if (!folded && cur.classList.contains('heading-folded')) {
+                cur.classList.remove('heading-folded');
+                var innerBtn = cur.querySelector('.heading-fold-btn');
+                if (innerBtn) { innerBtn.setAttribute('aria-expanded', 'true'); }
+            }
+            cur = cur.nextElementSibling;
+        }
+    }
+
+    function expandAncestorsFor(targetEl) {
+        if (!targetEl || !root) return;
+        var cur = targetEl.previousElementSibling;
+        while (cur) {
+            if (/^H[1-6]$/.test(cur.tagName) && cur.classList.contains('heading-folded')) {
+                toggleHeadingFold(cur, true);
+            }
+            cur = cur.previousElementSibling;
+        }
+    }
+
+    if (!exporting && root) {
+        root.addEventListener('click', function (e) {
+            var fb = e.target && e.target.closest ? e.target.closest('.heading-fold-btn') : null;
+            if (!fb) return;
+            e.preventDefault();
+            e.stopPropagation();
+            var h = fb.closest ? fb.closest('h1,h2,h3,h4,h5,h6') : null;
+            if (h) toggleHeadingFold(h);
+        });
     }
 
     // 阅读态点击 GFM 任务框直接勾选并回写源文件（容器级事件委托，只绑定一次）
@@ -1173,6 +1263,9 @@
         ticking = true;
         window.requestAnimationFrame(function () {
             var ratio = scrollRatio();
+            if (document.body) {
+                document.body.classList.toggle('is-scrolled', (window.scrollY || 0) > 4);
+            }
             if (barFill) {
                 barFill.style.width = (ratio * 100).toFixed(2) + '%';
                 if (bar) bar.classList.toggle('on', ratio > 0.005);
@@ -1269,6 +1362,9 @@
         var key = String(id);
         var target = document.getElementById(key) || (irMode ? document.getElementById('ir-' + key) : null);
         if (!target) return;
+        if (target.classList && target.classList.contains('heading-folded-hidden')) {
+            expandAncestorsFor(target);
+        }
         var distance = Math.abs(target.getBoundingClientRect().top);
         // 长距离跳转用 smooth 要等好几秒，直接瞬移更符合直觉
         var behavior = (smooth && distance < window.innerHeight * 3) ? 'smooth' : 'auto';
@@ -1408,6 +1504,7 @@
         resetTransientDocState();
         root.innerHTML = '';
         window.scrollTo(0, 0);
+        if (document.body) document.body.classList.remove('is-scrolled');
         if (barFill) barFill.style.width = '0%';
         if (bar) bar.classList.remove('on');
         if (backTopBtn) backTopBtn.classList.remove('on');
@@ -1517,6 +1614,7 @@
 
         root.innerHTML = String(data.bodyHtml == null ? '' : data.bodyHtml);
         window.scrollTo(0, 0);
+        if (document.body) document.body.classList.remove('is-scrolled');
         if (barFill) barFill.style.width = '0%';
         if (bar) bar.classList.remove('on');
         if (backTopBtn) backTopBtn.classList.remove('on');
@@ -1633,6 +1731,13 @@
                 setZen(payload);
             } else if (msg.kind === 'focusReading') {
                 dispatchExtras('focusReading', payload);
+            } else if (msg.kind === 'typewriterMode') {
+                if (M.editor && M.editor.setTypewriterMode) M.editor.setTypewriterMode(payload);
+            } else if (msg.kind === 'editCtrlKLink') {
+                if (document.body) {
+                    var onCtrlK = !(payload === false || payload === 0 || payload === '0' || payload === 'false');
+                    document.body.setAttribute('data-edit-ctrlk-link', onCtrlK ? '1' : '0');
+                }
             } else if (msg.kind === 'autoScroll') {
                 dispatchExtras('autoScroll', payload);
             } else if (msg.kind === 'slideshow') {
@@ -1753,10 +1858,10 @@
         }
     }
 
-    // 把 WebView2 虚拟域名（https://md1.local/...）还原成文档相对路径，复制/导出到外部编辑器才能用
+    // 把 WebView2 虚拟域名（https://md1.local/... 或 https://epub1.local/...）还原成文档相对路径，复制/导出到外部编辑器才能用
     function stripVirtualHostUrls(container) {
         if (!container) return;
-        var mdHost = /^https:\/\/md(?:\d+|-doc)\.local\//i;
+        var mdHost = /^https:\/\/(?:md(?:\d+|-doc)|epub\d+)\.local\//i;
         var els = container.querySelectorAll('[src], [href]');
         for (var i = 0; i < els.length; i++) {
             for (var a = 0; a < 2; a++) {
@@ -1846,7 +1951,7 @@
             for (var li = 0; li < cloneAll.length && li < liveAll.length; li++) liveOf.set(cloneAll[li], liveAll[li]);
         }
 
-        var junkSel = 'script, style, .code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .heading-anchor, .annot-pop, #back-top, .bubble, .vditor-ir__marker, .vditor-toolbar, .vditor-counter, .vditor-resize, .vditor-panel, .vditor-tip, .vditor-devtools, .katex-mathml, .lightbox, #readbar, #mini-toc, #goto-panel, #slash-menu, #slideshow, #wiki-backlinks, .source-pane, #split-grip, .ir-tip, #quote-card-stage';
+        var junkSel = 'script, style, .code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .heading-anchor, .heading-fold-btn, .annot-pop, #back-top, .bubble, .vditor-ir__marker, .vditor-toolbar, .vditor-counter, .vditor-resize, .vditor-panel, .vditor-tip, .vditor-devtools, .katex-mathml, .lightbox, #readbar, #mini-toc, #goto-panel, #slash-menu, #slideshow, #wiki-backlinks, .source-pane, #split-grip, .ir-tip, #quote-card-stage, .edit-format-bar, .table-picker, .table-edit-toolbar, .img-resize-overlay';
         var junk = clone.querySelectorAll(junkSel);
         for (var j = 0; j < junk.length; j++) {
             if (junk[j].parentNode) junk[j].parentNode.removeChild(junk[j]);
@@ -2013,8 +2118,26 @@
         }
 
         var marks = clone.querySelectorAll('mark');
+        var annotColors = {
+            yellow: cssVar('--annot-yellow-bg', markBg),
+            green: cssVar('--annot-green-bg', '#D1FAE5'),
+            blue: cssVar('--annot-blue-bg', '#DBEAFE'),
+            pink: cssVar('--annot-pink-bg', '#FCE7F3')
+        };
+        var annotUnderline = cssVar('--annot-underline', accent);
         for (var mk = 0; mk < marks.length; mk++) {
-            marks[mk].setAttribute('style', 'background:' + markBg + ';color:' + fg + ';padding:0 2px;border-radius:3px;');
+            var mEl = marks[mk];
+            var mColor = mEl.getAttribute('data-color') || '';
+            if (!mColor && mEl.className) {
+                var cm = /annot-c-(yellow|green|blue|pink|underline)/.exec(mEl.className);
+                if (cm) mColor = cm[1];
+            }
+            if (mColor === 'underline') {
+                mEl.setAttribute('style', 'background:transparent;color:' + fg + ';border-bottom:2px solid ' + annotUnderline + ';padding:0 1px;');
+            } else {
+                var bgFill = annotColors[mColor] || markBg;
+                mEl.setAttribute('style', 'background:' + bgFill + ';color:' + fg + ';padding:0 2px;border-radius:3px;');
+            }
         }
         var strongs = clone.querySelectorAll('strong, b');
         for (var st = 0; st < strongs.length; st++) strongs[st].setAttribute('style', 'font-weight:600;color:' + fg + ';');
@@ -2124,7 +2247,7 @@
             if (!sourceEl) return '';
             var clone = sourceEl.cloneNode(true);
             var junk = clone.querySelectorAll(
-                'script, .code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .heading-anchor, .annot-pop, #back-top, .bubble, .vditor-ir__marker, .vditor-toolbar, .vditor-counter, .vditor-resize, .vditor-panel, .vditor-tip, .vditor-devtools, .katex-mathml');
+                'script, .code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .heading-anchor, .heading-fold-btn, .annot-pop, #back-top, .bubble, .vditor-ir__marker, .vditor-toolbar, .vditor-counter, .vditor-resize, .vditor-panel, .vditor-tip, .vditor-devtools, .katex-mathml');
             for (var i = 0; i < junk.length; i++) {
                 if (junk[i].parentNode) junk[i].parentNode.removeChild(junk[i]);
             }
@@ -2235,10 +2358,14 @@
             }
 
             var junk = clone.querySelectorAll(
-                'script, link[rel="stylesheet"], .bubble, .annot-pop, #readbar, #back-top, #goto-panel, #mini-toc, #slash-menu, #slideshow, #wiki-backlinks, .heading-anchor, .code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .lightbox, .source-pane, #split-grip, .ir-tip, #source.ir-source, #source.ir-fallback-source, #quote-card-stage');
+                'script, link[rel="stylesheet"], .bubble, .annot-pop, #readbar, #back-top, #goto-panel, #mini-toc, #slash-menu, #slideshow, #wiki-backlinks, .heading-anchor, .heading-fold-btn, .code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .lightbox, .source-pane, #split-grip, .ir-tip, #source.ir-source, #source.ir-fallback-source, #quote-card-stage, .edit-format-bar, .table-picker, .table-edit-toolbar, .img-resize-overlay');
             for (var i = 0; i < junk.length; i++) {
                 if (junk[i].parentNode) junk[i].parentNode.removeChild(junk[i]);
             }
+            var foldedHidden = clone.querySelectorAll('.heading-folded-hidden');
+            for (var fh = 0; fh < foldedHidden.length; fh++) foldedHidden[fh].classList.remove('heading-folded-hidden');
+            var foldedHeads = clone.querySelectorAll('.heading-folded');
+            for (var fd = 0; fd < foldedHeads.length; fd++) foldedHeads[fd].classList.remove('heading-folded');
 
             // 清理朗读态高亮、外部变更闪亮与只在交互环境里有效的鼠标样式/提示
             var ttsNodes = clone.querySelectorAll('.tts-active');
@@ -2299,7 +2426,7 @@
 
             var body = clone.querySelector('body');
             if (body) {
-                body.classList.remove('zen', 'capturing', 'capturing-mobile', 'tts-active', 'mode-split', 'mode-ir', 'focus-reading', 'slideshow-open');
+                body.classList.remove('zen', 'capturing', 'capturing-mobile', 'tts-active', 'mode-split', 'mode-ir', 'focus-reading', 'slideshow-open', 'is-scrolled');
                 body.classList.add('for-export');
             }
 
@@ -2322,6 +2449,12 @@
             var zenOn = document.body && document.body.classList.contains('zen');
             if (!lbOpen && !zenOn) return null;
         }
+
+        // 编辑态下 Ctrl+K 让给编辑器插入链接（当开启 data-edit-ctrlk-link），Ctrl+1~6 让给标题级别；Alt+1~9 切标签
+        var ctrlKLink = !document.body || document.body.getAttribute('data-edit-ctrlk-link') !== '0';
+        if (editing && ctrl && !shift && !alt && (key === 'k' || key === 'K') && ctrlKLink) return null;
+        if (editing && ctrl && !shift && !alt && key >= '1' && key <= '6') return null;
+        if (alt && !ctrl && !shift && key >= '1' && key <= '9') return 'tab:' + (parseInt(key, 10) - 1);
 
         if (ctrl && !alt) {
             if (shift && (key === 'p' || key === 'P')) return 'commandPalette';

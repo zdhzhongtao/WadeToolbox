@@ -665,7 +665,7 @@
 
     function setFocusReading(on) {
         var enabled = on === true || on === 1 || on === '1' || on === 'true';
-        document.body.classList.toggle('focus-reading', enabled && !splitMode && !irMode);
+        document.body.classList.toggle('focus-reading', enabled);
     }
 
     // ───────────────────────── 自动滚动 ─────────────────────────

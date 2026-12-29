@@ -2617,9 +2617,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_pk_build.add_argument("--out", default=None, help="可选输出文件路径")
     p_pk_build.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
 
-    p_pk_inj = pack_sub.add_parser("inject", help="安全注入受托管区块至 CLAUDE.md / AGENTS.md / GEMINI.md")
+    p_pk_inj = pack_sub.add_parser("inject", help="安全注入受托管区块至 CLAUDE.md / AGENTS.md / GEMINI.md / .github/copilot-instructions.md")
     p_pk_inj.add_argument("repo_path", help="目标仓库根目录")
-    p_pk_inj.add_argument("--targets", default="", help="逗号分隔目标（如 claude,codex,gemini；留空自动选已存在文件）")
+    p_pk_inj.add_argument("--targets", default="", help="逗号分隔目标（如 claude,codex,gemini,copilot；留空自动选已存在文件）")
     p_pk_inj.add_argument("--budget", type=int, default=8000, help="受托管区块 Token 预算上限（默认 8000）")
     p_pk_inj.add_argument("--task", default="", help="可选任务关键词")
     p_pk_inj.add_argument("--create", action="store_true", help="目标规则文件不存在时允许新建")
@@ -2634,7 +2634,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_pk_rst = pack_sub.add_parser("restore", help="从 backups\\pack\\ 备份精准回滚目标规则文件")
     p_pk_rst.add_argument("repo_path", help="目标仓库根目录")
-    p_pk_rst.add_argument("target", choices=PACK_TARGETS, help="目标端（claude / codex / gemini）")
+    p_pk_rst.add_argument("target", choices=PACK_TARGETS, help="目标端（claude / codex / gemini / copilot）")
     p_pk_rst.add_argument("backup_id", nargs="?", default=None, help="备份编号（留空回滚最新）")
     p_pk_rst.add_argument("--list", action="store_true", help="列出可用备份")
     p_pk_rst.add_argument("--dry-run", action="store_true")

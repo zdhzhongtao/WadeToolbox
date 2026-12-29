@@ -113,7 +113,62 @@ namespace MdViewer.Tests
                 Assert.DoesNotContain("RecentEntries", json);
                 Assert.DoesNotContain("OpenTabs", json);
                 Assert.DoesNotContain("ScrollPositions", json);
+                Assert.DoesNotContain("TabModes", json);
             }
+        }
+
+        [Fact]
+        public void 标签模式归一化并只保留打开且非阅读态的标签()
+        {
+            Assert.Equal("split", HistoryStore.NormalizeTabMode("SPLIT"));
+            Assert.Equal("ir", HistoryStore.NormalizeTabMode(" ir "));
+            Assert.Equal("read", HistoryStore.NormalizeTabMode("read"));
+            Assert.Equal("read", HistoryStore.NormalizeTabMode("unknown"));
+            Assert.Equal("read", HistoryStore.NormalizeTabMode(null));
+
+            using (var dir = new TempDir())
+            {
+                string a = Path.Combine(dir.Path, "a.md");
+                string b = Path.Combine(dir.Path, "b.md");
+                string c = Path.Combine(dir.Path, "c.md");
+                string closed = Path.Combine(dir.Path, "closed.md");
+
+                var history = new HistoryData();
+                history.OpenTabs.Add(a);
+                history.OpenTabs.Add(b);
+                history.OpenTabs.Add(c);
+                history.TabModes[a] = "SPLIT";
+                history.TabModes[b] = "ir";
+                history.TabModes[c] = "read";
+                history.TabModes[closed] = "split";
+
+                HistoryStore.Save(dir.Path, history);
+                HistoryData loaded = HistoryStore.Load(dir.Path);
+
+                Assert.Equal(2, loaded.TabModes.Count);
+                Assert.Equal("split", loaded.TabModes[Path.GetFullPath(a)]);
+                Assert.Equal("ir", loaded.TabModes[Path.GetFullPath(b)]);
+                Assert.False(loaded.TabModes.ContainsKey(Path.GetFullPath(c)));
+                Assert.False(loaded.TabModes.ContainsKey(Path.GetFullPath(closed)));
+
+                HistoryStore.Clear(dir.Path);
+                Assert.Empty(HistoryStore.Load(dir.Path).TabModes);
+            }
+        }
+
+        [Fact]
+        public void 重置设置时保留标签模式()
+        {
+            var settings = new AppSettings();
+            settings.OpenTabs.Add(@"C:\docs\a.md");
+            settings.OpenTabs.Add(@"C:\docs\b.md");
+            settings.TabModes[@"C:\docs\a.md"] = "split";
+            settings.TabModes[@"C:\docs\b.md"] = "ir";
+
+            AppSettings reset = SettingsStore.Reset(settings);
+
+            Assert.Equal("split", reset.TabModes[@"c:\docs\a.md"]);
+            Assert.Equal("ir", reset.TabModes[@"C:\DOCS\B.MD"]);
         }
     }
 }

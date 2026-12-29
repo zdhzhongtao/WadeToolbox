@@ -23,11 +23,15 @@ namespace MdViewer.Core
         public string PageUrl { get; set; }
         public string AssetUrl { get; set; }
         public string AssetName { get; set; }
+        public string Sha256Url { get; set; }
+        public string InstallerAssetUrl { get; set; }
+        public string InstallerAssetName { get; set; }
+        public string InstallerSha256Url { get; set; }
         public long AssetSize { get; set; }
         public DateTimeOffset? PublishedAt { get; set; }
 
         public bool HasUpdate { get; set; }
-        public bool CanDownload { get { return HasUpdate && !string.IsNullOrEmpty(AssetUrl); } }
+        public bool CanDownload { get { return HasUpdate && (!string.IsNullOrEmpty(AssetUrl) || !string.IsNullOrEmpty(InstallerAssetUrl)); } }
     }
 
     /// <summary>
@@ -254,7 +258,13 @@ namespace MdViewer.Core
             string assetName = string.IsNullOrEmpty(assetHint)
                 ? null
                 : assetHint + "-" + bestVersionText + "-portable.exe";
+            string installerAssetName = string.IsNullOrEmpty(assetHint)
+                ? null
+                : assetHint + "-Setup-" + bestVersionText + ".exe";
             string encodedTag = Uri.EscapeDataString(bestTag ?? string.Empty);
+            string baseDownload = "https://github.com/" + repoPath + "/releases/download/" + encodedTag + "/";
+            string assetUrl = assetName == null ? null : baseDownload + Uri.EscapeDataString(assetName);
+            string installerAssetUrl = installerAssetName == null ? null : baseDownload + Uri.EscapeDataString(installerAssetName);
 
             return new UpdateResult
             {
@@ -263,9 +273,11 @@ namespace MdViewer.Core
                 Latest = bestVersion.ToString(),
                 PageUrl = "https://github.com/" + repoPath + "/releases/tag/" + encodedTag,
                 AssetName = assetName,
-                AssetUrl = assetName == null
-                    ? null
-                    : "https://github.com/" + repoPath + "/releases/download/" + encodedTag + "/" + Uri.EscapeDataString(assetName),
+                AssetUrl = assetUrl,
+                Sha256Url = assetUrl == null ? null : assetUrl + ".sha256",
+                InstallerAssetName = installerAssetName,
+                InstallerAssetUrl = installerAssetUrl,
+                InstallerSha256Url = installerAssetUrl == null ? null : installerAssetUrl + ".sha256",
                 PublishedAt = bestPublished,
                 HasUpdate = IsNewer(bestVersion, current)
             };
@@ -327,9 +339,127 @@ namespace MdViewer.Core
             return client;
         }
 
+        private static readonly Regex Sha256HexRegex = new Regex(
+            @"^[0-9a-fA-F]{64}$", RegexOptions.Compiled);
+
+        /// <summary>流式计算文件 SHA-256（小写 64 位十六进制）。</summary>
+        public static string ComputeSha256Hex(string filePath)
+        {
+            using (var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(stream);
+                return Convert.ToHexString(hash).ToLowerInvariant();
+            }
+        }
+
+        /// <summary>
+        /// 解析标准 sha256sum 文本（"<64hex>  <filename>" / "<64hex> *<filename>"）或纯 64 位 hex。
+        /// </summary>
+        public static bool TryParseSha256Text(string text, string expectedFileName, out string hex)
+        {
+            hex = null;
+            if (string.IsNullOrWhiteSpace(text)) return false;
+
+            string[] lines = text.Replace("\r\n", "\n").Split('\n');
+            string fallback = null;
+            foreach (string raw in lines)
+            {
+                string line = raw.Trim();
+                if (line.Length == 0 || line.StartsWith("#", StringComparison.Ordinal)) continue;
+
+                if (Sha256HexRegex.IsMatch(line))
+                {
+                    if (fallback == null) fallback = line.ToLowerInvariant();
+                    continue;
+                }
+
+                string[] parts = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 2 && Sha256HexRegex.IsMatch(parts[0]))
+                {
+                    string candidateHex = parts[0].ToLowerInvariant();
+                    string candidateName = parts[1].TrimStart('*');
+                    if (string.IsNullOrEmpty(expectedFileName)
+                        || string.Equals(Path.GetFileName(candidateName), Path.GetFileName(expectedFileName), StringComparison.OrdinalIgnoreCase))
+                    {
+                        hex = candidateHex;
+                        return true;
+                    }
+                    if (fallback == null) fallback = candidateHex;
+                }
+            }
+
+            if (fallback != null && string.IsNullOrEmpty(expectedFileName))
+            {
+                hex = fallback;
+                return true;
+            }
+            // 单行纯 hex 也允许匹配指定文件名（如 foo.exe.sha256 只写了一串 hash）
+            if (fallback != null && lines.Length <= 2)
+            {
+                hex = fallback;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>使用常量时间比对校验文件 SHA-256。</summary>
+        public static bool VerifyFileSha256(string filePath, string expectedHex)
+        {
+            if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return false;
+            string expected = (expectedHex ?? string.Empty).Trim();
+            if (!Sha256HexRegex.IsMatch(expected)) return false;
+            try
+            {
+                string actual = ComputeSha256Hex(filePath);
+                byte[] a = System.Text.Encoding.ASCII.GetBytes(actual.ToLowerInvariant());
+                byte[] b = System.Text.Encoding.ASCII.GetBytes(expected.ToLowerInvariant());
+                return System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(a, b);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>拉取远端 .sha256 校验文件并解析；失败返回 null 并在 error 里给出说明。</summary>
+        public static async Task<(string Hash, string Error)> FetchSha256Async(string sha256Url, string expectedFileName,
+            CancellationToken cancellationToken)
+        {
+            if (string.IsNullOrWhiteSpace(sha256Url))
+                return (null, "没有提供校验文件地址。");
+            try
+            {
+                using (var response = await SharedAtomClient.GetAsync(sha256Url, cancellationToken).ConfigureAwait(false))
+                {
+                    if (!response.IsSuccessStatusCode)
+                        return (null, "未找到校验文件（HTTP " + (int)response.StatusCode + "）。");
+                    string text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                    if (TryParseSha256Text(text, expectedFileName, out string hex))
+                        return (hex, null);
+                    return (null, "校验文件格式无法识别。");
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                return (null, cancellationToken.IsCancellationRequested ? "已取消获取校验文件。" : "获取校验文件超时。");
+            }
+            catch (Exception ex)
+            {
+                return (null, "获取校验文件失败：" + ex.Message);
+            }
+        }
+
         /// <summary>下载新版本到本地文件（先落 .tmp，校验通过再原子改名）。返回 null 表示成功，否则是错误说明。</summary>
-        public static async Task<string> DownloadAsync(string url, string destPath,
+        public static Task<string> DownloadAsync(string url, string destPath,
             IProgress<double> progress, CancellationToken cancellationToken)
+        {
+            return DownloadAsync(url, destPath, progress, cancellationToken, null);
+        }
+
+        /// <summary>下载新版本并可选校验 SHA-256（若提供 expectedSha256，校验失败则删除 .tmp 并拒绝替换）。</summary>
+        public static async Task<string> DownloadAsync(string url, string destPath,
+            IProgress<double> progress, CancellationToken cancellationToken, string expectedSha256)
         {
             if (string.IsNullOrWhiteSpace(url)) return "没有可下载的地址。";
             if (string.IsNullOrWhiteSpace(destPath)) return "保存路径不能为空。";
@@ -370,6 +500,8 @@ namespace MdViewer.Core
                     return "下载下来的文件不对劲（太小），已放弃。";
                 if (!LooksLikeExe(tmpPath))
                     return "下载下来的文件不是可执行程序，已放弃。";
+                if (!string.IsNullOrWhiteSpace(expectedSha256) && !VerifyFileSha256(tmpPath, expectedSha256))
+                    return "安装包 SHA-256 校验未通过（可能已损坏或被篡改），已放弃安装。";
 
                 File.Move(tmpPath, destPath, true);
                 return null;

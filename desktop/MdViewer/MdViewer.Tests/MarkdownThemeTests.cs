@@ -211,7 +211,11 @@ namespace MdViewer.Tests
             foreach (var markdown in MarkdownThemes.All)
             {
                 Theme theme = Theme.ForMarkdownTheme(markdown);
-                foreach (string surface in new[] { theme.WindowBg, theme.CardBg, theme.NavBg, theme.HoverBg })
+                var map = theme.ToResourceMap();
+                Assert.True(map.ContainsKey("ThemeTabStripBg"), markdown.Id + " 缺少 ThemeTabStripBg");
+                Assert.True(map.ContainsKey("ThemeTabHoverBg"), markdown.Id + " 缺少 ThemeTabHoverBg");
+                Assert.NotEqual(theme.WindowBg, theme.TabStripBg);
+                foreach (string surface in new[] { theme.WindowBg, theme.CardBg, theme.NavBg, theme.HoverBg, theme.TabStripBg, theme.TabHoverBg })
                 {
                     Assert.True(Contrast(theme.TextSecondary, surface) >= 4.5,
                         markdown.Id + " 次级文字对比不足：" + theme.TextSecondary + " on " + surface);

@@ -17,7 +17,7 @@
         Activated="Window_Activated" Deactivated="Window_Deactivated"
         Loaded="Window_Loaded">
     <shell:WindowChrome.WindowChrome>
-        <shell:WindowChrome CaptionHeight="36" ResizeBorderThickness="6,4,6,6"
+        <shell:WindowChrome CaptionHeight="38" ResizeBorderThickness="6,4,6,6"
                             GlassFrameThickness="0,0,0,1" CornerRadius="0"
                             UseAeroCaptionButtons="False" />
     </shell:WindowChrome.WindowChrome>
@@ -228,7 +228,7 @@
         <!-- 自绘标题栏的窗口按钮：最小化 / 最大化 / 关闭 -->
         <Style x:Key="WindowCaptionButton" TargetType="Button">
             <Setter Property="Width" Value="46" />
-            <Setter Property="Height" Value="36" />
+            <Setter Property="Height" Value="38" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Foreground" Value="{DynamicResource ThemeTextSecondary}" />
             <Setter Property="BorderThickness" Value="0" />
@@ -648,58 +648,61 @@
         </DataTemplate>
 
         <DataTemplate x:Key="ShortcutsPopupTemplate">
-            <Grid Width="560">
+            <Grid Width="620">
                 <Border CornerRadius="11" Background="{DynamicResource ThemeCardBg}" IsHitTestVisible="False">
                     <Border.Effect>
                         <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.16" Color="#000000" />
                     </Border.Effect>
                 </Border>
                 <Border Background="{DynamicResource ThemeCardBg}" CornerRadius="11"
-                        BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1" Padding="16,16">
-                <StackPanel>
-                    <DockPanel Margin="0,0,0,12">
-                        <Button DockPanel.Dock="Right" Style="{StaticResource FlatIconButton}" Width="24" Height="24"
-                                Click="ShortcutsClose_Click" ToolTip="关闭 (Esc)">
-                            <Path Style="{StaticResource StatusIconPath}" Data="M5,5 L11,11 M11,5 L5,11" />
-                        </Button>
-                        <TextBlock Text="快捷键速查表" Style="{StaticResource SectionText}" VerticalAlignment="Center" />
-                    </DockPanel>
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="18" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0">
-                            <TextBlock Text="导航与效率" Style="{StaticResource LabelText}" Margin="0,0,0,6" />
-                            <TextBlock Text="Ctrl+K          工作区文档快切" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
-                            <TextBlock Text="Ctrl+Shift+P    命令面板（含主题直切）" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
-                            <TextBlock Text="Ctrl+E          最近打开" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
-                            <TextBlock Text="Ctrl+F          页内查找（含区分大小写）" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
-                            <TextBlock Text="Ctrl+H          查找与替换" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
-                            <TextBlock Text="Ctrl+G          跳转到指定行" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
-                            <TextBlock Text="Ctrl+N / Ctrl+O 新建 / 打开文档" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
-                            <TextBlock Text="Ctrl+W          关闭当前标签" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
-                            <TextBlock Text="Ctrl+Shift+T    恢复刚关闭的标签" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
-                            <TextBlock Text="Ctrl+Tab / 1~9  切换标签" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
-                            <TextBlock Text="Alt+← / Alt+→   上一份 / 下一份" Style="{StaticResource MutedText}" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="2">
-                            <TextBlock Text="阅读、编辑与导出" Style="{StaticResource LabelText}" Margin="0,0,0,6" />
-                            <TextBlock Text="Ctrl+Shift+M    切换阅读 / 分屏 / 即时渲染" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
-                            <TextBlock Text="Ctrl+S          保存改动" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
-                            <TextBlock Text="Ctrl+T          显示 / 隐藏侧栏" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
-                            <TextBlock Text="Ctrl+Shift+W    宽屏开关" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
-                            <TextBlock Text="F11 / Esc       无干扰全屏" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
-                            <TextBlock Text="Shift+F5        幻灯片演示" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
-                            <TextBlock Text="Alt+P           窗口置顶开关" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
-                            <TextBlock Text="Ctrl+Shift+D    浅色 / 深色主题快切" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
-                            <TextBlock Text="Ctrl+加/减/0    字号缩放（12~32px）" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
-                            <TextBlock Text="Ctrl+P / Shift+S 导出 PDF / 长图 PNG" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
-                            <TextBlock Text="Ctrl+Shift+C    复制富文本 / Ctrl+Shift+B 书签" Style="{StaticResource MutedText}" />
-                        </StackPanel>
-                    </Grid>
-                </StackPanel>
+                        BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1" Padding="16,14">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,10">
+                            <Button DockPanel.Dock="Right" Style="{StaticResource FlatIconButton}" Width="24" Height="24"
+                                    Click="ShortcutsClose_Click" ToolTip="关闭 (Esc)">
+                                <Path Style="{StaticResource StatusIconPath}" Data="M5,5 L11,11 M11,5 L5,11" />
+                            </Button>
+                            <TextBox x:Name="ShortcutsFilterBox" DockPanel.Dock="Right" Width="210" Margin="0,0,8,0"
+                                     Style="{StaticResource SearchTextBox}" Tag="搜索功能 / 快捷键…"
+                                     TextChanged="ShortcutsFilterBox_TextChanged" />
+                            <TextBlock Text="快捷键速查表" Style="{StaticResource SectionText}" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <ScrollViewer MaxHeight="360" VerticalScrollBarVisibility="Auto">
+                            <ItemsControl x:Name="ShortcutsPopupList">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border BorderBrush="{DynamicResource ThemeDivider}" BorderThickness="0,0,0,1" Padding="4,6">
+                                            <DockPanel>
+                                                <Border DockPanel.Dock="Right" CornerRadius="4" Padding="7,2" Margin="8,0,0,0"
+                                                        VerticalAlignment="Center" Background="{DynamicResource ThemeNavBg}"
+                                                        BorderBrush="{DynamicResource ThemeDivider}" BorderThickness="1">
+                                                    <TextBlock Text="{Binding Gesture}" FontFamily="Consolas, Microsoft YaHei UI"
+                                                               FontSize="11.5" Foreground="{DynamicResource ThemeTextPrimary}" />
+                                                </Border>
+                                                <Border DockPanel.Dock="Right" CornerRadius="4" Padding="6,2" Margin="6,0,0,0"
+                                                        VerticalAlignment="Center" Background="{DynamicResource ThemeHoverBg}">
+                                                    <TextBlock Text="{Binding ScopeLabel}" FontSize="10.5"
+                                                               Foreground="{DynamicResource ThemeTextSecondary}" />
+                                                </Border>
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="Medium"
+                                                               Foreground="{DynamicResource ThemeTextPrimary}" />
+                                                    <TextBlock Text="{Binding Description}" FontSize="11" TextTrimming="CharacterEllipsis"
+                                                               Foreground="{DynamicResource ThemeTextMuted}" />
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                        <DockPanel Margin="0,10,0,0">
+                            <Button DockPanel.Dock="Right" Content="在设置中查看 / 管理…" Style="{StaticResource GhostButton}"
+                                    Padding="12,4" FontSize="12" Click="ShortcutsOpenSettings_Click" />
+                            <TextBlock Text="软件内与编辑态快捷键仅在主窗激活时生效；系统全局热键默认关闭。"
+                                       Style="{StaticResource MutedText}" VerticalAlignment="Center" FontSize="11" />
+                        </DockPanel>
+                    </StackPanel>
                 </Border>
             </Grid>
         </DataTemplate>
@@ -983,7 +986,7 @@
                         <Border DockPanel.Dock="Top" Padding="14" Margin="0,0,0,12" CornerRadius="8"
                                 Background="{DynamicResource ThemeHoverBg}">
                             <StackPanel>
-                                <TextBlock Text="没找到 WebView2 运行时，先用纯文本方式显示。"
+                                <TextBlock Text="WebView2 暂时不可用，先用纯文本方式显示。"
                                            Style="{StaticResource SectionText}" />
                                 <TextBlock x:Name="FallbackReason" Style="{StaticResource MutedText}"
                                            TextWrapping="Wrap" Margin="0,6,0,0" />
@@ -992,7 +995,7 @@
                                             Padding="14,6" Click="DownloadWebView_Click" />
                                     <TextBlock Style="{StaticResource MutedText}" VerticalAlignment="Center"
                                                Margin="10,0,0,0"
-                                               Text="装好后重启本程序即可恢复排版显示。" />
+                                               Text="按上面的提示处理后，重启本程序即可恢复排版显示。" />
                                 </StackPanel>
                             </StackPanel>
                         </Border>
@@ -1026,9 +1029,13 @@
         </Grid.RowDefinitions>
 
         <!-- ══════════ 自绘标题栏：标题 + 菜单 + 窗口按钮（紧凑模式下合并汉堡菜单与标签栏） ══════════ -->
-        <Border x:Name="Toolbar" Grid.Row="0" Height="36" Background="{DynamicResource ThemeCardBg}"
-                BorderBrush="{DynamicResource ThemeDivider}" BorderThickness="0,0,0,1">
-            <Grid x:Name="ToolbarGrid">
+        <Border x:Name="Toolbar" Grid.Row="0" Height="38" Background="{DynamicResource ThemeCardBg}"
+                BorderBrush="{DynamicResource ThemeDivider}" BorderThickness="0">
+            <Grid>
+                <!-- 底层 1px 分隔线置于标签层下方：活动标签撑满高度并用正文同色底盖住自己脚下这段，形成 VS Code 式融合断口 -->
+                <Border x:Name="ToolbarBottomDivider" Height="1" VerticalAlignment="Bottom"
+                        Background="{DynamicResource ThemeDivider}" IsHitTestVisible="False" />
+                <Grid x:Name="ToolbarGrid">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition x:Name="ToolbarLeftCol" Width="*" />
                     <ColumnDefinition x:Name="ToolbarCenterCol" Width="Auto" />
@@ -1038,8 +1045,9 @@
                 <!-- 左侧：经典模式显示 7 项文字菜单；紧凑模式收进汉堡菜单按钮 + 标签栏 -->
                 <DockPanel Grid.Column="0" VerticalAlignment="Stretch" LastChildFill="True">
                     <Button x:Name="CompactMenuButton" DockPanel.Dock="Left"
-                            Visibility="Collapsed" Width="36" VerticalAlignment="Stretch"
-                            Style="{StaticResource WindowCaptionButton}"
+                            Visibility="Collapsed" Width="30" Height="28" Margin="6,6,4,4"
+                            VerticalAlignment="Top"
+                            Style="{StaticResource FlatIconButton}"
                             Click="CompactMenuButton_Click"
                             ToolTip="主菜单 (Alt)" AutomationProperties.Name="主菜单"
                             shell:WindowChrome.IsHitTestVisibleInChrome="True">
@@ -1060,10 +1068,10 @@
                         <MenuItem x:Name="HelpMenu" Header="帮助" Style="{StaticResource MenuBarItem}" SubmenuOpened="MainMenu_SubmenuOpened" />
                     </Menu>
 
-                    <!-- 紧凑一体顶栏时标签栏停靠此处（右侧自动保留可拖动空白区） -->
+                    <!-- 紧凑一体顶栏时标签栏停靠此处（右侧自动保留可拖动空白区，左侧紧贴菜单按钮无灰缝） -->
                     <Border x:Name="CompactTabHost" Visibility="Collapsed"
                             HorizontalAlignment="Left" VerticalAlignment="Stretch"
-                            Margin="2,0,48,0"
+                            Margin="0,0,48,0"
                             shell:WindowChrome.IsHitTestVisibleInChrome="True" />
                 </DockPanel>
 
@@ -1117,11 +1125,12 @@
                     </Button>
                 </StackPanel>
             </Grid>
+            </Grid>
         </Border>
 
         <!-- ══════════ 标签栏（VS Code 风格：底线放在标签层下方，活动标签纯色底自然覆盖自己脚下那段，与正文无缝相连） ══════════ -->
-        <Border x:Name="TabBar" Grid.Row="1" Visibility="Collapsed"
-                Background="{DynamicResource ThemeNavBg}"
+        <Border x:Name="TabBar" Grid.Row="1" Height="38" Visibility="Collapsed"
+                Background="{DynamicResource ThemeTabStripBg}"
                 Padding="0">
             <Grid x:Name="TabBarInnerGrid">
                 <Border Height="1" VerticalAlignment="Bottom"
@@ -1259,7 +1268,7 @@
                           Background="Transparent" ResizeDirection="Columns"
                           ResizeBehavior="CurrentAndNext" DragCompleted="TocSplitter_DragCompleted" />
 
-            <Grid x:Name="ContentGrid" Grid.Column="1" Background="{DynamicResource ThemeCardBg}">
+            <Grid x:Name="ContentGrid" Grid.Column="1" Background="{DynamicResource ThemeWindowBg}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
@@ -1268,7 +1277,7 @@
                 <!-- 顶部柔和信息区（面包屑 / 导入提示条 / 外部修改冲突条），独立于 WebView2 行避免 HWND 遮挡 -->
                 <StackPanel x:Name="ContentTopBanners" Grid.Row="0">
                     <Border x:Name="BreadcrumbBar" Height="24" Padding="14,0" Visibility="Collapsed"
-                            Background="{DynamicResource ThemeCardBg}">
+                            Background="{DynamicResource ThemeWindowBg}">
                         <StackPanel x:Name="BreadcrumbItems" Orientation="Horizontal" VerticalAlignment="Center" />
                     </Border>
 
@@ -1317,7 +1326,7 @@
                     </Border>
                 </StackPanel>
 
-                <Grid x:Name="ContentStage" Grid.Row="1" Background="{DynamicResource ThemeCardBg}">
+                <Grid x:Name="ContentStage" Grid.Row="1" Background="{DynamicResource ThemeWindowBg}">
                     <local:WebViewSurface x:Name="View" Visibility="Collapsed" />
 
                     <!-- 冷启动骨架屏：WebView2 首帧到达前先给主题色加载占位，随后整块替换为正文页 -->

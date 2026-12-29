@@ -69,6 +69,14 @@ class ToolStatus:
 
 
 @dataclass
+class CompanionWrite:
+    path: Path
+    original_bytes: bytes | None
+    new_bytes: bytes
+    verify_fn: Callable[[bytes], list[str]] | None = None
+
+
+@dataclass
 class WritePlan:
     tool: str
     preset_name: str
@@ -80,3 +88,4 @@ class WritePlan:
     secret_status: str  # "unchanged" | "changed" | "set" | "cleared" | "env_ref"
     extra_secrets: list[str] = field(default_factory=list)
     verify_fn: Callable[[bytes], list[str]] | None = None
+    companion_writes: list[CompanionWrite] = field(default_factory=list)

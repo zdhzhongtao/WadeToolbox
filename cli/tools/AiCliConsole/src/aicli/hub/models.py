@@ -144,7 +144,7 @@ class TargetCapability:
     id: str
     display_name: str
     supports_mcp: bool
-    mcp_format: str  # "json" | "toml" | "unsupported"
+    mcp_format: str  # "json" | "toml" | "yaml" | "unsupported"
     mcp_key_path: str  # e.g. "mcpServers" | "mcp_servers" | ""
     supports_skills: bool
     supports_rules: bool

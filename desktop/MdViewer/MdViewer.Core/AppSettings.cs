@@ -162,6 +162,14 @@ namespace MdViewer.Core
             set { History.PinnedTabs = value; }
         }
 
+        /// <summary>每个标签的阅读/编辑模式（仅存非默认的 split / ir）。</summary>
+        [JsonIgnore]
+        public Dictionary<string, string> TabModes
+        {
+            get { return History.TabModes; }
+            set { History.TabModes = value; }
+        }
+
         /// <summary>「用其他程序编辑」用的命令（空 = 自动找 VS Code → Typora → 记事本）。</summary>
         public string ExternalEditor { get; set; } = string.Empty;
 
@@ -207,6 +215,20 @@ namespace MdViewer.Core
 
         /// <summary>可选本机 markitdown CLI 路径（留空自动查 PATH）。</summary>
         public string MarkItDownPath { get; set; } = string.Empty;
+
+        // ───────────────────────── 0.9.12 新增 ─────────────────────────
+
+        /// <summary>是否启用系统全局唤起快捷键（默认关闭；走 Win32 RegisterHotKey）。</summary>
+        public bool GlobalHotkeyEnabled { get; set; }
+
+        /// <summary>系统全局唤起快捷键组合（默认 Ctrl+Shift+Alt+M）。</summary>
+        public string GlobalHotkeyGesture { get; set; } = ShortcutRegistry.DefaultGlobalHotkey;
+
+        /// <summary>编辑态下 Ctrl+K 是否优先用于插入 Markdown 链接（关闭则仍为工作区文档快切）。</summary>
+        public bool EditCtrlKInsertsLink { get; set; } = true;
+
+        /// <summary>编辑态打字机模式：自动将光标所在行滚动到视口中央。</summary>
+        public bool TypewriterMode { get; set; }
     }
 
     public static class SettingsStore
@@ -230,16 +252,47 @@ namespace MdViewer.Core
 
         public static AppSettings Load(string dataDir)
         {
+            return LoadWithDiagnostics(dataDir, out _);
+        }
+
+        /// <summary>加载配置并返回损坏/回退诊断文案（warning 为 null 表示正常）。</summary>
+        public static AppSettings LoadWithDiagnostics(string dataDir, out string warning)
+        {
+            warning = null;
+            string path = PathIn(dataDir);
+            string captureMsg = null;
+            Action<string, Exception> prevHandler = AtomicFile.ErrorHandler;
+            AtomicFile.ErrorHandler = (msg, ex) =>
+            {
+                if (msg != null && (msg.Contains("JSON 解析失败") || msg.Contains("已从备份恢复")))
+                    captureMsg = msg;
+                prevHandler?.Invoke(msg, ex);
+            };
+
             try
             {
-                var settings = AtomicFile.ReadJsonTyped(PathIn(dataDir), JsonCtx.AppSettings);
-                if (settings == null) return new AppSettings();
+                bool existed = File.Exists(path);
+                var settings = AtomicFile.ReadJsonTyped(path, JsonCtx.AppSettings);
+                if (settings == null)
+                {
+                    if (existed || captureMsg != null)
+                        warning = "检测到 settings.json 已损坏，已自动备份隔离并恢复默认设置。";
+                    return new AppSettings();
+                }
+                if (captureMsg != null && captureMsg.Contains("已从备份恢复"))
+                    warning = "检测到 settings.json 已损坏，已自动备份隔离并从 .bak 备份恢复。";
+
                 Normalize(settings);
                 return settings;
             }
-            catch
+            catch (Exception ex)
             {
+                warning = "读取设置失败，已使用默认配置（未覆盖原文件）：" + ex.Message;
                 return new AppSettings();
+            }
+            finally
+            {
+                AtomicFile.ErrorHandler = prevHandler;
             }
         }
 
@@ -379,6 +432,12 @@ namespace MdViewer.Core
 
             // ── v6 新增字段收敛 ──
             settings.MarkItDownPath = CleanExecutablePath(settings.MarkItDownPath);
+
+            // ── 0.9.12 全局热键格式收敛 ──
+            if (ShortcutRegistry.TryParseHotkey(settings.GlobalHotkeyGesture, out HotkeySpec parsedHotkey))
+                settings.GlobalHotkeyGesture = parsedHotkey.Normalized;
+            else
+                settings.GlobalHotkeyGesture = ShortcutRegistry.DefaultGlobalHotkey;
 
             // ── v6 → v7：面包屑改为默认关闭；用户在 v7 之后手动开启则持久化保留 ──
             if (incomingVersion < 7)
@@ -534,6 +593,9 @@ namespace MdViewer.Core
             defaults.PinnedTabs = current.PinnedTabs != null
                 ? new List<string>(current.PinnedTabs)
                 : new List<string>();
+            defaults.TabModes = current.TabModes != null
+                ? new Dictionary<string, string>(current.TabModes, StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             defaults.LastDocument = current.LastDocument ?? string.Empty;
             defaults.FolderRoot = current.FolderRoot ?? string.Empty;
             defaults.FolderRoots = current.FolderRoots != null

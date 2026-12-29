@@ -169,7 +169,7 @@ namespace MdViewer.Core
             }
             if (light == null) light = themes[0];
 
-            sb.Append("@media print {\n    :root,\n    html[data-theme] {\n        color-scheme: light;\n");
+            sb.Append("@media print {\n    :root:not([data-pdf-keep-theme=\"1\"]),\n    html[data-theme]:not([data-pdf-keep-theme=\"1\"]) {\n        color-scheme: light;\n");
             foreach (var pair in light.Vars)
             {
                 if (pair.Key == "--line-height" || pair.Key == "--radius") continue;

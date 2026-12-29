@@ -41,7 +41,8 @@ namespace MdViewer.Core
             "text-align", "font-weight", "font-style", "font-size", "font-family",
             "text-decoration", "text-indent", "line-height", "vertical-align",
             "color", "background-color", "white-space", "word-break", "overflow-wrap",
-            "width", "height", "max-width", "border", "border-radius", "opacity"
+            "width", "height", "max-width", "border", "border-radius", "opacity",
+            "display", "margin", "margin-left", "margin-right", "margin-top", "margin-bottom"
         };
 
         public static string Clean(string html)

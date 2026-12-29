@@ -186,6 +186,22 @@ namespace MdViewer
             }
         }
 
+        /// <summary>
+        /// 浏览器进程已退出（WebView2 的 ProcessFailed 恢复路径）：旧控制器连同它托管的子窗口都随进程失效，
+        /// 这里只清本地引用、不再跨进程调用 Close，避免在已死的进程上等待卡住 UI 线程。
+        /// 之后由 WebViewHost.EnsureAsync 重新创建控制器并 AttachController 挂回来。
+        /// </summary>
+        internal void AbandonController()
+        {
+            _controllerClosed = true;
+            _controller = null;
+            if (_parkingHwnd != IntPtr.Zero)
+            {
+                DestroyParkingWindow(_parkingHwnd);
+                _parkingHwnd = IntPtr.Zero;
+            }
+        }
+
         protected override HandleRef BuildWindowCore(HandleRef hwndParent)
         {
             int w = Math.Max(1, (int)Math.Round(ActualWidth));

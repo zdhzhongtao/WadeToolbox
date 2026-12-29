@@ -52,7 +52,7 @@ styleEl.textContent = `
   .btn:hover:not(:disabled) { background: var(--bg-hover); }
   .btn:disabled { opacity: 0.5; cursor: not-allowed; }
   .btn.sm { height: 28px; padding: 0 10px; font-size: 12px; }
-  .btn.xs { height: 25px; padding: 0 8px; font-size: 11.5px; }
+  .btn.xs { height: 25px; padding: 0 7px; font-size: 11.5px; }
   .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   .btn.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
   .btn.ghost { border-color: transparent; background: transparent; color: var(--text-secondary); }
@@ -187,20 +187,20 @@ styleEl.textContent = `
   }
 
   /* Lists & Tables */
-  .table-wrap { overflow-x: auto; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--bg-surface); }
+  .table-wrap { overflow-x: auto; max-width: 100%; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--bg-surface); }
   table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-  th, td { padding: 9px 11px; border-bottom: 1px solid var(--border-subtle); text-align: left; vertical-align: middle; white-space: nowrap; }
+  th, td { padding: 8px 9px; border-bottom: 1px solid var(--border-subtle); text-align: left; vertical-align: middle; white-space: nowrap; }
   th { background: var(--bg-subtle); color: var(--text-secondary); font-weight: 600; font-size: 11.5px; }
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   td.actions, th.actions { text-align: right; width: 1%; white-space: nowrap; }
-  td.wrap-cell { white-space: normal; max-width: 280px; }
+  td.wrap-cell { white-space: normal; word-break: break-word; overflow-wrap: anywhere; max-width: 260px; }
   tr:last-child td { border-bottom: none; }
   tbody tr:hover { background: var(--bg-subtle); }
   tbody tr.is-active-row { background: var(--ok-soft); }
   .row-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; }
   .primary-cell { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .primary-title { font-weight: 600; color: var(--text-primary); }
-  .primary-sub { font-size: 11.5px; color: var(--text-muted); }
+  .primary-sub { font-size: 11.5px; color: var(--text-muted); line-height: 1.4; }
 
   /* Collapsible details */
   details.panel { border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--bg-surface); overflow: hidden; }
@@ -261,7 +261,7 @@ styleEl.textContent = `
   th.sortable-th:hover { color: var(--text-primary); background: var(--bg-hover); }
   th.sortable-th:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   tr.expand-detail-row td { background: var(--bg-subtle); white-space: normal; padding: 12px 14px; }
-  .lineage-models { display: flex; flex-wrap: wrap; gap: 4px; max-width: 480px; }
+  .lineage-models { display: flex; flex-wrap: wrap; gap: 4px; max-width: 260px; }
 
   /* CC Switch Workbench Tabs & Supplier Cards */
   .agent-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -295,7 +295,7 @@ styleEl.textContent = `
   .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .field-label { font-size: 11.5px; font-weight: 600; color: var(--text-secondary); }
   .field-hint { font-size: 11px; color: var(--text-muted); line-height: 1.35; }
-  .chip-row { display: flex; flex-wrap: wrap; gap: 4px; max-width: 300px; }
+  .chip-row { display: flex; flex-wrap: wrap; gap: 4px; max-width: 200px; }
 `;
 document.head.appendChild(styleEl);
 
@@ -1278,13 +1278,13 @@ function renderKeyLineagePanel(data, agents) {
       },
     },
     {
-      key: "key_fingerprint", label: "密钥指纹", mono: true, sortValue: (r) => r.key_fingerprint,
+      key: "key_fingerprint", label: "密钥指纹", cls: "wrap-cell", sortValue: (r) => r.key_fingerprint,
       render: (r) => h("div", { class: "primary-cell" }, [
         h("span", { class: "primary-title", text: r.key_label || r.key_fingerprint || "-" }),
         h("span", { class: "primary-sub mono", text: r.key_label ? `${r.key_fingerprint} · ${r.secret_masked}` : (r.secret_masked || r.key_fingerprint) }),
       ]),
     },
-    { key: "provider_label", label: "提供方", sortValue: (r) => r.provider_label },
+    { key: "provider_label", label: "提供方", cls: "wrap-cell", sortValue: (r) => r.provider_label },
     {
       key: "attribution", label: "归因口径", sortValue: (r) => attribOrder[r.attribution] ?? 9,
       render: (r) => { const m = attribMeta[r.attribution] || attribMeta.declared; return h("span", { class: `badge ${m.cls}`, text: m.label }); },
@@ -1332,11 +1332,11 @@ function renderVaultCardsSubTable(a, data, agents, openEditCard) {
         h("span", { class: "agent-dot", style: `width:7px;height:7px;background:${spec.color || "#6366f1"}` }),
         spec.short_name || spec.display_name,
       ])),
-      h("td", {}, h("div", { class: "primary-cell" }, [
+      h("td", { class: "wrap-cell" }, h("div", { class: "primary-cell" }, [
         h("span", { class: "primary-title", text: c.alias }),
         h("span", { class: "primary-sub", text: c.custom_name ? `覆盖名（主档：${a.label}）· ${c.id}` : `跟随主档名 · ${c.id}` }),
       ])),
-      h("td", {}, h("div", { class: "primary-cell" }, [
+      h("td", { class: "wrap-cell" }, h("div", { class: "primary-cell" }, [
         h("span", { class: "mono", text: c.preset }),
         h("span", { class: "primary-sub mono", text: c.model || "-" }),
       ])),
@@ -1567,7 +1567,7 @@ function renderKeysPage(data, agents) {
     const rows = filtered.map((a) => ({ ...a, _expanded: Boolean(vaultExpandedFps[a.key_fingerprint]) }));
     bodyHost.appendChild(buildTable([
       {
-        key: "label", label: "主别名（结算账号）", sortValue: (a) => a.label || "",
+        key: "label", label: "主别名（结算账号）", cls: "wrap-cell", sortValue: (a) => a.label || "",
         render: (a) => h("div", { class: "primary-cell" }, [
           h("span", { class: "primary-title", text: a.label || "-" }),
           h("span", { class: "primary-sub", text: a.notes ? `${a.notes} · 指纹 ${(a.key_fingerprint || "").slice(0, 8)}` : `指纹 ${(a.key_fingerprint || "").slice(0, 10)}…` }),
@@ -1580,9 +1580,9 @@ function renderKeysPage(data, agents) {
           a.has_secret ? null : h("span", { class: "primary-sub", text: "缺密钥值" }),
         ]),
       },
-      { key: "provider_name", label: "提供方", sortValue: (a) => a.provider_name || a.provider || "" },
+      { key: "provider_name", label: "提供方", cls: "wrap-cell", sortValue: (a) => a.provider_name || a.provider || "" },
       {
-        key: "agents_cards", label: "已关联 Agent 卡", sortValue: (a) => Object.keys(a.card_counts_by_tool || {}).length,
+        key: "agents_cards", label: "已关联 Agent 卡", cls: "wrap-cell", sortValue: (a) => Object.keys(a.card_counts_by_tool || {}).length,
         render: (a) => {
           const counts = a.card_counts_by_tool || {};
           const ts = agents.filter((ag) => counts[ag.id]);
@@ -1596,7 +1596,7 @@ function renderKeysPage(data, agents) {
         },
       },
       {
-        key: "active_tools", label: "当前生效于", sortValue: (a) => (a.active_tools || []).join(","),
+        key: "active_tools", label: "当前生效于", cls: "wrap-cell", sortValue: (a) => (a.active_tools || []).join(","),
         render: (a) => {
           const list = a.active_tools || [];
           if (!list.length) return h("span", { class: "small muted", text: "未生效" });
@@ -1730,14 +1730,14 @@ function renderCredsSection(data) {
   if (credItems.length > 0) {
     credSection.appendChild(buildTable([
       {
-        key: "label", label: "名称 / ID",
+        key: "label", label: "名称 / ID", cls: "wrap-cell",
         render: (r) => h("div", { class: "primary-cell" }, [
           h("span", { class: "primary-title", text: r.label || r.id }),
           h("span", { class: "primary-sub mono", text: r.id }),
         ]),
       },
       { key: "kind_label", label: "类型" },
-      { key: "customer", label: "客户/项目" },
+      { key: "customer", label: "客户/项目", cls: "wrap-cell" },
       { key: "expires_on", label: "到期日", mono: true },
       {
         key: "status", label: "状态",
@@ -1829,7 +1829,7 @@ function renderModelsPage(data, agents) {
     });
     listHost.appendChild(buildTable([
       {
-        key: "name", label: "预设名",
+        key: "name", label: "预设名", cls: "wrap-cell",
         render: (r) => h("div", { class: "row", style: "gap:6px" }, [
           h("span", { class: "primary-title mono", text: r.name }),
           r._isActive ? h("span", { class: "badge badge-ok", text: "当前" }) : null,
@@ -1839,8 +1839,8 @@ function renderModelsPage(data, agents) {
             : h("span", { class: "badge badge-warn", text: "自定义" }),
         ]),
       },
-      { key: "provider_name", label: "提供方" },
-      { key: "model", label: "模型 ID", mono: true },
+      { key: "provider_name", label: "提供方", cls: "wrap-cell" },
+      { key: "model", label: "模型 ID", cls: "wrap-cell mono" },
       { key: "description", label: "说明", cls: "wrap-cell small muted" },
       {
         key: "actions", label: "操作", cls: "actions", sortable: false,
@@ -2156,7 +2156,7 @@ function renderUsagePage(data, agents) {
     ]),
     breakRows.length > 0
       ? buildTable([
-          { key: "key", label: activeDim.firstCol, sortValue: (r) => r._label, render: (r) => r._label },
+          { key: "key", label: activeDim.firstCol, cls: "wrap-cell", sortValue: (r) => r._label, render: (r) => r._label },
           { key: "events", label: "事件", num: true, render: (r) => fmtInt(r.events) },
           { key: "input_tokens", label: "输入", num: true, render: (r) => fmtInt(r.input_tokens) },
           { key: "cache_read_tokens", label: "缓存读", num: true, render: (r) => fmtInt(r.cache_read_tokens) },

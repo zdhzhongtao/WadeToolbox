@@ -235,9 +235,13 @@ namespace MdViewer
             if (key == Key.F11) return "zen";
             if (key == Key.F5) return "reload";
             if (key == Key.Escape) return "escape";
-            if (alt && !ctrl && key == Key.P) return "pinWindow";
-            if (alt && !ctrl && key == Key.Left) return "back";
-            if (alt && !ctrl && key == Key.Right) return "forward";
+            if (alt && !ctrl && !shift)
+            {
+                if (key == Key.P) return "pinWindow";
+                if (key == Key.Left) return "back";
+                if (key == Key.Right) return "forward";
+                if (key >= Key.D1 && key <= Key.D9) return "tab:" + (key - Key.D1);
+            }
             return null;
         }
 
@@ -245,6 +249,11 @@ namespace MdViewer
         private void HandlePageShortcut(string action)
         {
             if (string.IsNullOrEmpty(action)) return;
+            if (action == "insertImageDialog")
+            {
+                InsertImage_Click(null, new RoutedEventArgs());
+                return;
+            }
             if (!HandleShortcut(action))
             {
                 // Esc 在页面上还有自己的用途（关灯泡/气泡），这里不处理就什么都不做

@@ -2,6 +2,13 @@
 
 MdViewer 的可执行文件内嵌并再分发以下第三方组件。完整许可文本随本文件一起发布；如果你拿到的是 exe，可以在 GitHub Release 的同名附件或仓库 `desktop/MdViewer/THIRD-PARTY-NOTICES.md` 找到本文。
 
+## Microsoft.Web.WebView2
+
+- 用途：在 Windows 桌面窗口内嵌入 Edge WebView2 运行时，用于 Markdown / EPUB 渲染与编辑视图
+- 许可：Microsoft Software License Terms
+- 版权：Copyright (c) Microsoft Corporation
+- 地址：https://www.nuget.org/packages/Microsoft.Web.WebView2
+
 ## Markdig
 
 - 用途：Markdown → HTML

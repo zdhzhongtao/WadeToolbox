@@ -1,6 +1,6 @@
 # AI CLI 控制台（`aicli`）
 
-纯 Python 3.13 标准库实现的 Agent 控制台，按 **Agent 工具**（**Claude Code**、**Codex CLI**、**Kimi Code**、**Gemini CLI**、**OpenCode**）集中管理 API Key 自动发现与切换、模型自动同步/添加与快切、本地 Token 用量统计与离线报表。
+纯 Python 3.13 标准库实现的 Agent 控制台，按 **Agent 工具**（**Claude Code**、**Codex CLI**、**Kimi Code**、**Gemini CLI**、**OpenCode**、**Copilot CLI**、**DeepSeek Harness**）集中管理 API Key 自动发现与切换、模型自动同步/添加与快切、本地 Token 用量统计与离线报表。
 
 - **零第三方 pip 依赖**（仅用 `tomllib`、`sqlite3`、`ctypes`、`urllib.request`、`difflib` 等标准库）。
 - **可扩展 Agent 注册表**：所有工具在 `src/aicli/specs/__init__.py` 中通过 `AGENT_SPECS` + `_ADAPTERS` 注册，后续新增 Agent 只需添加一个适配器与元数据定义。
@@ -336,7 +336,10 @@
 - **Claude Code**：MCP 写 `~/.claude.json` 顶层 `mcpServers`（不碰 `settings.json`）；Skills 走 `~/.claude/skills`；Rules 走 `~/.claude/CLAUDE.md`；
 - **Codex CLI**：MCP 写 `~/.codex/config.toml` `[mcp_servers.<name>]`（保留注释与无关表）；Skills 走 `~/.codex/skills`（忽略 `.system`）；Rules 走 `~/.codex/AGENTS.md`；
 - **Gemini CLI**：MCP 写 `~/.gemini/settings.json`（文件不存在时标为 `missing`，绝不凭空创建）；Rules 走 `~/.gemini/GEMINI.md`；无 Skills 目录；
-- **Copilot CLI**：仅支持 MCP（`~/.copilot/mcp-config.json`，stdio 使用 `type="local"` + `tools=["*"]`）；
+- **Copilot CLI**：MCP 写 `~/.copilot/mcp-config.json`（stdio 使用 `type="local"` + `tools=["*"]`）；Skills 走 `~/.copilot/skills`；Rules 走 `~/.copilot/copilot-instructions.md`；
+- **DeepSeek Harness (`dsh`)**：MCP 写 `~/.dsh/profiles/desktop/cordis.patch.yml`（`@deepseek-ai/dsh-mcp-client` 插件条目，保留模型与 UI 配置，`${env:VAR}` ↔ `!!js process.env.VAR`）；
+- **VS Code Copilot**：用户级 MCP 写 `%APPDATA%\Code\User\mcp.json`（顶层 `servers`，保留 `inputs` 与市场安装项）；
+- **Visual Studio Copilot**：用户级 MCP 写 `%USERPROFILE%\.mcp.json`（顶层 `servers`）；
 - **WorkBuddy**：MCP 写 `~/.workbuddy/mcp.json`（保留 `disabled`）；Skills 走 `~/.workbuddy/skills`（忽略迁移 `.json` 与无顶层 `SKILL.md` 目录）；Rules 走 `~/.workbuddy/USER.md`；
 - **通用 `.agents`**：仅管理共享 Skills 目录（`~/.agents/skills`）；
 - **Kimi Code**：本机无 `mcp.json` / `skills` / 规则文档，标为 `unsupported`；
@@ -422,7 +425,7 @@
 - **符号链接/联接与大文件**：自动跳过 symlink / Windows Junction；单文件 `> 1 MB` 仅记录元数据不读正文；不可读文件计入 `skipped_unreadable`；
 - **多语言提取**：Python 使用标准库 `ast`；C# / TypeScript / JavaScript / Rust / PowerShell / SQL 使用编译正则 + 大括号层级状态机（自动跳过 minified/打包 JS）；识别 `package.json`、`pyproject.toml`、`*.csproj`、`Cargo.toml`、`plugin.json`、`web_manifest.json` 与 `README.md` 摘要；提取文本统一过 `aicli.chat.redact`（保留 UUID/GUID，掩码密钥）；
 - **Git 热点与预算控制**：只读调用 `git -C <repo> log --since=90.days --name-only --pretty=format:`（无 shell、`CREATE_NO_WINDOW`、超时 10 秒，自动解码 Git 八进制中文路径，非仓库/无 git 优雅降级）；Token 估算按 CJK≈1.5/字、ASCII≈0.28/字符，留 10% 余量，分 Tier 1（概览/目录树/入口）/ Tier 2（核心模块与公开符号，`--task` 提权）/ Tier 3（Git 热点与依赖边界）填充，硬断言输出估算值 `<= budget`；
-- **注入保护**：仅修改 `CLAUDE.md` / `AGENTS.md` / `GEMINI.md` 中 `<!-- aicli:context-pack:start -->` ~ `<!-- aicli:context-pack:end -->` 区块（不存在则追加到文末），区块外内容**字节级不变**；异常/不成对标记拒绝修改；
+- **注入保护**：仅修改 `CLAUDE.md` / `AGENTS.md` / `GEMINI.md` / `.github/copilot-instructions.md` 中 `<!-- aicli:context-pack:start -->` ~ `<!-- aicli:context-pack:end -->` 区块（不存在则追加到文末），区块外内容**字节级不变**；异常/不成对标记拒绝修改；
 - **红线隔离**：`src\aicli\pack\` 严禁导入 `secrets.py`、`keys.py`、`creds.py`、`usage.store` 或 `format.redact_text`。
 
 ## 运行时数据落点

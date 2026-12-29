@@ -197,6 +197,20 @@ namespace MdViewer.Tests
         }
 
         [Fact]
+        public void 分屏保存会强制刷新右侧预览渲染()
+        {
+            string src = System.IO.File.ReadAllText(
+                System.IO.Path.Combine(System.AppContext.BaseDirectory, "..", "..", "..", "..", "MainWindow.Edit.cs"));
+            string js = Assets.AppEditorJs;
+
+            Assert.Contains("RefreshPreviewAsync(text, forceFull: true)", src);
+            Assert.Contains("refreshSplitOnly", src);
+            Assert.Contains("new { html = body, force = true }", src);
+            Assert.Contains("forceFull = !!payload.force", js);
+            Assert.Contains("if (forceFull)", js);
+        }
+
+        [Fact]
         public void 即时渲染只有Vditor一套编辑面()
         {
             string css = Assets.StyleCss;

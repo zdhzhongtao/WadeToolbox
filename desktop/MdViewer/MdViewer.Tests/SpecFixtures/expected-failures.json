@@ -1,0 +1,7 @@
+{
+  "CM-572": "MdViewer FigureCaptions 将独立图片增强为 <figure><figcaption>，属于产品刻意扩展。",
+  "CM-579": "MdViewer FigureCaptions 将独立图片增强为 <figure><figcaption>，属于产品刻意扩展。",
+  "GFM-201": "Markdig PipeTables 对表格内反斜杠转义管道符 `\\|` 在行内代码中的处理与 cmark-gfm 存在差异。",
+  "GFM-205": "Markdig PipeTables 默认自动扩展表格列数以保留溢出单元格（boo），与 cmark-gfm 截断策略不同。",
+  "GFM-491": "Markdig EmphasisExtras 支持 `~~strikethrough~~` 与 `~subscript~`，单波浪号不作删除线。"
+}

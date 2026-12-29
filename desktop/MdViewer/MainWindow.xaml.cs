@@ -81,6 +81,16 @@ namespace MdViewer
         private Task _webInit;
         private readonly WebViewHost _web;
 
+        /// <summary>预热环境只供首次初始化；浏览器进程退出后旧环境随进程失效，重建时必须重新创建。</summary>
+        private bool _webPrewarmConsumed;
+        /// <summary>同一时刻只跑一个 WebView2 恢复流程。</summary>
+        private bool _webRecovering;
+        /// <summary>渲染进程连续无响应的回报次数（WebView2 每几秒重报一次）。</summary>
+        private int _webUnresponsiveReports;
+        /// <summary>恢复流程进行中又收到进程失败事件时，排到当前流程收尾后继续处理。</summary>
+        private WebViewRecoveryAction _webPendingRecovery = WebViewRecoveryAction.Ignore;
+        private readonly WebViewRecoveryBudget _webRecoveryBudget = new WebViewRecoveryBudget();
+
         private bool _suppressToc;
         private bool _suppressFind;
         private bool _suppressRecentFilter;
@@ -225,6 +235,100 @@ namespace MdViewer
             get { return App.IsDarkTheme; }
         }
 
+        private GlobalHotkeyManager _globalHotkey;
+        private readonly System.Windows.Threading.DispatcherTimer _recoverySaveTimer =
+            new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+        private string _activeRecoveryKey;
+
+        /// <summary>应用系统全局热键（默认关闭；走 Win32 RegisterHotKey）。</summary>
+        public bool ApplyGlobalHotkey(bool enabled, string gesture, out string error)
+        {
+            if (_globalHotkey == null)
+            {
+                _globalHotkey = new GlobalHotkeyManager(this, () =>
+                {
+                    if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+                    Show();
+                    Activate();
+                    if (!Topmost)
+                    {
+                        Topmost = true;
+                        Topmost = false;
+                    }
+                });
+            }
+            return _globalHotkey.Apply(enabled, gesture, out error);
+        }
+
+        private void ScheduleRecoverySnapshot()
+        {
+            if (!_editDirty || _currentKind != KindMarkdown) return;
+            _recoverySaveTimer.Stop();
+            _recoverySaveTimer.Start();
+        }
+
+        private async void RecoverySaveTimer_Tick(object sender, EventArgs e)
+        {
+            _recoverySaveTimer.Stop();
+            if (!_editDirty || !_session.HasDocument || _currentKind != KindMarkdown) return;
+            try
+            {
+                string text = _currentMode == ModeRead ? _currentText : await ReadSourceTextAsync();
+                if (text == null) return;
+                string key = DraftRecoveryStore.KeyFor(_currentPath, _draftId);
+                _activeRecoveryKey = key;
+                string title = _session.IsUntitled ? "未命名草稿" : Path.GetFileName(_currentPath);
+                await Task.Run(() => DraftRecoveryStore.SaveDraft(App.DataDir, key, _currentPath, _session.IsUntitled, title, text));
+            }
+            catch (Exception ex) { Log.Error("写入崩溃恢复草稿失败", ex); }
+        }
+
+        private void ClearCurrentRecoveryDraft()
+        {
+            _recoverySaveTimer.Stop();
+            string key = _activeRecoveryKey ?? DraftRecoveryStore.KeyFor(_currentPath, _draftId);
+            _activeRecoveryKey = null;
+            if (!string.IsNullOrEmpty(key)) DraftRecoveryStore.RemoveDraft(App.DataDir, key);
+        }
+
+        private void CheckPendingRecoveryDrafts()
+        {
+            try
+            {
+                DraftRecoveryStore.PruneExpired(App.DataDir, 14);
+                var pending = DraftRecoveryStore.ListPending(App.DataDir);
+                if (pending.Count == 0) return;
+                var latest = pending[0];
+                string prompt = "检测到上次异常退出前留下的未保存草稿：\n· " + latest.Title
+                    + (!string.IsNullOrEmpty(latest.DocumentPath) ? "\n路径：" + latest.DocumentPath : string.Empty)
+                    + "\n\n是否恢复该草稿进入分屏编辑？（选「丢弃」将清理全部未恢复草稿）";
+                if (AppDialog.Confirm(this, prompt, "恢复未保存草稿", "恢复草稿", "丢弃", AppDialogIcon.Question))
+                {
+                    _ = RestoreRecoveryDraftAsync(latest);
+                }
+                else
+                {
+                    foreach (var item in pending) DraftRecoveryStore.RemoveDraft(App.DataDir, item.Key);
+                }
+            }
+            catch (Exception ex) { Log.Error("检查崩溃恢复草稿失败", ex); }
+        }
+
+        private async Task RestoreRecoveryDraftAsync(DraftRecoveryEntry entry)
+        {
+            if (entry == null) return;
+            await NewDocumentInternalAsync(entry.Content, dirty: true, template: null);
+            if (!string.IsNullOrEmpty(entry.DocumentPath) && File.Exists(entry.DocumentPath))
+            {
+                _currentPath = entry.DocumentPath;
+                _session.IsUntitled = false;
+                UpdateWindowTitle();
+                UpdateEditChrome();
+            }
+            _activeRecoveryKey = entry.Key;
+            StatusRight.Text = "已恢复未保存草稿：" + entry.Title + "（请及时 Ctrl+S 保存）";
+        }
+
         private void Window_Loaded(object sender, RoutedEventArgs e)
         {
             StartupPerf.Mark("WinLoaded");
@@ -274,8 +378,19 @@ namespace MdViewer
                 App.EnsureLazyStyles();
                 StartupPerf.Mark("LazyStyles");
                 EnsureMainMenuBuilt();
-                WebViewKeyboardHook.Install(this, HandlePageShortcut, () => _currentMode == ModeIr);
+                WebViewKeyboardHook.Install(
+                    this,
+                    HandlePageShortcut,
+                    isIrEditing: () => _currentMode == ModeIr,
+                    isAnyEditing: () => _currentMode == ModeSplit || _currentMode == ModeIr,
+                    editCtrlKInsertsLink: () => App.Settings == null || App.Settings.EditCtrlKInsertsLink);
                 StartupPerf.Mark("KbHookInstalled");
+                _recoverySaveTimer.Tick += RecoverySaveTimer_Tick;
+                if (App.Settings != null && App.Settings.GlobalHotkeyEnabled)
+                    ApplyGlobalHotkey(true, App.Settings.GlobalHotkeyGesture, out _);
+                if (!string.IsNullOrEmpty(App.StartupSettingsWarning))
+                    ShowToast("配置已自动保护", App.StartupSettingsWarning, App.DataDir);
+                CheckPendingRecoveryDrafts();
                 StartAutoDimTimer();
                 ScheduleInitialFolderLoad();
                 SchedulePruneMissingTabs();
@@ -324,10 +439,13 @@ namespace MdViewer
                     initW = (int)Math.Round(Math.Max(600, estW - tocW - 2));
                     initH = (int)Math.Round(Math.Max(400, estH - 36 - 30));
                 }
+                // 预热环境只给第一次初始化用；崩溃重建时旧环境已经随浏览器进程失效，必须重新创建。
+                Task<CoreWebView2Environment> prewarmEnv = _webPrewarmConsumed ? null : App.PrewarmWebViewEnvTask;
+                _webPrewarmConsumed = true;
                 await _web.EnsureAsync(
                     App.WebViewDataDir,
                     WebViewHost.DefaultBrowserArgs,
-                    App.PrewarmWebViewEnvTask,
+                    prewarmEnv,
                     CurrentViewBackgroundColor(),
                     initW,
                     initH);
@@ -360,6 +478,23 @@ namespace MdViewer
 
             var core = _web.Core;
             if (core == null) return;
+            WireCoreWebView(core);
+            StartupPerf.Mark("WebViewWired");
+
+            _webReady = true;
+            _webFailed = false;
+            FallbackPanel.Visibility = Visibility.Collapsed;
+            StartupPerf.Mark("WebViewReady");
+
+            // 深色主题下，页面加载前 WebView2 的默认底色是白的，会闪一下
+            ApplyViewBackground();
+            // 不在这里触发 Render()：所有调用 EnsureWebViewAsync 的入口（LoadDocumentAsync / OpenEpubAsync /
+            // NewDocumentInternalAsync）都会在 await 返回后立即渲染，避免首次打开被二次渲染、二次导航打断。
+        }
+
+        /// <summary>新控制器就绪后的统一接线：设置、消息、导航与进程失败恢复。首次初始化和崩溃重建共用。</summary>
+        private void WireCoreWebView(CoreWebView2 core)
+        {
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.IsZoomControlEnabled = false;
@@ -371,21 +506,169 @@ namespace MdViewer
             core.NavigationCompleted += Core_NavigationCompleted;
             core.NewWindowRequested += Core_NewWindowRequested;
             core.ContextMenuRequested += Core_ContextMenuRequested;
+            core.ProcessFailed += Core_ProcessFailed;
             _web.Map(CacheHost, App.CacheDir);
             core.Find.MatchCountChanged += (s, args) => UpdateFindLabel();
             core.Find.ActiveMatchIndexChanged += (s, args) => UpdateFindLabel();
-            StartupPerf.Mark("WebViewWired");
+        }
 
+        private static WebViewFailureKind MapWebViewFailureKind(CoreWebView2ProcessFailedKind kind)
+        {
+            switch (kind)
+            {
+                case CoreWebView2ProcessFailedKind.BrowserProcessExited: return WebViewFailureKind.BrowserExited;
+                case CoreWebView2ProcessFailedKind.RenderProcessExited: return WebViewFailureKind.RendererExited;
+                case CoreWebView2ProcessFailedKind.RenderProcessUnresponsive: return WebViewFailureKind.RendererUnresponsive;
+                case CoreWebView2ProcessFailedKind.FrameRenderProcessExited: return WebViewFailureKind.FrameRendererExited;
+                case CoreWebView2ProcessFailedKind.UtilityProcessExited:
+                case CoreWebView2ProcessFailedKind.SandboxHelperProcessExited:
+                case CoreWebView2ProcessFailedKind.GpuProcessExited:
+                    return WebViewFailureKind.HelperExited;
+                default:
+                    return WebViewFailureKind.UnknownExited;
+            }
+        }
 
-            _webReady = true;
-            _webFailed = false;
-            FallbackPanel.Visibility = Visibility.Collapsed;
-            StartupPerf.Mark("WebViewReady");
+        /// <summary>
+        /// WebView2 子进程异常退出 / 渲染进程无响应（例如系统内存耗尽把浏览器进程 OOM 掉）。
+        /// 事件在 UI 线程触发：这里只记日志、决定动作，重建放到异步流程里，不在回调里做跨进程调用。
+        /// </summary>
+        private void Core_ProcessFailed(object sender, CoreWebView2ProcessFailedEventArgs e)
+        {
+            if (_web.IsDisposed) return;
 
-            // 深色主题下，页面加载前 WebView2 的默认底色是白的，会闪一下
-            ApplyViewBackground();
-            // 不在这里触发 Render()：所有调用 EnsureWebViewAsync 的入口（LoadDocumentAsync / OpenEpubAsync /
-            // NewDocumentInternalAsync）都会在 await 返回后立即渲染，避免首次打开被二次渲染、二次导航打断。
+            WebViewFailureKind kind = MapWebViewFailureKind(e.ProcessFailedKind);
+            string detail = e.ProcessFailedKind
+                + "，exit=0x" + e.ExitCode.ToString("X")
+                + "，reason=" + e.Reason
+                + (string.IsNullOrEmpty(e.ProcessDescription) ? string.Empty : "，process=" + e.ProcessDescription);
+            Log.Error("WebView2 子进程失败（" + detail + "）", null);
+
+            if (kind == WebViewFailureKind.RendererUnresponsive) _webUnresponsiveReports++;
+            else _webUnresponsiveReports = 0;
+
+            WebViewRecoveryAction action = WebViewRecoveryPlan.Decide(kind, _webUnresponsiveReports);
+            if (action == WebViewRecoveryAction.Ignore) return;
+
+            if (_webRecovering)
+            {
+                // 恢复流程还没跑完又崩了（比如刚重建的浏览器进程马上又被 OOM 掉）：先记下来，收尾后再处理。
+                _webPendingRecovery = action;
+                return;
+            }
+            _ = RecoverWebViewAsync(action);
+        }
+
+        /// <summary>
+        /// WebView2 进程失败后的自动恢复：
+        ///   · 浏览器进程退出 → 丢掉已失效的控制器，用新环境重建 WebView，再重新渲染当前文档；
+        ///   · 渲染进程退出 / 持续无响应 → 浏览器进程还在，直接重新渲染当前文档；
+        /// 重建后补回虚拟域名映射、事件接线与阅读位置。短时间内反复失败则降级纯文本，避免无限重启浏览器进程。
+        /// </summary>
+        private async Task RecoverWebViewAsync(WebViewRecoveryAction action)
+        {
+            if (_webRecovering)
+            {
+                _webPendingRecovery = action;
+                return;
+            }
+            if (_isSnapshotMode) return;
+            if (_web.IsDisposed || _webFailed) return;
+
+            _webRecovering = true;
+            try
+            {
+                double nowSeconds = Environment.TickCount64 / 1000.0;
+                if (!_webRecoveryBudget.TryConsume(nowSeconds))
+                {
+                    Log.Error("WebView2 短时间内反复异常退出，放弃自动恢复并降级纯文本", null);
+                    // 清掉残留控制器：浏览器进程已死的只清引用，还活着的正常关闭，别再让后台挂着 msedgewebview2。
+                    try
+                    {
+                        if (action == WebViewRecoveryAction.RebuildBrowser) _web.AbandonController();
+                        else _web.Dispose();
+                    }
+                    catch (Exception) { }
+                    ShowFallback("WebView2 进程短时间内反复异常退出（多半是系统内存吃紧或运行时故障），已切换为纯文本显示。\n"
+                        + "请先关掉占用内存的程序，再重新打开本应用即可恢复排版。");
+                    if (WebViewDownloadButton != null) WebViewDownloadButton.Visibility = Visibility.Collapsed;
+                    return;
+                }
+
+                // 旧页面马上要没了，先记下当前阅读位置，重建 / 重渲染完按这个比例滚回去。
+                if (_currentMode == ModeRead && !string.IsNullOrEmpty(_currentPath) && _liveRatio > 0.001)
+                {
+                    _restoreY = 0;
+                    _restoreRatio = _liveRatio;
+                    _restorePending = true;
+                }
+
+                if (action == WebViewRecoveryAction.RebuildBrowser)
+                {
+                    Log.Info("WebView2 浏览器进程已退出，开始重建并恢复当前文档");
+                    _web.AbandonController();
+                    _webReady = false;
+                    _webInit = null;
+                    _shellReady = false;
+                    _webUnresponsiveReports = 0;
+
+                    await EnsureWebViewAsync();
+                    if (_web.IsDisposed) return;
+                    if (_webPendingRecovery != WebViewRecoveryAction.Ignore)
+                    {
+                        // 新浏览器进程还没等渲染就又挂了：交给排队的下一轮恢复处理，别在死进程上继续渲染。
+                        Log.Error("WebView2 重建后又发生进程失败，稍后重试", null);
+                        return;
+                    }
+                    if (!_webReady)
+                    {
+                        // InitWebViewAsync 失败时已经 ShowFallback 并写了日志，这里不重复提示。
+                        Log.Error("WebView2 重建失败，保持纯文本降级", null);
+                        return;
+                    }
+                }
+                else
+                {
+                    Log.Info("WebView2 渲染进程已退出或无响应，重新渲染当前文档");
+                    _webUnresponsiveReports = 0;
+                    // 旧页面已经落在错误页 / 崩溃页上，页面脚本不在了，不能走热切文档，必须整页重建。
+                    _shellReady = false;
+                }
+
+                // 欢迎页（没有打开文档）：空壳建好就行，下次打开文件直接渲染。
+                if (string.IsNullOrEmpty(_currentPath) && !_session.IsUntitled)
+                {
+                    Log.Info("WebView2 已恢复（当前在欢迎页，无需恢复文档）");
+                    return;
+                }
+
+                // EPUB 的章节资源域名挂在旧控制器上，新控制器要重新挂；Markdown 的文档域名在 Render 里自己 Map。
+                if (_currentKind == KindEpub && _epub != null && !string.IsNullOrEmpty(_epubHost))
+                    _web.Map(_epubHost, _epub.RootDir);
+
+                ShowDocumentView();
+                bool prevAllowed = _editRenderAllowed;
+                if (_currentMode != ModeRead) _editRenderAllowed = true;
+                try { Render(); }
+                finally { _editRenderAllowed = prevAllowed; }
+
+                Log.Info("WebView2 自动恢复完成");
+                ShowToast("已自动恢复显示", "WebView2 进程意外退出，已重新载入当前文档");
+            }
+            catch (Exception ex)
+            {
+                Log.Error("WebView2 自动恢复失败", ex);
+            }
+            finally
+            {
+                _webRecovering = false;
+                if (_webPendingRecovery != WebViewRecoveryAction.Ignore)
+                {
+                    WebViewRecoveryAction next = _webPendingRecovery;
+                    _webPendingRecovery = WebViewRecoveryAction.Ignore;
+                    _ = RecoverWebViewAsync(next);
+                }
+            }
         }
 
         private System.Drawing.Color CurrentViewBackgroundColor()
@@ -534,6 +817,7 @@ namespace MdViewer
                     else if (kind == "ready")
                     {
                         CompleteFirstWebPaint();
+                        _webUnresponsiveReports = 0;
                         _shellReady = _currentMode == ModeRead && _currentKind == KindMarkdown;
                         StartupPerf.FlushSummary("PageReady");
                         App.TriggerDeferredMaintenance();
@@ -547,6 +831,10 @@ namespace MdViewer
                             PostToPage("splitRatio", App.Settings.SplitRatio.ToString("0.00", CultureInfo.InvariantCulture));
                         if (_focusReading)
                             PostToPage("focusReading", "1");
+                        if (App.Settings != null && App.Settings.TypewriterMode)
+                            PostToPage("typewriterMode", "1");
+                        if (App.Settings != null && !App.Settings.EditCtrlKInsertsLink)
+                            PostToPage("editCtrlKLink", "0");
                         if (_autoScrollSpeed > 0)
                             PostToPage("autoScroll", _autoScrollSpeed.ToString(CultureInfo.InvariantCulture));
                         PostSidebarStateToPage();
@@ -1062,6 +1350,9 @@ namespace MdViewer
 
             if (EpubReader.IsEpubFile(full))
             {
+                if (!_session.IsUntitled && !string.IsNullOrEmpty(_currentPath) && !NoteStore.SamePath(_currentPath, full))
+                    SetTabMode(_currentPath, _currentMode, deferSave: true);
+
                 if (_currentMode != ModeRead && !_editRenderAllowed)
                 {
                     _currentMode = ModeRead;
@@ -1080,6 +1371,7 @@ namespace MdViewer
             }
 
             bool keepEditMode = _currentMode != ModeRead && _editRenderAllowed;
+            string targetMode = keepEditMode ? HistoryStore.NormalizeTabMode(_currentMode) : GetTabMode(full);
             bool needSourceLines = true;
             int tocLevel = App.Settings.TocMaxLevel;
 
@@ -1093,7 +1385,7 @@ namespace MdViewer
                 // 1) 启动并行预解析/预构建缓存（仅首次冷启动消费一次）；
                 // 2) 进程内 LRU 文档缓存（按文件 mtime + 字节数校验，未改动时切标签 0ms 读盘与解析）；
                 // 3) 未命中时在单次后台任务里完成读盘 + Markdig 解析。
-                Task<PreloadedMarkdown> preloadedTask = _currentMode == ModeRead && !forceReload
+                Task<PreloadedMarkdown> preloadedTask = !forceReload
                     ? App.ConsumePreloadedDocTask(full)
                     : null;
                 if (preloadedTask != null)
@@ -1147,16 +1439,23 @@ namespace MdViewer
 
             if (seq != _openSeq) return;
 
-            // 换文档就是换编辑会话：回到阅读态，草稿清理掉。
-            // 另存为是特例 —— 那时 _editRenderAllowed 开着，保持当前模式。
-            if (_currentMode != ModeRead && !_editRenderAllowed)
+            // 切文档前先把原标签的当前模式记下来；目标文档按其各自记录的模式恢复（另存为保持当前编辑模式）。
+            bool switchingDoc = _session.IsUntitled || !NoteStore.SamePath(_currentPath, full);
+            if (!_session.IsUntitled && !string.IsNullOrEmpty(_currentPath) && !NoteStore.SamePath(_currentPath, full))
+                SetTabMode(_currentPath, _currentMode, deferSave: true);
+
+            if (!keepEditMode && (switchingDoc || _currentMode != targetMode))
             {
-                ImageStore.CleanupDraft(_draftId);
-                _currentMode = ModeRead;
-                _draftId = null;
+                if (!string.IsNullOrEmpty(_draftId))
+                {
+                    ImageStore.CleanupDraft(_draftId);
+                    _draftId = null;
+                }
                 _editDirty = false;
                 _sourceTimer.Stop();
-                UpdateEditChrome();
+                _currentMode = targetMode;
+                if (targetMode == ModeSplit || targetMode == ModeIr)
+                    _draftId = ImageStore.NewDraftId();
             }
 
             // 换文档前记录上一份读到的位置并走防抖延迟写盘，避免每次切标签在 UI 线程同步写两份 JSON。
@@ -1200,6 +1499,7 @@ namespace MdViewer
             StartupPerf.Mark("TocFilled");
             UpdateStatus();
             TouchTab(full, false, deferSave: true);
+            if (keepEditMode) SetTabMode(full, _currentMode, deferSave: true);
             StartupPerf.Mark("TabTouched");
             if (!_webFirstPaintDone && !_webFailed && _currentMode == ModeRead && !_isSnapshotMode)
             {
@@ -1217,9 +1517,13 @@ namespace MdViewer
             await Task.WhenAll(EnsureWebViewAsync(), App.AssetsInitTask);
             StartupPerf.Mark("AssetsAwaited");
             if (seq != _openSeq) return;   // 这期间又打开了别的文件，这里的结果已经过期
-            Render(prepared, preloaded, skipUiMetaRefresh: true);
+            bool prevAllowed = _editRenderAllowed;
+            if (_currentMode != ModeRead) _editRenderAllowed = true;
+            try { Render(prepared, preloaded, skipUiMetaRefresh: true); }
+            finally { _editRenderAllowed = prevAllowed; }
             StartupPerf.Mark("RenderReturned");
             StartWatching();
+            if (_currentMode != ModeRead) _reloadTimer.Stop();
             RefreshNotesForDocument();
         }
 
@@ -2161,6 +2465,8 @@ namespace MdViewer
 
                 if (!string.IsNullOrEmpty(_currentPath))
                     SaveScrollPosition(_currentPath, _liveRatio);
+                if (!_session.IsUntitled && !string.IsNullOrEmpty(_currentPath))
+                    SetTabMode(_currentPath, _currentMode, deferSave: true);
 
                 ImageStore.CleanupDraft(_draftId);   // 草稿别无限堆在临时目录里
                 ImageStore.CleanupOldDrafts();
@@ -2179,6 +2485,7 @@ namespace MdViewer
                 _reloadHintTimer.Stop();
                 _findTimer.Stop();
                 _sourceTimer.Stop();
+                _recoverySaveTimer.Stop();
                 if (_autoDimTimer != null) _autoDimTimer.Stop();
                 if (_toastTimer != null) _toastTimer.Stop();
                 if (_appearanceSaveTimer != null) _appearanceSaveTimer.Stop();
@@ -2186,6 +2493,8 @@ namespace MdViewer
                 HideToast();
 
                 WebViewKeyboardHook.Uninstall();
+                try { _globalHotkey?.Dispose(); } catch (Exception) { }
+                try { _workspaceIndex?.Dispose(); } catch (Exception) { }
                 UnhookWindowMessages();
                 UnmapCurrentHosts();
                 StopWatching();

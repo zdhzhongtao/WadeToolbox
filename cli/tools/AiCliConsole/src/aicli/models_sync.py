@@ -400,8 +400,11 @@ def build_preset_entry(
                     inherit_out = int(best.max_output_size)
         entry["max_context_size"] = inherit_ctx
         entry["max_output_size"] = inherit_out
-    elif tool in ("gemini", "opencode"):
+    elif tool in ("gemini", "opencode", "copilot"):
         entry["model"] = raw_model
+    elif tool == "dsh":
+        entry["model"] = raw_model
+        entry["reasoning_effort"] = "high"
     else:
         raise ValueError(f"不支持的工具: {tool}")
 

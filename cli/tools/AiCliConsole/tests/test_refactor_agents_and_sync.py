@@ -76,11 +76,13 @@ class TestRefactorAgentsAndSync(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def test_agent_registry_and_catalog_guardrails(self) -> None:
-        self.assertEqual(TOOLS, ("claude", "codex", "kimi", "gemini", "opencode"))
+        self.assertEqual(TOOLS, ("claude", "codex", "kimi", "gemini", "opencode", "copilot", "dsh"))
         self.assertEqual(USAGE_TOOLS, ("claude", "codex", "kimi"))
         self.assertEqual(set(AGENT_SPECS.keys()), set(TOOLS))
         self.assertIsNone(self.paths.sessions_for("gemini"))
         self.assertIsNone(self.paths.sessions_for("opencode"))
+        self.assertIsNone(self.paths.sessions_for("copilot"))
+        self.assertIsNone(self.paths.sessions_for("dsh"))
 
         providers, presets = load_catalog(self.paths.config_path)
         for tool in TOOLS:

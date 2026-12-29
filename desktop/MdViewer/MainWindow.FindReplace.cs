@@ -76,7 +76,7 @@ namespace MdViewer
                 _editDirty = true;
                 Render();
                 UpdateEditChrome();
-                StatusRight.Text = "已替换 " + count + " 处（Ctrl+S 保存）";
+                StatusRight.Text = "已替换 " + count + " 处" + (all ? "（全部）" : string.Empty) + "（Ctrl+S 保存）";
                 return;
             }
 

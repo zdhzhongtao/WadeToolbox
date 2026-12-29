@@ -10,7 +10,7 @@ namespace MdViewer.Core
     public static class TaskListToggler
     {
         private static readonly Regex FenceLine = new Regex(
-            @"^\s{0,3}(`{3,}|~{3,})",
+            @"^\s{0,3}(?:>\s*)*(`{3,}|~{3,})(.*)$",
             RegexOptions.Compiled);
 
         private static readonly Regex TaskLine = new Regex(
@@ -42,17 +42,24 @@ namespace MdViewer.Core
                 if (fence.Success)
                 {
                     string marker = fence.Groups[1].Value;
+                    string info = fence.Groups[2].Value;
                     if (fenceChar == '\0')
                     {
-                        fenceChar = marker[0];
-                        fenceLen = marker.Length;
+                        // CommonMark 规则：反引号开围栏的 info string 不能包含反引号
+                        if (marker[0] != '`' || info.IndexOf('`') < 0)
+                        {
+                            fenceChar = marker[0];
+                            fenceLen = marker.Length;
+                            continue;
+                        }
                     }
-                    else if (marker[0] == fenceChar && marker.Length >= fenceLen)
+                    else if (marker[0] == fenceChar && marker.Length >= fenceLen && string.IsNullOrWhiteSpace(info))
                     {
+                        // CommonMark 规则：闭围栏后只能有空白字符，绝不允许带 info string
                         fenceChar = '\0';
                         fenceLen = 0;
+                        continue;
                     }
-                    continue;
                 }
 
                 if (fenceChar != '\0') continue;

@@ -17,7 +17,7 @@ namespace MdViewer.Tests
         }
 
         [Fact]
-        public void 三个扩展名全部登记()
+        public void 四个扩展名全部登记含epub()
         {
             var plan = FileAssociation.PlanRegister(ExePath);
             foreach (var ext in new[] { ".md", ".markdown", ".mdown" })
@@ -27,7 +27,11 @@ namespace MdViewer.Tests
                 Assert.NotNull(entry);
                 Assert.Equal("MdViewer.md", entry.Value);
             }
+            var epubEntry = plan.Set.Find(v => v.Key == @"Software\Classes\.epub" && v.Name == null);
+            Assert.NotNull(epubEntry);
+            Assert.Equal("MdViewer.epub", epubEntry.Value);
             Assert.Equal(3, FileAssociation.Extensions.Length);
+            Assert.Equal(4, FileAssociation.AllExtensions.Length);
         }
 
         [Fact]
@@ -39,21 +43,26 @@ namespace MdViewer.Tests
             Assert.Contains(plan.Set, v => v.Key == @"Software\Classes\MdViewer.md\DefaultIcon"
                 && v.Value == "\"" + ExePath + "\",0");
             Assert.Contains(plan.Set, v => v.Key == @"Software\Classes\MdViewer.md" && v.Value == "Markdown 文档");
+            Assert.Contains(plan.Set, v => v.Key == @"Software\Classes\MdViewer.epub\shell\open\command"
+                && v.Value == FileAssociation.CommandFor(ExePath));
+            Assert.Contains(plan.Set, v => v.Key == @"Software\Classes\MdViewer.epub" && v.Value == "EPUB 电子书");
         }
 
         [Fact]
         public void 取消关联只删自己的键()
         {
             var plan = FileAssociation.PlanUnregister();
-            Assert.Single(plan.DeleteKeys);
-            Assert.Equal(@"Software\Classes\MdViewer.md", plan.DeleteKeys[0]);
+            Assert.Equal(2, plan.DeleteKeys.Count);
+            Assert.Contains(@"Software\Classes\MdViewer.md", plan.DeleteKeys);
+            Assert.Contains(@"Software\Classes\MdViewer.epub", plan.DeleteKeys);
             Assert.Empty(plan.Set);
 
             // 扩展名键不整棵删，只在默认值还是自己时才清
-            Assert.Equal(3, plan.ConditionalClear.Count);
+            Assert.Equal(4, plan.ConditionalClear.Count);
             Assert.Contains(@"Software\Classes\.md", plan.ConditionalClear);
             Assert.Contains(@"Software\Classes\.markdown", plan.ConditionalClear);
             Assert.Contains(@"Software\Classes\.mdown", plan.ConditionalClear);
+            Assert.Contains(@"Software\Classes\.epub", plan.ConditionalClear);
             Assert.DoesNotContain(@"Software\Classes\.txt", plan.ConditionalClear);
         }
 

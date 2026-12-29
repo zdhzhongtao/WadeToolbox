@@ -428,9 +428,24 @@ def apply_write_plan(
     target = plan.config_path
     old_bytes = plan.original_bytes
     new_bytes = plan.new_bytes
-    diff = make_masked_diff(old_bytes, new_bytes, target, extra_secrets=plan.extra_secrets)
+    primary_changed = not (old_bytes is not None and old_bytes == new_bytes and override_write_bytes is None)
+    changed_companions = [
+        cw for cw in plan.companion_writes
+        if not (cw.original_bytes is not None and cw.original_bytes == cw.new_bytes)
+    ]
 
-    if old_bytes is not None and old_bytes == new_bytes and override_write_bytes is None:
+    diff_parts: list[str] = []
+    if primary_changed:
+        d = make_masked_diff(old_bytes, new_bytes, target, extra_secrets=plan.extra_secrets)
+        if d:
+            diff_parts.append(d)
+    for cw in changed_companions:
+        cd = make_masked_diff(cw.original_bytes, cw.new_bytes, cw.path, extra_secrets=plan.extra_secrets)
+        if cd:
+            diff_parts.append(cd)
+    diff = "\n".join(diff_parts)
+
+    if not primary_changed and not changed_companions:
         return WriteResult(
             ok=True,
             changed=False,
@@ -474,10 +489,20 @@ def apply_write_plan(
             errors=["检测到外部修改（mtime/hash 与上次写入记录不一致）"],
         )
 
-    # Step 3: backup original file
+    # Step 3: backup original file (and any existing changed companions in companions/ subdir)
     backup_id: str | None = None
     try:
         backup_id = create_backup(paths, plan.tool, target)
+        if changed_companions:
+            comp_backup_id = backup_id or _timestamp_id()
+            for cw in changed_companions:
+                if cw.path.exists():
+                    comp_dir = paths.backup_dir_for(plan.tool) / comp_backup_id / "companions"
+                    comp_dir.mkdir(parents=True, exist_ok=True)
+                    dest_comp = comp_dir / cw.path.name
+                    shutil.copy2(cw.path, dest_comp)
+                    if dest_comp.stat().st_size != cw.path.stat().st_size:
+                        raise RuntimeError(f"伴随文件备份大小不一致: {cw.path.name}")
     except Exception as exc:
         return WriteResult(
             ok=False,
@@ -491,12 +516,23 @@ def apply_write_plan(
             message="备份失败，原文件未修改",
         )
 
-    # Step 4-5: atomic write
+    # Step 4-5: atomic write (primary + changed companions)
     bytes_to_write = override_write_bytes if override_write_bytes is not None else new_bytes
+    written_primary = False
+    written_companions: list[Any] = []
     try:
-        _atomic_write_bytes(target, bytes_to_write)
+        if primary_changed or override_write_bytes is not None:
+            _atomic_write_bytes(target, bytes_to_write)
+            written_primary = True
+        for cw in changed_companions:
+            _atomic_write_bytes(cw.path, cw.new_bytes)
+            written_companions.append(cw)
     except Exception as exc:
-        rolled_back = _rollback_from_bytes(target, old_bytes)
+        rolled_back = True
+        if written_primary:
+            rolled_back = _rollback_from_bytes(target, old_bytes) and rolled_back
+        for cw in reversed(written_companions):
+            rolled_back = _rollback_from_bytes(cw.path, cw.original_bytes) and rolled_back
         return WriteResult(
             ok=False,
             changed=True,
@@ -511,7 +547,7 @@ def apply_write_plan(
             message="原子写入失败，已尝试还原原文件",
         )
 
-    # Step 6: read-back parse & verify
+    # Step 6: read-back parse & verify (primary + companions)
     verify_errors: list[str] = []
     try:
         rb = target.read_bytes()
@@ -523,9 +559,24 @@ def apply_write_plan(
         verify_errors.extend(plan.verify_fn(rb))
     if not verify_errors and extra_verify_fn is not None:
         verify_errors.extend(extra_verify_fn(rb))
+    if not verify_errors:
+        for cw in changed_companions:
+            try:
+                cw_rb = cw.path.read_bytes()
+            except Exception as exc:
+                verify_errors.append(f"回读伴随文件失败 ({cw.path.name}): {exc}")
+                break
+            if cw.verify_fn is not None:
+                verify_errors.extend(cw.verify_fn(cw_rb))
+                if verify_errors:
+                    break
 
     if verify_errors:
-        rolled_back = _rollback_from_bytes(target, old_bytes)
+        rolled_back = True
+        if written_primary:
+            rolled_back = _rollback_from_bytes(target, old_bytes) and rolled_back
+        for cw in reversed(written_companions):
+            rolled_back = _rollback_from_bytes(cw.path, cw.original_bytes) and rolled_back
         try:
             _append_history(
                 paths,

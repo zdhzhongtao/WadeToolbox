@@ -26,6 +26,7 @@ namespace MdViewer.UiTests
             bool noUserDataWrites = false;
             bool fieldBoolTouchTabKeepsCurrent = false;
             bool fieldBoolNarrowFindFits = false;
+            bool tabModesPersistAndRender = false;
 
             // 隔离数据目录：UI 测试会创建真实的 App / MainWindow，关窗时会走 Window_Closing → SaveSettings。
             // 不隔离的话默认数据目录指向 %APPDATA%\MdViewer，一次测试就能把用户的设置和历史清空。
@@ -139,6 +140,7 @@ namespace MdViewer.UiTests
                         && field("QuietStatusBarMenuItem") != null
                         && window.FindName("CompactMenuButton") != null
                         && window.FindName("CompactTabHost") != null
+                        && window.FindName("ToolbarBottomDivider") != null
                         && window.FindName("BreadcrumbBar") != null
                         && window.FindName("ImportBanner") != null
                         && window.FindName("ExternalConflictBanner") != null
@@ -154,7 +156,9 @@ namespace MdViewer.UiTests
                         && settingsWin.FindName("QuietStatusBarBox") != null
                         && settingsWin.FindName("SmartHtmlPasteBox") != null
                         && settingsWin.FindName("MarkItDownPathBox") != null
-                        && settingsWin.FindName("ClearSnapshotsButton") != null;
+                        && settingsWin.FindName("ClearSnapshotsButton") != null
+                        && settingsWin.FindName("NavShortcuts") != null
+                        && settingsWin.FindName("PageShortcuts") != null;
                     settingsWin.Close();
 
                     // 本地时光机列表弹窗 / 导出长图版式弹窗：构造阶段就要能解析主题资源且不抛异常
@@ -195,6 +199,48 @@ namespace MdViewer.UiTests
                     bool touchTabKeepsCurrent = tabs.Count >= 20 && tabs.Any(t => t.Path == @"C:\t\current.md");
                     tabs.Clear();
                     fieldBoolTouchTabKeepsCurrent = touchTabKeepsCurrent;
+
+                    // 每标签模式持久化、TouchTab 保留既有模式、经典/紧凑两种标题栏下重建曲线标签栏
+                    var setTabMode = typeof(MdViewer.MainWindow).GetMethod("SetTabMode", BindingFlags.NonPublic | BindingFlags.Instance);
+                    var getTabMode = typeof(MdViewer.MainWindow).GetMethod("GetTabMode", BindingFlags.NonPublic | BindingFlags.Instance);
+                    var persistTabs = typeof(MdViewer.MainWindow).GetMethod("PersistTabs", BindingFlags.NonPublic | BindingFlags.Instance);
+                    var restoreTabs = typeof(MdViewer.MainWindow).GetMethod("RestoreTabsOnStartup", BindingFlags.NonPublic | BindingFlags.Instance);
+                    var refreshTabBar = typeof(MdViewer.MainWindow).GetMethod("RefreshTabBar", BindingFlags.NonPublic | BindingFlags.Instance);
+
+                    string tabA = @"C:\t\alpha.md";
+                    string tabB = @"C:\t\beta.md";
+                    string tabC = @"C:\t\gamma.md";
+                    typeof(MdViewer.MainWindow).GetProperty("_currentPath", BindingFlags.NonPublic | BindingFlags.Instance)
+                        .SetValue(window, tabA);
+                    touchTab.Invoke(window, new object[] { tabA, false, true });
+                    touchTab.Invoke(window, new object[] { tabB, false, true });
+                    touchTab.Invoke(window, new object[] { tabC, false, true });
+                    setTabMode.Invoke(window, new object[] { tabA, "split", true });
+                    setTabMode.Invoke(window, new object[] { tabB, "read", true });
+                    setTabMode.Invoke(window, new object[] { tabC, "ir", true });
+
+                    // TouchTab 再次命中已打开标签时不得把既有模式冲掉
+                    touchTab.Invoke(window, new object[] { tabA, false, true });
+                    string modeAfterTouch = (string)getTabMode.Invoke(window, new object[] { tabA });
+
+                    bool prevCompact = MdViewer.App.Settings.CompactTitleBar;
+                    MdViewer.App.Settings.CompactTitleBar = false;
+                    refreshTabBar.Invoke(window, null);
+                    MdViewer.App.Settings.CompactTitleBar = true;
+                    refreshTabBar.Invoke(window, null);
+                    MdViewer.App.Settings.CompactTitleBar = prevCompact;
+
+                    persistTabs.Invoke(window, new object[] { true });
+                    tabs.Clear();
+                    restoreTabs.Invoke(window, new object[] { true });
+
+                    tabModesPersistAndRender = modeAfterTouch == "split"
+                        && (string)getTabMode.Invoke(window, new object[] { tabA }) == "split"
+                        && (string)getTabMode.Invoke(window, new object[] { tabB }) == "read"
+                        && (string)getTabMode.Invoke(window, new object[] { tabC }) == "ir";
+                    tabs.Clear();
+                    MdViewer.App.Settings.OpenTabs.Clear();
+                    MdViewer.App.Settings.TabModes.Clear();
 
                     // N8：窄宽度下替换行自适应，「替换」「全部替换」按钮完整落在容器内
                     showFind.Invoke(window, new object[] { true });
@@ -251,6 +297,7 @@ namespace MdViewer.UiTests
             Assert.True(findReplaceWorks, "查找替换行没有随 ShowFindBar 正确显示/隐藏");
             Assert.True(pinnedSortWorks, "固定标签没有被排到最左边");
             Assert.True(fieldBoolTouchTabKeepsCurrent, "连续打开 25 篇后当前活动标签被淘汰了");
+            Assert.True(tabModesPersistAndRender, "每标签模式未正确保留/恢复，或标签栏重建失败");
             Assert.True(fieldBoolNarrowFindFits, "窄宽度（340px）下「全部替换」按钮超出容器或 ReplaceBox 未收缩");
         }
 
@@ -264,6 +311,8 @@ namespace MdViewer.UiTests
             Assert.Contains("ThemeTextPrimary", map.Keys);
             Assert.Contains("ThemeButtonAccent", map.Keys);
             Assert.Contains("ThemeButtonOn", map.Keys);
+            Assert.Contains("ThemeTabStripBg", map.Keys);
+            Assert.Contains("ThemeTabHoverBg", map.Keys);
             Assert.Equal("#FFFFFF", map["ThemeButtonOn"]);
         }
 

@@ -139,7 +139,7 @@ let formState = {
   budget: 16000,
   task: "",
 };
-let selectedTargets = new Set(["claude", "codex", "gemini"]);
+let selectedTargets = new Set(["claude", "codex", "gemini", "copilot"]);
 let createIfMissing = false;
 
 function h(tag, attrs, children) {
@@ -290,6 +290,7 @@ function renderControlCard(data) {
         { target: "claude", filename: "CLAUDE.md", exists: false, has_managed_block: false },
         { target: "codex", filename: "AGENTS.md", exists: false, has_managed_block: false },
         { target: "gemini", filename: "GEMINI.md", exists: false, has_managed_block: false },
+        { target: "copilot", filename: ".github/copilot-instructions.md", exists: false, has_managed_block: false },
       ];
 
   const targetChecks = targetDefs.map((t) => {

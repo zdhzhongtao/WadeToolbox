@@ -300,6 +300,35 @@ namespace MdViewer.Core
             });
         }
 
+        /// <summary>
+        /// 把草稿里的 assets/ 前缀换成目标文档自己的 &lt;名&gt;.assets/。
+        /// 同时兼容 CommonMark 尖括号写法 ![](&lt;assets/...&gt;)、普通写法 ![](assets/...) 以及 HTML img src。
+        /// </summary>
+        public static string ReplaceAssetLinks(string markdown, IDictionary<string, string> map)
+        {
+            if (string.IsNullOrEmpty(markdown) || map == null || map.Count == 0) return markdown;
+            string result = markdown;
+            foreach (var pair in map)
+            {
+                if (string.IsNullOrEmpty(pair.Key) || string.IsNullOrEmpty(pair.Value)) continue;
+                string keySlash = pair.Key.Replace('\\', '/');
+                string keyBack = keySlash.Replace('/', '\\');
+                string valSlash = pair.Value.Replace('\\', '/');
+                bool needsAngle = valSlash.IndexOfAny(new[] { ' ', '(', ')', '\t' }) >= 0;
+                string plainReplacement = needsAngle ? "](<" + valSlash + ">)" : "](" + valSlash + ")";
+
+                foreach (string k in keySlash == keyBack ? new[] { keySlash } : new[] { keySlash, keyBack })
+                {
+                    result = result
+                        .Replace("](<" + k + ">)", "](<" + valSlash + ">)")
+                        .Replace("](" + k + ")", plainReplacement)
+                        .Replace("src=\"" + k + "\"", "src=\"" + valSlash + "\"")
+                        .Replace("src='" + k + "'", "src='" + valSlash + "'");
+                }
+            }
+            return result;
+        }
+
         private static string SafeCombine(string baseDir, string relative)
         {
             if (string.IsNullOrEmpty(baseDir)) return null;

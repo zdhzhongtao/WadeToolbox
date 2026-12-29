@@ -19,6 +19,8 @@ namespace MdViewer.Core
         private string _bodyHtml;
         private bool? _hasMath;
         private bool? _hasMermaid;
+        private bool? _hasPlantUml;
+        private bool? _hasVegaLite;
         private bool? _hasCodeBlock;
         private bool? _hasHighlightedCodeBlock;
 
@@ -32,6 +34,8 @@ namespace MdViewer.Core
                     _bodyHtml = value;
                     _hasMath = null;
                     _hasMermaid = null;
+                    _hasPlantUml = null;
+                    _hasVegaLite = null;
                     _hasCodeBlock = null;
                     _hasHighlightedCodeBlock = null;
                 }
@@ -71,6 +75,34 @@ namespace MdViewer.Core
                     && (_bodyHtml.IndexOf("language-mermaid", StringComparison.Ordinal) >= 0
                         || _bodyHtml.IndexOf("class=\"mermaid\"", StringComparison.Ordinal) >= 0);
                 _hasMermaid = result;
+                return result;
+            }
+        }
+
+        /// <summary>正文里有 PlantUML 图表代码块（按需加载可选本地扩展）。</summary>
+        public bool HasPlantUml
+        {
+            get
+            {
+                if (_hasPlantUml.HasValue) return _hasPlantUml.Value;
+                bool result = !string.IsNullOrEmpty(_bodyHtml)
+                    && (_bodyHtml.IndexOf("language-plantuml", StringComparison.OrdinalIgnoreCase) >= 0
+                        || _bodyHtml.IndexOf("language-puml", StringComparison.OrdinalIgnoreCase) >= 0);
+                _hasPlantUml = result;
+                return result;
+            }
+        }
+
+        /// <summary>正文里有 Vega-Lite 图表代码块（按需加载可选本地扩展）。</summary>
+        public bool HasVegaLite
+        {
+            get
+            {
+                if (_hasVegaLite.HasValue) return _hasVegaLite.Value;
+                bool result = !string.IsNullOrEmpty(_bodyHtml)
+                    && (_bodyHtml.IndexOf("language-vega-lite", StringComparison.OrdinalIgnoreCase) >= 0
+                        || _bodyHtml.IndexOf("language-vega", StringComparison.OrdinalIgnoreCase) >= 0);
+                _hasVegaLite = result;
                 return result;
             }
         }

@@ -29,6 +29,12 @@ class ProviderSpec:
     gemini_base_url: str | None = None
     opencode_base_url: str | None = None
     opencode_provider_id: str | None = None
+    copilot_base_url: str | None = None
+    copilot_provider_id: str | None = None
+    copilot_type: str = "openai"
+    copilot_wire_api: str = "completions"
+    dsh_base_url: str | None = None
+    dsh_provider_id: str | None = None
     models_url: str | None = None
     compact_window_1m: str | None = None
     coding_plan_guard: bool = False
@@ -79,6 +85,10 @@ BUILTIN_PROVIDERS: dict[str, ProviderSpec] = {
         kimi_type="openai",
         opencode_base_url="https://ark.cn-beijing.volces.com/api/coding/v3",
         opencode_provider_id="volc",
+        copilot_base_url="https://ark.cn-beijing.volces.com/api/coding/v3",
+        copilot_provider_id="volc",
+        dsh_base_url="https://ark.cn-beijing.volces.com/api/coding/v3",
+        dsh_provider_id="volc",
         models_url="https://ark.cn-beijing.volces.com/api/coding/v3/models",
         compact_window_1m="1000000",
         coding_plan_guard=True,
@@ -97,6 +107,10 @@ BUILTIN_PROVIDERS: dict[str, ProviderSpec] = {
         kimi_type="openai",
         opencode_base_url="https://api.deepseek.com/v1",
         opencode_provider_id="deepseek",
+        copilot_base_url="https://api.deepseek.com/v1",
+        copilot_provider_id="deepseek",
+        dsh_base_url="https://api.deepseek.com/v1",
+        dsh_provider_id="deepseek",
         models_url="https://api.deepseek.com/models",
         compact_window_1m="786432",
     ),
@@ -120,6 +134,10 @@ BUILTIN_PROVIDERS: dict[str, ProviderSpec] = {
         kimi_type="openai",
         opencode_base_url="https://open.bigmodel.cn/api/paas/v4",
         opencode_provider_id="zhipu",
+        copilot_base_url="https://open.bigmodel.cn/api/paas/v4",
+        copilot_provider_id="zhipu",
+        dsh_base_url="https://open.bigmodel.cn/api/paas/v4",
+        dsh_provider_id="zhipu",
         models_url="https://open.bigmodel.cn/api/paas/v4/models",
     ),
     "mimo": ProviderSpec(
@@ -132,6 +150,10 @@ BUILTIN_PROVIDERS: dict[str, ProviderSpec] = {
         kimi_type="openai",
         opencode_base_url="https://api.xiaomimimo.com/v1",
         opencode_provider_id="mimo",
+        copilot_base_url="https://api.xiaomimimo.com/v1",
+        copilot_provider_id="mimo",
+        dsh_base_url="https://api.xiaomimimo.com/v1",
+        dsh_provider_id="mimo",
         models_url="https://api.xiaomimimo.com/v1/models",
     ),
     "google_gemini": ProviderSpec(
@@ -142,6 +164,10 @@ BUILTIN_PROVIDERS: dict[str, ProviderSpec] = {
         gemini_base_url="https://generativelanguage.googleapis.com/v1beta/openai",
         opencode_base_url="https://generativelanguage.googleapis.com/v1beta/openai",
         opencode_provider_id="google_gemini",
+        copilot_base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+        copilot_provider_id="google_gemini",
+        dsh_base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+        dsh_provider_id="google_gemini",
         models_url="https://generativelanguage.googleapis.com/v1beta/openai/models",
     ),
     "openai": ProviderSpec(
@@ -154,6 +180,10 @@ BUILTIN_PROVIDERS: dict[str, ProviderSpec] = {
         codex_wire_api="responses",
         opencode_base_url="https://api.openai.com/v1",
         opencode_provider_id="openai",
+        copilot_base_url="https://api.openai.com/v1",
+        copilot_provider_id="openai",
+        dsh_base_url="https://api.openai.com/v1",
+        dsh_provider_id="openai",
         models_url="https://api.openai.com/v1/models",
     ),
     "anthropic": ProviderSpec(
@@ -400,6 +430,58 @@ BUILTIN_PRESETS: dict[str, dict[str, PresetSpec]] = {
             description="OpenAI 官方 GPT-5",
         ),
     },
+    "copilot": {
+        "ds-v4-flash": PresetSpec(
+            tool="copilot", name="ds-v4-flash", provider="deepseek", model="deepseek-v4-flash",
+            description="DeepSeek 原生 V4 Flash",
+        ),
+        "ds-v4-pro": PresetSpec(
+            tool="copilot", name="ds-v4-pro", provider="deepseek", model="deepseek-v4-pro",
+            description="DeepSeek 原生 V4 Pro",
+        ),
+        "volc-ds-v4-flash": PresetSpec(
+            tool="copilot", name="volc-ds-v4-flash", provider="volc", model="deepseek-v4-flash",
+            description="火山 Coding Plan DeepSeek V4 Flash",
+        ),
+        "volc-glm-5.3": PresetSpec(
+            tool="copilot", name="volc-glm-5.3", provider="volc", model="glm-5.3",
+            description="火山 Coding Plan GLM 5.3",
+        ),
+        "zhipu-glm-5.3": PresetSpec(
+            tool="copilot", name="zhipu-glm-5.3", provider="zhipu", model="glm-5.3",
+            description="智谱官网 GLM 5.3",
+        ),
+        "openai-gpt-5": PresetSpec(
+            tool="copilot", name="openai-gpt-5", provider="openai", model="gpt-5",
+            description="OpenAI 官方 GPT-5",
+        ),
+    },
+    "dsh": {
+        "ds-v4-flash": PresetSpec(
+            tool="dsh", name="ds-v4-flash", provider="deepseek", model="deepseek-v4-flash",
+            reasoning_effort="high", description="DeepSeek 原生 V4 Flash",
+        ),
+        "ds-v4-pro": PresetSpec(
+            tool="dsh", name="ds-v4-pro", provider="deepseek", model="deepseek-v4-pro",
+            reasoning_effort="high", description="DeepSeek 原生 V4 Pro",
+        ),
+        "volc-ds-v4-flash": PresetSpec(
+            tool="dsh", name="volc-ds-v4-flash", provider="volc", model="deepseek-v4-flash",
+            reasoning_effort="high", description="火山 Coding Plan DeepSeek V4 Flash",
+        ),
+        "volc-glm-5.3": PresetSpec(
+            tool="dsh", name="volc-glm-5.3", provider="volc", model="glm-5.3",
+            reasoning_effort="high", description="火山 Coding Plan GLM 5.3",
+        ),
+        "zhipu-glm-5.3": PresetSpec(
+            tool="dsh", name="zhipu-glm-5.3", provider="zhipu", model="glm-5.3",
+            reasoning_effort="high", description="智谱官网 GLM 5.3",
+        ),
+        "openai-gpt-5": PresetSpec(
+            tool="dsh", name="openai-gpt-5", provider="openai", model="gpt-5",
+            reasoning_effort="high", description="OpenAI 官方 GPT-5",
+        ),
+    },
 }
 
 
@@ -443,6 +525,12 @@ def load_catalog(config_path: Path | None = None) -> tuple[dict[str, ProviderSpe
                 gemini_base_url=raw.get("gemini_base_url", base.gemini_base_url if base else None),
                 opencode_base_url=raw.get("opencode_base_url", base.opencode_base_url if base else None),
                 opencode_provider_id=raw.get("opencode_provider_id", base.opencode_provider_id if base else pid),
+                copilot_base_url=raw.get("copilot_base_url", base.copilot_base_url if base else None),
+                copilot_provider_id=raw.get("copilot_provider_id", base.copilot_provider_id if base else pid),
+                copilot_type=str(raw.get("copilot_type", base.copilot_type if base else "openai")),
+                copilot_wire_api=str(raw.get("copilot_wire_api", base.copilot_wire_api if base else "completions")),
+                dsh_base_url=raw.get("dsh_base_url", base.dsh_base_url if base else None),
+                dsh_provider_id=raw.get("dsh_provider_id", base.dsh_provider_id if base else pid),
                 models_url=raw.get("models_url", base.models_url if base else None),
                 compact_window_1m=str(raw["compact_window_1m"]) if "compact_window_1m" in raw else (base.compact_window_1m if base else None),
                 coding_plan_guard=bool(raw.get("coding_plan_guard", base.coding_plan_guard if base else False)),
@@ -548,7 +636,7 @@ def validate_endpoint(
             errors.append(
                 f"协议护栏拦截：Claude Code（Anthropic 协议）的火山方舟 Coding Plan 端点应为 /api/coding，而非 {base_url}"
             )
-        elif check_protocol and tool in ("codex", "kimi", "opencode") and not (
+        elif check_protocol and tool in ("codex", "kimi", "opencode", "copilot", "dsh") and not (
             path == "/api/coding/v3" or path.startswith("/api/coding/v3/")
         ):
             errors.append(
@@ -688,6 +776,16 @@ def validate_preset(preset: PresetSpec, provider: ProviderSpec | None) -> list[s
             errors.append(f"提供方 {provider.id} 未配置 opencode_base_url")
         else:
             errors.extend(validate_endpoint(provider.opencode_base_url, tool="opencode", provider=provider))
+    elif preset.tool == "copilot":
+        if not provider.copilot_base_url:
+            errors.append(f"提供方 {provider.id} 未配置 copilot_base_url")
+        else:
+            errors.extend(validate_endpoint(provider.copilot_base_url, tool="copilot", provider=provider))
+    elif preset.tool == "dsh":
+        if not provider.dsh_base_url:
+            errors.append(f"提供方 {provider.id} 未配置 dsh_base_url")
+        else:
+            errors.extend(validate_endpoint(provider.dsh_base_url, tool="dsh", provider=provider))
     return errors
 
 
@@ -705,6 +803,10 @@ def provider_base_url(provider: ProviderSpec | None, tool: str) -> str | None:
         return provider.gemini_base_url
     if tool == "opencode":
         return provider.opencode_base_url
+    if tool == "copilot":
+        return provider.copilot_base_url
+    if tool == "dsh":
+        return provider.dsh_base_url
     return None
 
 
@@ -713,7 +815,15 @@ def detect_provider_by_url(base_url: str | None, providers: dict[str, ProviderSp
         return None
     norm = base_url.strip().rstrip("/").lower()
     for p in providers.values():
-        for cand in (p.claude_base_url, p.codex_base_url, p.kimi_base_url, p.gemini_base_url, p.opencode_base_url):
+        for cand in (
+            p.claude_base_url,
+            p.codex_base_url,
+            p.kimi_base_url,
+            p.gemini_base_url,
+            p.opencode_base_url,
+            p.copilot_base_url,
+            p.dsh_base_url,
+        ):
             if cand and cand.strip().rstrip("/").lower() == norm:
                 return p
     parsed = urlparse(norm)

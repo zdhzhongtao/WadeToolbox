@@ -431,6 +431,17 @@ namespace MdViewer
             PostWidthToPage();
             PostTypographyToPage();
             PostSidebarStateToPage();
+            PostToPage("typewriterMode", App.Settings.TypewriterMode ? "1" : "0");
+            PostToPage("editCtrlKLink", App.Settings.EditCtrlKInsertsLink ? "1" : "0");
+        }
+
+        /// <summary>自定义 CSS 皮肤或大纲层级变化时立即重渲染当前文档，保留滚动位置。</summary>
+        public void ApplySkinOrTocChangedPreview()
+        {
+            _skinCacheKey = null;
+            if (!_webReady || !_session.HasDocument) return;
+            _restorePending = App.Settings.RememberScroll;
+            Render();
         }
 
         private void Settings_Click(object sender, RoutedEventArgs e)

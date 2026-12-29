@@ -52,7 +52,8 @@ namespace MdViewer.Tests
             var plan = FileAssociation.PlanUnregister();
 
             Assert.Contains(FileAssociation.ProgIdKey, plan.DeleteKeys);
-            Assert.Equal(FileAssociation.Extensions.Length, plan.ConditionalClear.Count);
+            Assert.Contains(FileAssociation.EpubProgIdKey, plan.DeleteKeys);
+            Assert.Equal(FileAssociation.AllExtensions.Length, plan.ConditionalClear.Count);
         }
     }
 }

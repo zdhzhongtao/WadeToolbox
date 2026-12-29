@@ -208,6 +208,9 @@ namespace MdViewer
             return StatWordsVal != null;
         }
 
+        private TextBox ShortcutsFilterBox;
+        private ItemsControl ShortcutsPopupList;
+
         private bool EnsureShortcutsPopup()
         {
             if (ShortcutsPopup == null) return false;
@@ -216,6 +219,8 @@ namespace MdViewer
             var content = LoadTemplate<FrameworkElement>("ShortcutsPopupTemplate");
             if (content == null) return false;
             ShortcutsPopup.Child = content;
+            ShortcutsFilterBox = FindChild<TextBox>(content, "ShortcutsFilterBox");
+            ShortcutsPopupList = FindChild<ItemsControl>(content, "ShortcutsPopupList");
             return true;
         }
 

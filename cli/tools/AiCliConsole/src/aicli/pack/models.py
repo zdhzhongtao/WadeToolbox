@@ -11,11 +11,12 @@ PACK_MARKER_END = "<!-- aicli:context-pack:end -->"
 MAX_PACK_BACKUPS = 20
 MAX_FILE_BYTES = 1_048_576  # 1 MB
 
-PACK_TARGETS: tuple[str, ...] = ("claude", "codex", "gemini")
+PACK_TARGETS: tuple[str, ...] = ("claude", "codex", "gemini", "copilot")
 TARGET_FILENAMES: dict[str, str] = {
     "claude": "CLAUDE.md",
     "codex": "AGENTS.md",
     "gemini": "GEMINI.md",
+    "copilot": ".github/copilot-instructions.md",
 }
 
 IGNORED_DIRS: frozenset[str] = frozenset({

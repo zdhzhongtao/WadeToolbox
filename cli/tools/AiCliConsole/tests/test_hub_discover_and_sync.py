@@ -166,7 +166,7 @@ class TestHubDiscoverAndSync(unittest.TestCase):
         self.assertEqual(by_target["gemini"]["skills_status"], "unsupported")
         self.assertEqual(by_target["gemini"]["rules_status"], "present")
         self.assertEqual(by_target["copilot"]["mcp_status"], "present")
-        self.assertEqual(by_target["copilot"]["skills_status"], "unsupported")
+        self.assertEqual(by_target["copilot"]["skills_status"], "missing")
         self.assertEqual(by_target["workbuddy"]["skills_count"], 0)
         self.assertEqual(by_target["workbuddy"]["skills_ignored"], 2)  # json + ms-dataverse
         self.assertEqual(by_target["agents"]["skills_count"], 1)
@@ -461,7 +461,7 @@ class TestHubDiscoverAndSync(unittest.TestCase):
 
         code, out, _ = self._run_cli(["hub", "discover", "--json"])
         self.assertEqual(code, 0)
-        self.assertEqual(len(json.loads(out)["matrix"]), 8)
+        self.assertEqual(len(json.loads(out)["matrix"]), 11)
 
         # Plaintext secret via CLI returns nonzero + JSON error
         code, out, _ = self._run_cli([
@@ -536,7 +536,7 @@ class TestHubDiscoverAndSync(unittest.TestCase):
         self.assertEqual(code, 0)
         vdata = json.loads(out)
         self.assertTrue(vdata["ok"])
-        self.assertEqual(len(vdata["capabilities"]), 8)
+        self.assertEqual(len(vdata["capabilities"]), 11)
         self.assertIn("env_check", vdata)
 
         # Verify `skills link --apply --dry-run` does NOT mutate manifest.toml

@@ -775,13 +775,29 @@ namespace MdViewer
         {
             if (!EnsureShortcutsPopup()) return;
             HideAuxPopups(except: ShortcutsPopup);
+            if (ShortcutsFilterBox != null) ShortcutsFilterBox.Text = string.Empty;
+            if (ShortcutsPopupList != null) ShortcutsPopupList.ItemsSource = ShortcutRegistry.Search(string.Empty);
             ShortcutsPopup.PlacementTarget = ContentGrid;
             ShortcutsPopup.Placement = System.Windows.Controls.Primitives.PlacementMode.Relative;
             double hostW = ContentGrid != null && ContentGrid.ActualWidth > 0 ? ContentGrid.ActualWidth : ActualWidth;
             double hostH = ContentGrid != null && ContentGrid.ActualHeight > 0 ? ContentGrid.ActualHeight : ActualHeight;
-            ShortcutsPopup.HorizontalOffset = Math.Max(12, (hostW - 560) / 2);
-            ShortcutsPopup.VerticalOffset = Math.Max(12, Math.Min(60, (hostH - 420) / 2));
+            ShortcutsPopup.HorizontalOffset = Math.Max(12, (hostW - 620) / 2);
+            ShortcutsPopup.VerticalOffset = Math.Max(12, Math.Min(48, (hostH - 460) / 2));
             ShortcutsPopup.IsOpen = true;
+            Dispatcher.BeginInvoke(new Action(() => ShortcutsFilterBox?.Focus()), DispatcherPriority.Input);
+        }
+
+        private void ShortcutsFilterBox_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (ShortcutsPopupList == null) return;
+            string q = ShortcutsFilterBox != null ? ShortcutsFilterBox.Text : string.Empty;
+            ShortcutsPopupList.ItemsSource = ShortcutRegistry.Search(q);
+        }
+
+        private void ShortcutsOpenSettings_Click(object sender, RoutedEventArgs e)
+        {
+            if (ShortcutsPopup != null) ShortcutsPopup.IsOpen = false;
+            ShowSettings(SettingsWindow.SectionShortcuts);
         }
 
         private void ShortcutsClose_Click(object sender, RoutedEventArgs e)

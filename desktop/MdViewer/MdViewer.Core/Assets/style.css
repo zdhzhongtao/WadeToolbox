@@ -138,10 +138,11 @@ body.wide {
 
 ::selection { background: var(--selection); color: var(--fg); }
 
-/* 顶部阅读进度条（2px 细条，滚动离开顶部后平稳常驻，不闪烁） */
+/* 阅读进度条：移至底部紧贴状态栏上沿，与右下角进度百分比同基线，绝不横穿顶部融合标签栏 */
 #readbar {
     position: fixed;
-    top: 0;
+    top: auto;
+    bottom: 0;
     left: 0;
     right: 0;
     height: 2px;
@@ -152,13 +153,30 @@ body.wide {
     transition: opacity .2s ease;
 }
 
-#readbar.on { opacity: 0.55; }
+#readbar.on { opacity: 0.32; }
+
+/* VS Code 风格滚动微阴影：未滚动时与活动标签 100% 扁平融合，滚动离开顶部后浮现柔和内阴影 */
+body.is-scrolled:not(.for-export):not(.capturing)::before {
+    content: "";
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 6px;
+    pointer-events: none;
+    z-index: 85;
+    box-shadow: inset 0 6px 6px -6px rgba(0, 0, 0, 0.14);
+}
+html[data-mode="dark"] body.is-scrolled:not(.for-export):not(.capturing)::before {
+    box-shadow: inset 0 6px 6px -6px rgba(0, 0, 0, 0.45);
+}
 
 #readbar > i {
     display: block;
     height: 100%;
     width: 0;
-    background: var(--accent);
+    background: var(--fg-muted);
+    background: color-mix(in srgb, var(--accent) 35%, var(--fg-muted));
     border-radius: 0 2px 2px 0;
     transition: width .12s linear;
 }
@@ -200,16 +218,17 @@ li > ul, li > ol { margin: 0.3em 0; }
 /* 标题悬停锚点按钮（导出/打印/编辑态自动隐藏） */
 h1, h2, h3, h4, h5, h6 { position: relative; }
 .heading-anchor {
-    position: absolute;
-    left: -1.35em;
-    top: 50%;
-    transform: translateY(-50%);
+    position: static;
+    display: inline-block;
+    vertical-align: middle;
+    margin-left: 6px;
+    line-height: 1;
     opacity: 0;
     border: 0;
     background: transparent;
     color: var(--fg-muted-aa);
     font: inherit;
-    font-size: 0.78em;
+    font-size: 0.72em;
     font-weight: 500;
     padding: 2px 5px;
     border-radius: 4px;
@@ -1159,6 +1178,189 @@ body.focus-reading:not(.mode-split):not(.mode-ir) .markdown-body > *:focus-withi
     opacity: 1;
 }
 
+body.focus-reading.mode-split .markdown-body > *,
+body.focus-reading.mode-ir #vditor .vditor-reset > * {
+    opacity: .38;
+    transition: opacity .14s ease;
+}
+
+body.focus-reading.mode-split .markdown-body > .md-focus-active,
+body.focus-reading.mode-split .markdown-body > *:hover,
+body.focus-reading.mode-ir #vditor .vditor-reset > .md-focus-active,
+body.focus-reading.mode-ir #vditor .vditor-reset > *:hover {
+    opacity: 1;
+}
+
+/* ── 标题折叠 / 编辑选区格式浮层 / 表格工具 / 图片尺寸拖柄 / 扩展图表卡片 ── */
+.heading-fold-btn {
+    position: absolute;
+    left: -24px;
+    top: 0.675em;
+    transform: translateY(-50%);
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--fg-muted-aa, var(--fg-muted));
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity .15s ease, color .15s ease, background .15s ease;
+}
+.heading-fold-btn svg {
+    display: block;
+    transition: transform .16s ease;
+}
+h1:hover .heading-fold-btn,
+h2:hover .heading-fold-btn,
+h3:hover .heading-fold-btn,
+h4:hover .heading-fold-btn,
+h5:hover .heading-fold-btn,
+h6:hover .heading-fold-btn,
+.heading-fold-btn:focus-visible {
+    opacity: 0.55;
+}
+.heading-fold-btn:hover {
+    opacity: 1;
+    color: var(--accent-text, var(--accent));
+    background: var(--accent-soft);
+}
+.heading-folded .heading-fold-btn {
+    opacity: 0.85;
+    color: var(--accent-text, var(--accent));
+}
+.heading-folded .heading-fold-btn svg {
+    transform: rotate(-90deg);
+}
+body.mode-split .heading-fold-btn {
+    left: -18px;
+    width: 16px;
+    height: 16px;
+}
+.heading-folded-hidden { display: none !important; }
+
+.edit-format-bar,
+.table-edit-toolbar,
+.table-picker {
+    position: fixed;
+    z-index: 980;
+    display: none;
+    align-items: center;
+    gap: 2px;
+    padding: 4px 6px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, .14);
+}
+.edit-format-bar.on,
+.table-edit-toolbar.on { display: inline-flex; flex-wrap: wrap; }
+.table-picker.on { display: block; padding: 10px; }
+.edit-format-bar button,
+.table-edit-toolbar button,
+.table-picker .tp-cell {
+    border: 0;
+    background: transparent;
+    color: var(--fg);
+    font-size: 12px;
+    padding: 4px 8px;
+    border-radius: 5px;
+    cursor: pointer;
+}
+.edit-format-bar button:hover,
+.table-edit-toolbar button:hover,
+.table-picker .tp-cell:hover {
+    background: var(--selection);
+    color: var(--accent-text, var(--accent));
+}
+.table-picker .tp-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--fg);
+    margin-bottom: 6px;
+}
+.table-picker .tp-grid {
+    display: grid;
+    grid-template-columns: repeat(5, auto);
+    gap: 3px;
+}
+.table-picker .tp-cell {
+    border: 1px solid var(--line-soft, var(--line));
+    font-size: 11px;
+    padding: 3px 6px;
+}
+
+.img-resize-overlay {
+    position: fixed;
+    z-index: 970;
+    display: none;
+    border: 1.5px solid var(--accent);
+    border-radius: 4px;
+    pointer-events: none;
+}
+.img-resize-overlay.on { display: block; }
+.img-resize-bar {
+    position: absolute;
+    top: -34px;
+    left: 0;
+    display: inline-flex;
+    gap: 2px;
+    padding: 3px 5px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, .14);
+    pointer-events: auto;
+}
+.img-resize-bar button {
+    border: 0;
+    background: transparent;
+    color: var(--fg);
+    font-size: 11px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    cursor: pointer;
+}
+.img-resize-bar button:hover { background: var(--selection); }
+.img-resize-handle {
+    position: absolute;
+    right: -6px;
+    bottom: -6px;
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    background: var(--accent);
+    border: 1.5px solid var(--bg);
+    cursor: nwse-resize;
+    pointer-events: auto;
+}
+
+.diagram-ext-fallback {
+    margin: 14px 0;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--card);
+    overflow: hidden;
+}
+.diagram-ext-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 6px 12px;
+    font-size: 11.5px;
+    color: var(--fg-muted-aa, var(--fg-muted));
+    border-bottom: 1px solid var(--line-soft, var(--line));
+}
+.diagram-ext-fallback pre {
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+}
+
 /* 触屏没有 hover：不要把整页都压暗 */
 @media (hover: none) {
     body.focus-reading:not(.mode-split):not(.mode-ir) .markdown-body > * { opacity: 1; }
@@ -1212,6 +1414,7 @@ body.slideshow-open { overflow: hidden; }
 .slideshow-stage img { max-height: 70vh; object-fit: contain; }
 .slideshow-stage .code-toolbar,
 .slideshow-stage .heading-anchor,
+.slideshow-stage .heading-fold-btn,
 .slideshow-stage .fold-btn { display: none !important; }
 
 .slideshow-bar {
@@ -1256,6 +1459,7 @@ body.capturing #mini-toc,
 body.capturing #wiki-backlinks,
 body.capturing #slideshow,
 body.capturing .heading-anchor,
+body.capturing .heading-fold-btn,
 body.capturing .annot-pop,
 body.capturing .bubble,
 body.capturing .code-toolbar,
@@ -1496,6 +1700,7 @@ body.mode-ir #source.ir-fallback-source {
     body { padding: 20px 18px 80px; }
     body.mode-ir .editor-ir { padding: 18px 18px 80px; }
     body.mode-split .markdown-body { padding: 20px 16px 80px; }
+    .heading-fold-btn { left: -18px; width: 16px; height: 16px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1527,6 +1732,7 @@ body.slideshow-open #mini-toc,
 body.mode-split #mini-toc,
 body.mode-ir #mini-toc,
 body.for-export .heading-anchor,
+body.for-export .heading-fold-btn,
 body.for-export .annot-pop,
 body.for-export .code-toolbar,
 body.for-export .copy-btn,
@@ -1841,11 +2047,12 @@ body.mode-ir .vditor-reset ::selection { background: var(--accent-soft, rgba(37,
         max-width: none !important;
     }
 
-    #readbar, #back-top, #goto-panel, #mini-toc, #slash-menu, #slideshow, #wiki-backlinks, .heading-anchor, .annot-pop,
+    #readbar, #back-top, #goto-panel, #mini-toc, #slash-menu, #slideshow, #wiki-backlinks, .heading-anchor, .heading-fold-btn, .annot-pop,
     .code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .bubble,
     .lightbox, .lightbox-hint, .source-pane, #split-grip, .ir-tip,
     #source.ir-source, #source.ir-fallback-source,
     .vditor-ir__marker, .vditor-toolbar, .vditor-counter { display: none !important; }
+    body::before { display: none !important; }
 
     body.focus-reading .markdown-body > * { opacity: 1 !important; }
 

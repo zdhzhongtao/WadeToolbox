@@ -67,6 +67,8 @@ def _match_preset(
             (p_spec.codex_provider_id.lower() if (p_spec and p_spec.codex_provider_id) else ""),
             (p_spec.kimi_provider_id.lower() if (p_spec and p_spec.kimi_provider_id) else ""),
             (p_spec.opencode_provider_id.lower() if (p_spec and p_spec.opencode_provider_id) else ""),
+            (p_spec.copilot_provider_id.lower() if (p_spec and p_spec.copilot_provider_id) else ""),
+            (p_spec.dsh_provider_id.lower() if (p_spec and p_spec.dsh_provider_id) else ""),
         }
         if raw_provider.lower() in provider_matches:
             exact_matches.append(pname)

@@ -67,6 +67,36 @@
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <Style x:Key="ShortcutScopeTabButton" TargetType="RadioButton">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Foreground" Value="{DynamicResource ThemeNavFg}" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Bg" Background="Transparent" CornerRadius="6"
+                                Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="{DynamicResource ThemeHoverBg}" />
+                                <Setter Property="Foreground" Value="{DynamicResource ThemeTextPrimary}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bg" Property="Background" Value="{DynamicResource ThemeNavActiveBg}" />
+                                <Setter Property="Foreground" Value="{DynamicResource ThemeNavActiveFg}" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
     <Grid>
@@ -100,6 +130,14 @@
                             <Path Style="{StaticResource StatusIconPath}" Width="14" Height="14"
                                   Data="M2.5,3.5 H6.8 A1.7,1.7 0 0 1 8.5,5.2 V13 A1.5,1.5 0 0 0 7,11.5 H2.5 Z M13.5,3.5 H9.2 A1.7,1.7 0 0 0 7.5,5.2 V13 A1.5,1.5 0 0 1 9,11.5 H13.5 Z" />
                             <TextBlock Text="阅读与大纲" Margin="9,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="NavShortcuts" Style="{StaticResource SettingsNavButton}"
+                                 GroupName="settingsNav" Checked="Nav_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{StaticResource StatusIconPath}" Width="14" Height="14"
+                                  Data="M2,4.5 H14 V11.5 H2 Z M4.5,7 H5.5 M7.5,7 H8.5 M10.5,7 H11.5 M5,9.5 H11" />
+                            <TextBlock Text="快捷键" Margin="9,0,0,0" VerticalAlignment="Center" />
                         </StackPanel>
                     </RadioButton>
                     <RadioButton x:Name="NavAssoc" Style="{StaticResource SettingsNavButton}"
@@ -362,6 +400,77 @@
                         </Border>
                     </StackPanel>
 
+                    <!-- 2b. 快捷键（统一元数据注册表驱动） -->
+                    <StackPanel x:Name="PageShortcuts" Visibility="Collapsed">
+                        <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="快捷键行为与系统全局热键" Style="{StaticResource SectionText}" Margin="0,0,0,10" />
+                                <CheckBox x:Name="EditCtrlKLinkBox" Content="编辑态下 Ctrl+K 优先用于插入链接（关闭则仍为文档快切）"
+                                          Margin="0,0,0,10" Click="ShortcutOption_Changed" />
+                                <CheckBox x:Name="GlobalHotkeyBox" Content="启用系统全局唤起快捷键（默认关闭；仅用标准 RegisterHotKey）"
+                                          Margin="0,0,0,8" Click="ShortcutOption_Changed" />
+                                <DockPanel Margin="0,0,0,4">
+                                    <Button DockPanel.Dock="Right" Content="应用热键" Style="{StaticResource GhostButton}"
+                                            Padding="12,4" Margin="8,0,0,0" Click="ApplyGlobalHotkey_Click" />
+                                    <TextBox x:Name="GlobalHotkeyInput" Padding="8,5" FontSize="13"
+                                             Text="Ctrl+Shift+Alt+M" />
+                                </DockPanel>
+                                <TextBlock x:Name="GlobalHotkeyStatus" Style="{StaticResource MutedText}" TextWrapping="Wrap"
+                                           Text="软件内与编辑态快捷键仅在 MdViewer 主窗口前台激活时生效；系统全局热键仅在上方手动开启后注册。" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,10">
+                                    <TextBlock Text="快捷键速查清单" Style="{StaticResource SectionText}" VerticalAlignment="Center" />
+                                    <TextBox x:Name="ShortcutSearchBox" DockPanel.Dock="Right" Width="210"
+                                             Style="{StaticResource SearchTextBox}" Tag="搜索功能 / 键位…"
+                                             TextChanged="ShortcutSearch_Changed" />
+                                </DockPanel>
+                                <WrapPanel Margin="0,0,0,10">
+                                    <RadioButton x:Name="ScopeFilterAll" Content="全部" GroupName="scFilter" IsChecked="True"
+                                                 Style="{StaticResource ShortcutScopeTabButton}" Padding="10,0" Margin="0,0,6,4" Checked="ShortcutFilter_Changed" />
+                                    <RadioButton x:Name="ScopeFilterApp" Content="软件内" GroupName="scFilter"
+                                                 Style="{StaticResource ShortcutScopeTabButton}" Padding="10,0" Margin="0,0,6,4" Checked="ShortcutFilter_Changed" />
+                                    <RadioButton x:Name="ScopeFilterEditor" Content="Markdown 编辑" GroupName="scFilter"
+                                                 Style="{StaticResource ShortcutScopeTabButton}" Padding="10,0" Margin="0,0,6,4" Checked="ShortcutFilter_Changed" />
+                                    <RadioButton x:Name="ScopeFilterGlobal" Content="系统全局" GroupName="scFilter"
+                                                 Style="{StaticResource ShortcutScopeTabButton}" Padding="10,0" Margin="0,0,0,4" Checked="ShortcutFilter_Changed" />
+                                </WrapPanel>
+                                <ItemsControl x:Name="SettingsShortcutsList">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border BorderBrush="{DynamicResource ThemeDivider}" BorderThickness="0,0,0,1" Padding="4,7">
+                                                <DockPanel>
+                                                    <Border DockPanel.Dock="Right" CornerRadius="4" Padding="7,2" Margin="8,0,0,0"
+                                                            VerticalAlignment="Center"
+                                                            Background="{DynamicResource ThemeNavBg}"
+                                                            BorderBrush="{DynamicResource ThemeDivider}" BorderThickness="1">
+                                                        <TextBlock Text="{Binding Gesture}" FontFamily="Consolas, Microsoft YaHei UI"
+                                                                   FontSize="11.5" Foreground="{DynamicResource ThemeTextPrimary}" />
+                                                    </Border>
+                                                    <Border DockPanel.Dock="Right" CornerRadius="4" Padding="6,2" Margin="6,0,0,0"
+                                                            VerticalAlignment="Center" Background="{DynamicResource ThemeHoverBg}">
+                                                        <TextBlock Text="{Binding ScopeLabel}" FontSize="10.5"
+                                                                   Foreground="{DynamicResource ThemeTextSecondary}" />
+                                                    </Border>
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="Medium"
+                                                                   Foreground="{DynamicResource ThemeTextPrimary}" />
+                                                        <TextBlock Text="{Binding Description}" FontSize="11"
+                                                                   TextTrimming="CharacterEllipsis"
+                                                                   Foreground="{DynamicResource ThemeTextMuted}" />
+                                                    </StackPanel>
+                                                </DockPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
                     <!-- 3. 文件关联 -->
                     <StackPanel x:Name="PageAssoc" Visibility="Collapsed">
                         <Border Style="{StaticResource Card}">
@@ -369,12 +478,12 @@
                                 <TextBlock Text="文件关联" Style="{StaticResource SectionText}" Margin="0,0,0,10" />
                                 <TextBlock x:Name="AssocStatus" Style="{StaticResource LabelText}"
                                            TextWrapping="Wrap" Margin="0,0,0,12" />
-                                <StackPanel Orientation="Horizontal">
-                                    <Button x:Name="AssocButton" Content="关联 .md" Style="{StaticResource PrimaryButton}"
-                                            Padding="16,6" Click="Assoc_Click" />
+                                <WrapPanel>
+                                    <Button x:Name="AssocButton" Content="关联 .md / .epub" Style="{StaticResource PrimaryButton}"
+                                            Padding="16,6" Margin="0,0,10,6" Click="Assoc_Click" />
                                     <Button x:Name="UnassocButton" Content="取消关联" Style="{StaticResource GhostButton}"
-                                            Padding="16,6" Margin="10,0,0,0" Click="Unassoc_Click" />
-                                </StackPanel>
+                                            Padding="16,6" Margin="0,0,0,6" Click="Unassoc_Click" />
+                                </WrapPanel>
                                 <TextBlock Text="只写当前用户的注册表（HKCU），不需要管理员权限，也不强抢其他程序已占用的默认关联。"
                                            Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,12,0,0" />
                             </StackPanel>
@@ -402,16 +511,16 @@
                                 <CheckBox x:Name="CheckOnStartBox" Content="启动时静默检查一次（有新版本才提示）"
                                           Margin="0,0,0,12" Click="Option_Changed" />
 
-                                <StackPanel Orientation="Horizontal">
+                                <WrapPanel>
                                     <Button x:Name="CheckButton" Content="检查更新" Style="{StaticResource PrimaryButton}"
-                                            Padding="16,6" Click="CheckUpdate_Click" />
+                                            Padding="16,6" Margin="0,0,10,6" Click="CheckUpdate_Click" />
                                     <Button x:Name="InstallButton" Content="下载并安装" Style="{StaticResource GhostButton}"
-                                            Padding="16,6" Margin="10,0,0,0" Visibility="Collapsed"
+                                            Padding="16,6" Margin="0,0,10,6" Visibility="Collapsed"
                                             Click="InstallUpdate_Click" />
                                     <Button x:Name="SkipButton" Content="跳过这个版本" Style="{StaticResource GhostButton}"
-                                            Padding="16,6" Margin="10,0,0,0" Visibility="Collapsed"
+                                            Padding="16,6" Margin="0,0,0,6" Visibility="Collapsed"
                                             Click="SkipUpdate_Click" />
-                                </StackPanel>
+                                </WrapPanel>
 
                                 <ProgressBar x:Name="DownloadBar" Height="4" Margin="0,12,0,0" Visibility="Collapsed"
                                              Foreground="{DynamicResource ThemeAccent}"
@@ -429,16 +538,16 @@
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
                                 <TextBlock Text="重置与清理" Style="{StaticResource SectionText}" Margin="0,0,0,10" />
-                                <StackPanel Orientation="Horizontal">
+                                <WrapPanel>
                                     <Button x:Name="ResetButton" Content="恢复默认设置" Style="{StaticResource GhostButton}"
-                                            Padding="16,6" Click="ResetSettings_Click" />
+                                            Padding="16,6" Margin="0,0,8,6" Click="ResetSettings_Click" />
                                     <Button x:Name="ClearHistoryButton" Content="清除历史记录" Style="{StaticResource GhostButton}"
-                                            Padding="16,6" Margin="8,0,0,0" Click="ClearHistory_Click"
+                                            Padding="16,6" Margin="0,0,8,6" Click="ClearHistory_Click"
                                             ToolTip="清空最近打开、阅读位置和上次打开的标签，不影响主题/字体/文件关联" />
                                     <Button x:Name="ClearSnapshotsButton" Content="清理历史版本快照" Style="{StaticResource GhostButton}"
-                                            Padding="16,6" Margin="8,0,0,0" Click="ClearSnapshots_Click"
+                                            Padding="16,6" Margin="0,0,0,6" Click="ClearSnapshots_Click"
                                             ToolTip="清空本地时光机保存的全部正文历史快照，不影响文档正文、设置与最近打开" />
-                                </StackPanel>
+                                </WrapPanel>
                                 <TextBlock Text="恢复默认设置仅重置外观、排版、阅读偏好与更新配置，保留历史记录与窗口尺寸，并在重置前自动备份原配置。历史版本快照保存在数据目录的 snapshots 子目录。"
                                            Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,10,0,0" />
                             </StackPanel>
@@ -472,7 +581,7 @@
             <DockPanel>
                 <Button Content="完成" DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}"
                         Padding="20,6" Click="Close_Click" IsDefault="True" />
-                <TextBlock Text="大部分设置即时生效并自动保存，更换皮肤与大纲层级在关闭设置后生效" Style="{StaticResource MutedText}"
+                <TextBlock Text="所有设置即时生效并自动保存" Style="{StaticResource MutedText}"
                            VerticalAlignment="Center" />
             </DockPanel>
         </Border>

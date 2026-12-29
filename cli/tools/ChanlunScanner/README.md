@@ -1,0 +1,200 @@
+# ChanlunScanner 缠论买卖点扫描工具
+
+基于缠论引擎的技术分析候选信号扫描 CLI：读取本地缓存行情 → 引擎分析 → 评分排序 → 生成日报（Markdown / HTML / JSON）。
+
+> **定位声明**：本工具输出的所有信号均为**技术分析候选**，不构成任何投资建议、买卖指令或收益承诺；工具**不提供、也不接入任何自动下单通道**。市场有风险，决策需谨慎。
+
+## 1. 环境要求
+
+- Python **3.11+**（开发与验证使用 3.12）
+- 仅使用 Python **标准库**，无第三方依赖（不使用 pandas / numpy / yaml / requests）
+- 测试框架：标准库 `unittest`；配置格式：JSON
+
+## 2. 快速开始
+
+### 2.1 直接运行（开发模式）
+
+Linux / macOS：
+
+```bash
+./chanlunascan.sh list-pool
+```
+
+Windows（CMD）：
+
+```bat
+chanlunascan.cmd list-pool
+```
+
+### 2.2 安装为命令（可选）
+
+```bash
+python3 -m pip install .
+chanlunascan list-pool
+```
+
+安装后入口脚本 `chanlunascan = chanlunascan.cli:main`。
+
+### 2.3 常用命令
+
+| 命令 | 作用 |
+| --- | --- |
+| `scan` | 读取标的池 → 读取缓存行情 → 引擎分析 → 评分排序 → 台账记录 / 了结 → 生成日报 |
+| `report` | 基于最近缓存行情重新生成日报，不重新取数 |
+| `list-pool` | 列出合并配置代码与外部清单后的标的池 |
+| `ledger` | 查看跟踪台账：开放 / 已了结记录与汇总统计（历史统计不代表未来收益） |
+
+全局参数（可放在子命令前后；`--code` 仅在 `scan` / `report` / `list-pool` 下可用）：
+
+| 参数 | 说明 |
+| --- | --- |
+| `--config <path>` | 配置 JSON 路径；缺省使用内置默认配置 |
+| `--period <10\|11\|12>` | 周期：10 日K / 11 周K / 12 月K，覆盖配置 |
+| `--code <code>` | 追加扫描代码，可重复传入 |
+| `--out-dir <dir>` | 报告输出目录，覆盖配置 `report.out_dir` |
+| `--no-html` | 不生成 HTML 报告 |
+| `--no-tracking` | 本次扫描跳过台账记录与了结（`scan` 可用） |
+
+`ledger` 子命令参数：`--status open|closed|all`（默认 `all`）、`--ledger-code <code>`（按代码过滤）。
+
+示例：
+
+```bash
+./chanlunascan.sh scan --config config/default_config.json --period 10
+./chanlunascan.sh report --out-dir ./reports --no-html
+./chanlunascan.sh list-pool --code 600000.SH --code 000001.SZ
+./chanlunascan.sh ledger --status open
+```
+
+## 3. 目录结构
+
+```
+ChanlunScanner/
+├── pyproject.toml                 # 打包配置（setuptools，src 布局，零依赖）
+├── chanlunascan.cmd               # Windows 开发入口（%~dp0 相对定位）
+├── chanlunascan.sh               # bash 开发入口
+├── web_manifest.json              # 工具清单（schema_version 1）
+├── config/
+│   └── default_config.json        # 默认配置（JSON，说明见 _note 键）
+├── samples/
+│   ├── demo_pool.txt              # 演示标的池清单
+│   └── demo_bars.json             # 演示缓存行情（缓存 schema）
+├── src/chanlunascan/
+│   ├── __init__.py                # 版本元信息
+│   ├── cli.py                     # argparse 入口与流水线编排
+│   ├── config.py                  # 默认配置 / 加载 / 校验 / 占位符解析
+│   ├── data/
+│   │   ├── base.py                 # Provider 抽象基类
+│   │   ├── cache.py                # 缓存 JSON 读写、增量合并去重
+│   │   ├── sample_provider.py      # 确定性合成序列（演示 / 测试）
+│   │   └── wind_export.py          # Wind 导出缓存读取 Provider
+│   ├── screening/
+│   │   ├── pool.py                 # 标的池合并去重
+│   │   └── scoring.py              # 信号评分、过滤、排序（纯函数）
+│   ├── tracking/
+│   │   └── ledger.py               # 候选信号台账：去重记录、了结、汇总
+│   ├── news/
+│   │   ├── base.py                 # NewsProvider 抽象基类
+│   │   ├── context.py              # 标签因子映射、均值聚合（不做 NLP/LLM）
+│   │   └── wind_export.py          # 新闻导出缓存读取 Provider
+│   ├── report/
+│   │   ├── report.py               # 日报数据结构 + Markdown 渲染
+│   │   └── html_report.py          # 单文件离线 HTML 报告
+│   ├── notify/
+│   │   └── push.py                 # 文件落盘；webhook 占位；无下单通道
+│   └── chanlun/                    # 缠论引擎包（结构计算 + 信号识别）
+├── tests/                          # unittest；流水线测试 + tests/chanlun 引擎测试
+└── docs/
+    ├── ARCHITECTURE.md             # 分层架构、数据流、扩展点
+    ├── CHANLUN_RULES.md            # 缠论规则口径、参数表与流派差异说明
+    ├── OPEN_SOURCE_REFERENCES.md   # 开源调研对照与借鉴取舍说明
+    └── RISK_AND_LIMITS.md          # 风险与边界说明
+```
+
+## 4. 数据源边界（重要）
+
+### 4.1 CLI 不直连网络 / MCP
+
+- 本 CLI **不调用** Wind MCP 工具，**不发起任何网络请求**，也不保存账号、密钥、token 等敏感信息。
+- 行情数据由**代理侧**通过 Wind MCP 工具 `mcp__wind_alice__get_stock_kline` 导出为本地缓存 JSON，CLI 只读取该缓存。
+
+### 4.2 新闻缓存边界
+
+- 新闻背景同样由代理侧导出为本地缓存 JSON（`news.cache_dir`），对应 Wind MCP 工具 `mcp__wind_alice__get_financial_news`（入参为自然语言问句 + 时间范围）；CLI 不调用该 MCP、不联网抓取新闻。
+- 缓存条目标签 `label`（positive / neutral / negative）必须由导出侧给出；CLI 只做映射与均值聚合，不生成情绪判断。
+
+### 4.3 MCP 参数与缓存字段映射
+
+| MCP 参数 | 含义 | 缓存 / CLI 对应 |
+| --- | --- | --- |
+| `windcode` | 证券代码 | `code`（如 `600000.SH`） |
+| `begin_date` / `end_date` | 日期窗口 | 记录 `date` / `dt` 字段 |
+| `period` | `10` 日K / `11` 周K / `12` 月K | `period` |
+| `aftype=0` | 前复权 | 导出时价格已按前复权处理 |
+| `issusp` | 是否剔除停牌 | 由导出侧决定，缓存反映导出结果 |
+
+返回列到缓存记录字段的映射（实测返回值均为字符串，导出侧需转数值；`TIME` 取日期部分）：
+
+| Wind 返回列 | 含义 | 缓存记录键 |
+| --- | --- | --- |
+| `TIME` | 交易时间（ISO 带时区） | `date` / `dt` |
+| `OPEN` | 开盘价 | `open` |
+| `MATCH` | 收盘价 | `close` |
+| `HIGH` | 最高价 | `high` |
+| `LOW` | 最低价 | `low` |
+| `VOLUME` | 成交量（股） | `volume` |
+| `TURNOVER` | 成交额（元） | `amount` |
+| `CHANGEHANDRATE` | 换手率 | `turnover` |
+| `AVPRICE` | 成交均价 | `avg_price`（可选，当前未使用） |
+
+缓存文件 schema 见 `src/chanlunascan/data/cache.py`：
+
+```json
+{
+  "code": "600000.SH",
+  "period": "10",
+  "source": "wind_export",
+  "bars": [{ "date": "...", "open": 0, "high": 0, "low": 0, "close": 0, "volume": 0, "amount": 0, "turnover": 0 }]
+}
+```
+
+## 5. 需要用户自行补充的内容
+
+1. **标的池**：在配置 `pool.codes` 填写代码，或在 `pool.external_list_file` 指向清单文件（每行一个代码，`#` 开头为注释）。
+2. **每日行情导出**：由代理侧按交易日调用 Wind MCP 取数并落地缓存 JSON 到配置的 `data.cache_dir`；CLI 本身不完成这一步。离线演示可将 `data.provider` 设为 `sample` 使用合成序列。
+3. **规则参数**：`engine.*` 结构参数与 `screening.*` 评分阈值可在配置中调整；规则口径与流派差异见 `docs/CHANLUN_RULES.md`。
+
+## 6. 配置说明
+
+默认配置见 `config/default_config.json`。关键项：
+
+- `pool.codes` / `pool.external_list_file`：标的池。
+- `period`：周期标识；`history_days`：回看历史天数。
+- `engine.*`：传递给引擎的结构参数。
+- `screening.min_strength`：强度下限；`max_results`：主榜单上限；`enable_buy1/buy2/sell1/sell2`：类别开关；`weights`：类别权重。
+- `report.out_dir`：报告目录；`include_html`：是否生成 HTML。
+- `notify.mode`：`file`（默认本地落盘）或 `webhook`（仅占位，需配置 `webhook_url`，默认关闭）。
+- `data.cache_dir`：缓存目录；`data.provider`：`wind_export`（默认）或 `sample`（合成演示）。
+- `tracking.enabled`：是否写入 / 更新台账；`tracking.ledger_file`：台账 JSON 路径（目录自动创建，损坏文件回退空台账）。
+- `news.enabled`：是否读取新闻背景（默认关闭）；`news.weight`：新闻因子权重（默认 `0.0`，不影响技术评分）；`news.cache_dir`：新闻缓存目录；`news.provider`：`wind_export`。新闻标签只能来自外部导出文件，CLI 内不做 NLP / LLM 打分。
+
+路径占位符：`%LOCALAPPDATA%`、`%APPDATA%`；非 Windows 分别映射到 `~/.local/share/ChanlunScanner` 与 `~/.config/ChanlunScanner`。
+
+## 7. 调度现状（未启用）
+
+本工具**未创建任何系统定时任务**（无 cron、无 Windows 计划任务）。如需每日自动扫描，可在确认需求后自行配置：
+
+- Windows：任务计划程序，定时调用 `chanlunascan.cmd scan`。
+- Linux / macOS：cron 条目，定时调用 `chanlunascan.sh scan`。
+
+调度方案说明见 `docs/ARCHITECTURE.md`；风险边界见 `docs/RISK_AND_LIMITS.md`。
+
+## 8. 测试
+
+在仓库根目录执行：
+
+```bash
+PYTHONPATH=src python3 -m unittest discover -s tests -v
+```
+
+流水线测试通过注入假 analyzer、假 Provider 与假新闻 Provider 解耦引擎，不依赖引擎内部实现。

@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "id": "chanlunscanner",
+  "name": "缠论买卖点扫描",
+  "package": "chanlunascan",
+  "src_dir": "src",
+  "entry": "chanlunascan.cmd",
+  "description": "基于缠论结构（K线包含合并、分型、笔、线段、中枢、背驰）识别一类/二类买卖点技术分析候选，输出 Markdown / HTML / JSON 日报；不构成投资建议，不提供下单通道",
+  "icon": "trending-up",
+  "color": "#0ea5e9",
+  "order": 50,
+  "artifact_dirs": [
+    "%LOCALAPPDATA%/ChanlunScanner/reports"
+  ],
+  "groups": [
+    { "id": "scan", "label": "扫描与报告", "commands": ["scan", "report", "list-pool", "ledger"] }
+  ],
+  "commands": [
+    {
+      "id": "scan",
+      "argv": ["scan"],
+      "label": "扫描标的池生成日报",
+      "description": "读取标的池 → 读取缓存行情 → 缠论引擎分析 → 评分排序 → 生成日报；所列均为技术分析候选，非投资建议",
+      "mode": "read",
+      "output": "json",
+      "async": true,
+      "timeout": 600,
+      "params": [
+        { "name": "config", "label": "配置文件", "kind": "option", "flag": "--config", "type": "string" },
+        { "name": "period", "label": "K线周期", "kind": "option", "flag": "--period", "type": "string", "description": "10=日K，11=周K，12=月K" },
+        { "name": "code", "label": "追加代码", "kind": "option", "flag": "--code", "type": "string", "multiple": true },
+        { "name": "out_dir", "label": "报告目录", "kind": "option", "flag": "--out-dir", "type": "string", "hidden": true },
+        { "name": "no_html", "label": "不生成 HTML", "kind": "flag", "flag": "--no-html", "type": "bool" },
+        { "name": "no_tracking", "label": "跳过台账记录", "kind": "flag", "flag": "--no-tracking", "type": "bool" }
+      ],
+      "artifacts": [
+        { "path": "json", "label": "日报 JSON" },
+        { "path": "markdown", "label": "日报 Markdown" },
+        { "path": "html", "label": "离线 HTML 报告" }
+      ]
+    },
+    {
+      "id": "report",
+      "argv": ["report"],
+      "label": "基于缓存重生成日报",
+      "description": "基于最近缓存行情重新生成报告，不重新取数；技术分析候选，非投资建议",
+      "mode": "write",
+      "confirm": false,
+      "output": "json",
+      "async": true,
+      "timeout": 600,
+      "params": [
+        { "name": "config", "label": "配置文件", "kind": "option", "flag": "--config", "type": "string" },
+        { "name": "period", "label": "K线周期", "kind": "option", "flag": "--period", "type": "string" },
+        { "name": "code", "label": "追加代码", "kind": "option", "flag": "--code", "type": "string", "multiple": true },
+        { "name": "out_dir", "label": "报告目录", "kind": "option", "flag": "--out-dir", "type": "string", "hidden": true },
+        { "name": "no_html", "label": "不生成 HTML", "kind": "flag", "flag": "--no-html", "type": "bool" }
+      ],
+      "artifacts": [
+        { "path": "json", "label": "日报 JSON" },
+        { "path": "markdown", "label": "日报 Markdown" },
+        { "path": "html", "label": "离线 HTML 报告" }
+      ]
+    },
+    {
+      "id": "list-pool",
+      "argv": ["list-pool"],
+      "label": "列出标的池",
+      "description": "列出合并配置代码与外部清单文件后的标的池代码",
+      "mode": "read",
+      "output": "json",
+      "async": false,
+      "timeout": 30,
+      "params": [
+        { "name": "config", "label": "配置文件", "kind": "option", "flag": "--config", "type": "string" },
+        { "name": "code", "label": "追加代码", "kind": "option", "flag": "--code", "type": "string", "multiple": true }
+      ]
+    },
+    {
+      "id": "ledger",
+      "argv": ["ledger"],
+      "label": "查看跟踪台账",
+      "description": "查看历史候选信号台账记录与汇总统计；历史统计不代表未来收益",
+      "mode": "read",
+      "output": "json",
+      "async": false,
+      "timeout": 30,
+      "params": [
+        { "name": "config", "label": "配置文件", "kind": "option", "flag": "--config", "type": "string" },
+        { "name": "status", "label": "记录状态", "kind": "option", "flag": "--status", "type": "string", "description": "open / closed / all" },
+        { "name": "ledger_code", "label": "按代码过滤", "kind": "option", "flag": "--ledger-code", "type": "string" }
+      ]
+    }
+  ]
+}

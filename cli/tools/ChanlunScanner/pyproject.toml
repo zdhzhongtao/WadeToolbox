@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "chanlunascan"
+version = "0.1.0"
+description = "缠论买卖点技术分析候选扫描工具（标准库零依赖，非投资建议）"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = []
+
+[project.scripts]
+chanlunascan = "chanlunascan.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

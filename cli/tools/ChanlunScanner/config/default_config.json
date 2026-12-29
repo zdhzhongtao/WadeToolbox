@@ -1,0 +1,51 @@
+{
+  "_note": "缠论扫描工具默认配置。JSON 不支持注释，说明性内容统一放在本 _note 键；路径占位符 %LOCALAPPDATA% / %APPDATA% 由程序在加载时解析。",
+  "pool": {
+    "codes": [],
+    "external_list_file": null
+  },
+  "period": "10",
+  "history_days": 320,
+  "engine": {
+    "stroke_min_merged_bars": 4,
+    "pivot_min_strokes": 3,
+    "divergence_lookback": 2,
+    "segment_enabled": true
+  },
+  "screening": {
+    "min_strength": 0.35,
+    "max_results": 20,
+    "enable_buy1": true,
+    "enable_buy2": true,
+    "enable_sell1": true,
+    "enable_sell2": true,
+    "weights": {
+      "buy1": 1.0,
+      "sell1": 1.0,
+      "buy2": 0.8,
+      "sell2": 0.8
+    }
+  },
+  "report": {
+    "out_dir": "%LOCALAPPDATA%/ChanlunScanner/reports",
+    "include_html": true
+  },
+  "notify": {
+    "mode": "file",
+    "webhook_url": null
+  },
+  "data": {
+    "cache_dir": "%LOCALAPPDATA%/ChanlunScanner/cache",
+    "provider": "wind_export"
+  },
+  "tracking": {
+    "enabled": true,
+    "ledger_file": "%LOCALAPPDATA%/ChanlunScanner/ledger/signals.json"
+  },
+  "news": {
+    "enabled": false,
+    "weight": 0.0,
+    "cache_dir": "%LOCALAPPDATA%/ChanlunScanner/news",
+    "provider": "wind_export"
+  }
+}

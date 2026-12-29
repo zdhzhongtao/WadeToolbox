@@ -1,0 +1,179 @@
+"""信号评分、过滤与排序（纯函数，便于单元测试解耦引擎）。
+
+评分构成：
+
+- 类别权重（buy1/sell1 与 buy2/sell2 可在 ``screening.weights`` 配置）：50%
+- 信号强度 ``strength``：35%
+- 趋势方向一致性：10%
+- 结构完整度（分型 / 笔 / 中枢数量覆盖）：15%
+
+过滤规则：信号类别开关（``enable_buy1`` 等）、强度下限 ``min_strength``。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Iterable, Optional
+
+KIND_SWITCH: dict[str, str] = {
+    "buy1": "enable_buy1",
+    "buy2": "enable_buy2",
+    "sell1": "enable_sell1",
+    "sell2": "enable_sell2",
+}
+
+DEFAULT_WEIGHTS: dict[str, float] = {"buy1": 1.0, "sell1": 1.0, "buy2": 0.8, "sell2": 0.8}
+
+
+@dataclass
+class Candidate:
+    """单个技术分析候选信号。"""
+
+    code: str
+    name: str
+    signal_kind: str
+    direction: str
+    strength: float
+    score: float
+    summary: str
+    result: Any = None
+    signal_dt: str = ""
+    signal_price: float = 0.0
+    news_factor: float = 0.0
+    technical_score: float = 0.0
+
+
+def _weights(screening: dict[str, Any]) -> dict[str, float]:
+    weights = dict(DEFAULT_WEIGHTS)
+    override = screening.get("weights") or {}
+    weights.update({key: float(value) for key, value in override.items()})
+    return weights
+
+
+def kind_enabled(kind: str, screening: dict[str, Any]) -> bool:
+    switch = KIND_SWITCH.get(kind)
+    if switch is None:
+        return False
+    return bool(screening.get(switch, True))
+
+
+def trend_consistency(direction: str, trend_state: Any) -> float:
+    """方向与趋势状态的一致性评分：1.0 一致，0.2 相反，0.6 中性。"""
+    state = str(trend_state or "").lower()
+    if state in ("uptrend", "up", "bull", "rising"):
+        state = "up"
+    elif state in ("downtrend", "down", "bear", "falling"):
+        state = "down"
+    else:
+        state = "neutral"
+    if direction == "buy":
+        if state == "up":
+            return 1.0
+        if state == "down":
+            return 0.2
+        return 0.6
+    if direction == "sell":
+        if state == "down":
+            return 1.0
+        if state == "up":
+            return 0.2
+        return 0.6
+    return 0.5
+
+
+def structure_completeness(result: Any) -> float:
+    """结构完整度：笔 40%、中枢 30%、分型 30%，数量越多越接近 1.0。"""
+    parts = (("strokes", 0.4), ("pivots", 0.3), ("fractals", 0.3))
+    score = 0.0
+    for attr, share in parts:
+        sequence = getattr(result, attr, None) or []
+        score += share * min(1.0, len(sequence) / 5.0)
+    return score
+
+
+def score_signal(result: Any, signal: Any, screening: dict[str, Any]) -> Optional[Candidate]:
+    """对单个信号评分；未通过开关或强度下限则返回 ``None``。"""
+    kind = getattr(signal, "kind", None)
+    if not kind or not kind_enabled(kind, screening):
+        return None
+
+    strength = float(getattr(signal, "strength", 0.0) or 0.0)
+    min_strength = float(screening.get("min_strength", 0.0))
+    if strength < min_strength:
+        return None
+
+    weights = _weights(screening)
+    weight = float(weights.get(kind, 0.8))
+    direction = getattr(signal, "direction", "") or ""
+    consistency = trend_consistency(direction, getattr(result, "trend_state", None))
+    structure = structure_completeness(result)
+    score = round(
+        weight * 0.5 + strength * 0.35 + consistency * 0.10 + structure * 0.15,
+        4,
+    )
+
+    code = getattr(result, "code", "") or ""
+    note = getattr(signal, "note", "") or ""
+    signal_dt = getattr(signal, "dt", "") or ""
+    signal_price = float(getattr(signal, "price", 0.0) or 0.0)
+    summary = f"{kind} 候选信号，强度 {strength:.2f}，综合评分 {score:.2f}"
+    if note:
+        summary += f"。{note}"
+
+    return Candidate(
+        code=code,
+        name=code,
+        signal_kind=kind,
+        direction=direction,
+        strength=strength,
+        score=score,
+        summary=summary,
+        result=result,
+        signal_dt=signal_dt,
+        signal_price=signal_price,
+        technical_score=score,
+    )
+
+
+def apply_news_factors(
+    candidates: list[Candidate],
+    news_factors: dict[str, float],
+    news_weight: float,
+) -> list[Candidate]:
+    """按新闻因子与权重调整最终评分；裁剪到 0..1。权重为 0 时技术评分不变。"""
+    weight = float(news_weight or 0.0)
+    for candidate in candidates:
+        factor = float(news_factors.get(candidate.code, 0.0) or 0.0)
+        candidate.news_factor = round(factor, 4)
+        if weight == 0.0:
+            candidate.score = round(candidate.technical_score, 4)
+            continue
+        adjusted = candidate.technical_score + weight * factor
+        candidate.score = round(max(0.0, min(1.0, adjusted)), 4)
+    return candidates
+
+
+def collect_candidates(
+    results: Iterable[Any],
+    screening: dict[str, Any],
+    news_factors: Optional[dict[str, float]] = None,
+    news_weight: float = 0.0,
+) -> list[Candidate]:
+    """收集全部通过过滤的候选（未截断），按评分降序、强度次之排序。"""
+    candidates: list[Candidate] = []
+    for result in results:
+        if getattr(result, "error", None):
+            continue
+        for signal in getattr(result, "signals", []) or []:
+            candidate = score_signal(result, signal, screening)
+            if candidate:
+                candidates.append(candidate)
+    apply_news_factors(candidates, news_factors or {}, news_weight)
+    candidates.sort(key=lambda c: (-c.score, -c.strength, c.code, c.signal_kind))
+    return candidates
+
+
+def rank_candidates(candidates: list[Candidate], max_results: int) -> list[Candidate]:
+    """按 ``max_results`` 截断主榜单；其余进入观察名单。"""
+    limit = max(int(max_results), 0)
+    return candidates[:limit]

@@ -1,0 +1,166 @@
+"""配置加载、校验与路径占位符解析。
+
+配置使用 JSON（标准库 ``json``），不引入 yaml。内置默认配置见 :data:`DEFAULT_CONFIG`；
+用户配置通过 :func:`load_config` 深合并覆盖。路径占位符：
+
+- ``%LOCALAPPDATA%``：Windows 映射到环境变量 ``LOCALAPPDATA``；非 Windows 映射到
+  ``~/.local/share/ChanlunScanner``。
+- ``%APPDATA%``：Windows 映射到环境变量 ``APPDATA``；非 Windows 映射到
+  ``~/.config/ChanlunScanner``。
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+DEFAULT_CONFIG: dict[str, Any] = {
+    "pool": {"codes": [], "external_list_file": None},
+    "period": "10",
+    "history_days": 320,
+    "engine": {
+        "stroke_min_merged_bars": 4,
+        "pivot_min_strokes": 3,
+        "divergence_lookback": 2,
+        "segment_enabled": True,
+    },
+    "screening": {
+        "min_strength": 0.35,
+        "max_results": 20,
+        "enable_buy1": True,
+        "enable_buy2": True,
+        "enable_sell1": True,
+        "enable_sell2": True,
+        "weights": {"buy1": 1.0, "sell1": 1.0, "buy2": 0.8, "sell2": 0.8},
+    },
+    "report": {"out_dir": "%LOCALAPPDATA%/ChanlunScanner/reports", "include_html": True},
+    "notify": {"mode": "file", "webhook_url": None},
+    "data": {"cache_dir": "%LOCALAPPDATA%/ChanlunScanner/cache", "provider": "wind_export"},
+    "tracking": {"enabled": True, "ledger_file": "%LOCALAPPDATA%/ChanlunScanner/ledger/signals.json"},
+    "news": {
+        "enabled": False,
+        "weight": 0.0,
+        "cache_dir": "%LOCALAPPDATA%/ChanlunScanner/news",
+        "provider": "wind_export",
+    },
+}
+
+REQUIRED_KEYS = (
+    "pool",
+    "period",
+    "history_days",
+    "engine",
+    "screening",
+    "report",
+    "notify",
+    "tracking",
+    "news",
+)
+
+_SCREENING_REQUIRED = (
+    "min_strength",
+    "max_results",
+    "enable_buy1",
+    "enable_buy2",
+    "enable_sell1",
+    "enable_sell2",
+)
+
+
+def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    """递归合并：字典按键合并，其余（含列表）整体覆盖。"""
+    out = copy.deepcopy(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _deep_merge(out[key], value)
+        else:
+            out[key] = copy.deepcopy(value)
+    return out
+
+
+def _placeholder_dirs() -> tuple[str, str]:
+    if os.name == "nt":
+        local_appdata = os.environ.get("LOCALAPPDATA", "")
+        appdata = os.environ.get("APPDATA", "")
+    else:
+        local_appdata = str(Path.home() / ".local" / "share" / "ChanlunScanner")
+        appdata = str(Path.home() / ".config" / "ChanlunScanner")
+    return local_appdata, appdata
+
+
+def resolve_path(value: str) -> str:
+    """解析单个字符串中的路径占位符。"""
+    local_appdata, appdata = _placeholder_dirs()
+    value = value.replace("%LOCALAPPDATA%", local_appdata)
+    value = value.replace("%APPDATA%", appdata)
+    return value
+
+
+def resolve_paths(obj: Any) -> Any:
+    """递归解析配置中的所有字符串路径占位符。"""
+    if isinstance(obj, dict):
+        return {key: resolve_paths(item) for key, item in obj.items()}
+    if isinstance(obj, list):
+        return [resolve_paths(item) for item in obj]
+    if isinstance(obj, str):
+        return resolve_path(obj)
+    return obj
+
+
+def validate_config(cfg: dict[str, Any]) -> None:
+    """校验必需键；缺失时抛出 :class:`ValueError`。"""
+    missing = [key for key in REQUIRED_KEYS if key not in cfg]
+    if missing:
+        raise ValueError(f"配置缺少必需键: {', '.join(missing)}")
+
+    if not isinstance(cfg["pool"], dict) or "codes" not in cfg["pool"]:
+        raise ValueError("配置缺少必需键: pool.codes")
+
+    screening = cfg["screening"]
+    if not isinstance(screening, dict):
+        raise ValueError("screening 必须为对象")
+    missing_screen = [key for key in _SCREENING_REQUIRED if key not in screening]
+    if missing_screen:
+        raise ValueError(f"screening 缺少必需键: {', '.join(missing_screen)}")
+
+    report = cfg["report"]
+    if not isinstance(report, dict) or "out_dir" not in report:
+        raise ValueError("配置缺少必需键: report.out_dir")
+
+    notify = cfg["notify"]
+    if not isinstance(notify, dict) or "mode" not in notify:
+        raise ValueError("配置缺少必需键: notify.mode")
+
+    tracking = cfg["tracking"]
+    if not isinstance(tracking, dict) or "ledger_file" not in tracking:
+        raise ValueError("配置缺少必需键: tracking.ledger_file")
+
+    news = cfg["news"]
+    if not isinstance(news, dict) or "weight" not in news:
+        raise ValueError("配置缺少必需键: news.weight")
+
+
+def load_config(path: str | None = None) -> dict[str, Any]:
+    """加载配置：默认配置 <- 用户 JSON 覆盖 <- 校验 <- 占位符解析。
+
+    :param path: 用户配置 JSON 路径；为 ``None`` 时仅使用内置默认配置。
+    :raises FileNotFoundError: 配置文件不存在。
+    :raises ValueError: 配置校验失败。
+    """
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    if path:
+        config_path = Path(path).expanduser()
+        if not config_path.exists():
+            raise FileNotFoundError(f"配置文件不存在: {config_path}")
+        with config_path.open("r", encoding="utf-8") as handle:
+            user_cfg = json.load(handle)
+        if not isinstance(user_cfg, dict):
+            raise ValueError("配置文件顶层必须为 JSON 对象")
+        cfg = _deep_merge(cfg, user_cfg)
+
+    validate_config(cfg)
+    cfg = resolve_paths(cfg)
+    return cfg

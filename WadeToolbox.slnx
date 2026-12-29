@@ -51,6 +51,14 @@
     <Project Path="desktop/EdgeIconFusion/EdgeIconFusion.Core/EdgeIconFusion.Core.csproj" />
     <Project Path="desktop/EdgeIconFusion/EdgeIconFusion.Tests/EdgeIconFusion.Tests.csproj" />
   </Folder>
+  <Folder Name="/11.NetPeek/">
+    <Project Path="desktop/NetPeek/src/NetPeek.App/NetPeek.App.csproj" />
+    <Project Path="desktop/NetPeek/src/NetPeek.Cli/NetPeek.Cli.csproj" />
+    <Project Path="desktop/NetPeek/src/NetPeek.Core/NetPeek.Core.csproj" />
+    <Project Path="desktop/NetPeek/src/NetPeek.Analysis/NetPeek.Analysis.csproj" />
+    <Project Path="desktop/NetPeek/src/NetPeek.Storage/NetPeek.Storage.csproj" />
+    <Project Path="desktop/NetPeek/tests/NetPeek.Tests/NetPeek.Tests.csproj" />
+  </Folder>
   <Folder Name="/SolutionItems/">
     <File Path=".gitignore" />
     <File Path="AGENTS.md" />

@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\NetPeek.Core\NetPeek.Core.csproj" />
+    <ProjectReference Include="..\..\src\NetPeek.Analysis\NetPeek.Analysis.csproj" />
+    <ProjectReference Include="..\..\src\NetPeek.Storage\NetPeek.Storage.csproj" />
+    <ProjectReference Include="..\..\src\NetPeek.Cli\NetPeek.Cli.csproj" />
+  </ItemGroup>
+</Project>

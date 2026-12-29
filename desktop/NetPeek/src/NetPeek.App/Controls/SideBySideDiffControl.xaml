@@ -1,0 +1,154 @@
+<UserControl x:Class="NetPeek.App.Controls.SideBySideDiffControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:conv="clr-namespace:NetPeek.App.Converters">
+    <UserControl.Resources>
+        <conv:DiffLineKindToBrushConverter x:Key="DiffBgConv" />
+        <conv:DifferenceToBrushConverter x:Key="DiffBadgeConv" />
+        <conv:BoolToVisibilityConverter x:Key="BoolVis" />
+
+        <DataTemplate x:Key="DiffLineTemplate">
+            <Border Background="{Binding Kind, Converter={StaticResource DiffBgConv}}" MinHeight="20" SnapsToDevicePixels="True">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="3" />
+                        <ColumnDefinition Width="48" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.Column="0" Background="{Binding Kind, Converter={StaticResource DiffBgConv}, ConverterParameter=strip}" />
+                    <TextBlock Grid.Column="1" Text="{Binding LineNumber}"
+                               Style="{StaticResource Text.Mono}"
+                               Foreground="{DynamicResource Brush.Text.Muted}"
+                               TextAlignment="Right" Padding="0,1,10,1" />
+                    <TextBlock Grid.Column="2" Text="{Binding Text}"
+                               FontFamily="{StaticResource Font.Mono}" FontSize="12.5"
+                               Foreground="{DynamicResource Brush.Text.Primary}"
+                               TextOptions.TextFormattingMode="Display"
+                               Padding="6,1,12,1" />
+                </Grid>
+            </Border>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid Background="{DynamicResource Brush.Surface.Editor}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Diff Summary & Confidence Banner -->
+        <Border Grid.Row="0" Background="{DynamicResource Brush.Surface.Card}"
+                BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="0,0,0,1"
+                Padding="12,8">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border CornerRadius="4" Padding="8,2" Margin="0,0,8,0"
+                            Background="{Binding DiffConfidence, Converter={StaticResource DiffBadgeConv}, ConverterParameter=bg}">
+                        <TextBlock Style="{StaticResource Text.Mono}" FontWeight="SemiBold"
+                                   Foreground="{Binding DiffConfidence, Converter={StaticResource DiffBadgeConv}}"
+                                   Text="{Binding DiffConfidence, StringFormat=置信度: {0}}" />
+                    </Border>
+                    <TextBlock Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Diff.Added}"
+                               VerticalAlignment="Center" Margin="4,0"
+                               Text="{Binding DiffModel.AddedLines, StringFormat=+{0}}" />
+                    <TextBlock Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Diff.Modified}"
+                               VerticalAlignment="Center" Margin="4,0"
+                               Text="{Binding DiffModel.ModifiedLines, StringFormat=~{0}}" />
+                    <TextBlock Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Diff.Removed}"
+                               VerticalAlignment="Center" Margin="4,0"
+                               Text="{Binding DiffModel.RemovedLines, StringFormat=-{0}}" />
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border CornerRadius="4" Padding="8,2" Margin="0,0,8,0"
+                            Background="{Binding DiffType, Converter={StaticResource DiffBadgeConv}, ConverterParameter=bg}">
+                        <TextBlock Style="{StaticResource Text.Mono}" FontWeight="SemiBold"
+                                   Foreground="{Binding DiffType, Converter={StaticResource DiffBadgeConv}}"
+                                   Text="{Binding DiffType}" />
+                    </Border>
+                    <Border CornerRadius="4" Padding="8,2" Margin="0,0,10,0"
+                            Background="{DynamicResource Brush.Surface.Raised}">
+                        <TextBlock Style="{StaticResource Text.Mono}" Text="{Binding DiffCategory}" />
+                    </Border>
+                    <TextBlock Text="{Binding DiffDescription}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Column Headers -->
+        <Grid Grid.Row="1" Background="{DynamicResource Brush.Surface.Deep}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="1" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Border Grid.Column="0" Padding="12,6" BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="0,0,0,1">
+                <TextBlock Style="{StaticResource Text.Mono}" Text="{Binding DiffModel.LeftTitle}" TextTrimming="CharacterEllipsis" />
+            </Border>
+            <Border Grid.Column="1" Background="{DynamicResource Brush.Border.Hairline}" />
+            <Border Grid.Column="2" Padding="12,6" BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="0,0,0,1">
+                <TextBlock Style="{StaticResource Text.Mono}" Text="{Binding DiffModel.RightTitle}" TextTrimming="CharacterEllipsis" />
+            </Border>
+        </Grid>
+
+        <!-- Synchronized Virtualized Side-by-Side Lists -->
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="1" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <ListBox x:Name="LeftList" Grid.Column="0"
+                     ItemsSource="{Binding DiffModel.LeftLines}"
+                     ItemTemplate="{StaticResource DiffLineTemplate}"
+                     Background="Transparent" BorderThickness="0"
+                     ScrollViewer.CanContentScroll="True"
+                     VirtualizingStackPanel.IsVirtualizing="True"
+                     VirtualizingStackPanel.VirtualizationMode="Recycling"
+                     ScrollViewer.ScrollChanged="LeftList_ScrollChanged">
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="Margin" Value="0" />
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <ContentPresenter />
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ListBox.ItemContainerStyle>
+            </ListBox>
+
+            <Border Grid.Column="1" Background="{DynamicResource Brush.Border.Hairline}" />
+
+            <ListBox x:Name="RightList" Grid.Column="2"
+                     ItemsSource="{Binding DiffModel.RightLines}"
+                     ItemTemplate="{StaticResource DiffLineTemplate}"
+                     Background="Transparent" BorderThickness="0"
+                     ScrollViewer.CanContentScroll="True"
+                     VirtualizingStackPanel.IsVirtualizing="True"
+                     VirtualizingStackPanel.VirtualizationMode="Recycling"
+                     ScrollViewer.ScrollChanged="RightList_ScrollChanged">
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="Margin" Value="0" />
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <ContentPresenter />
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ListBox.ItemContainerStyle>
+            </ListBox>
+        </Grid>
+    </Grid>
+</UserControl>

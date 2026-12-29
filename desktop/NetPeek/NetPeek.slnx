@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/NetPeek.Core/NetPeek.Core.csproj" />
+    <Project Path="src/NetPeek.Analysis/NetPeek.Analysis.csproj" />
+    <Project Path="src/NetPeek.Storage/NetPeek.Storage.csproj" />
+    <Project Path="src/NetPeek.Cli/NetPeek.Cli.csproj" />
+    <Project Path="src/NetPeek.App/NetPeek.App.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/NetPeek.Tests/NetPeek.Tests.csproj" />
+  </Folder>
+</Solution>

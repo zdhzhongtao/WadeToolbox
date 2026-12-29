@@ -1,0 +1,65 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using NetPeek.Core.Models;
+
+namespace NetPeek.App.ViewModels;
+
+public enum CodeViewMode
+{
+    CSharp,
+    IL,
+    SplitCSharpAndIL
+}
+
+public sealed partial class CodeTabViewModel : ObservableObject
+{
+    public string TabKey { get; }
+    public bool IsDiffTab { get; }
+
+    [ObservableProperty] private bool _isActive;
+    [ObservableProperty] private string _title;
+    [ObservableProperty] private string _breadcrumb;
+    [ObservableProperty] private string? _moduleFilePath;
+    [ObservableProperty] private int _metadataToken;
+    [ObservableProperty] private bool _isType;
+    [ObservableProperty] private bool _isHeader;
+
+    [ObservableProperty] private CodeViewMode _viewMode = CodeViewMode.CSharp;
+    [ObservableProperty] private string _cSharpCode = "";
+    [ObservableProperty] private string _ilCode = "";
+    [ObservableProperty] private bool _isLoading;
+    [ObservableProperty] private string _statusNote = "";
+
+    // Diff tab specific state
+    [ObservableProperty] private SideBySideDiffModel? _diffModel;
+    [ObservableProperty] private DifferenceType _diffType = DifferenceType.Modified;
+    [ObservableProperty] private ChangeCategory _diffCategory = ChangeCategory.IL;
+    [ObservableProperty] private AnalysisConfidence _diffConfidence = AnalysisConfidence.Normalized;
+    [ObservableProperty] private string _diffDescription = "";
+    [ObservableProperty] private bool _isHeuristicOrUnknown;
+    [ObservableProperty] private DecompileLanguage _diffLanguage = DecompileLanguage.CSharp;
+
+    public DifferenceModel? SourceDifference { get; init; }
+
+    public bool IsCSharpOnly => !IsDiffTab && ViewMode == CodeViewMode.CSharp;
+    public bool IsIlOnly => !IsDiffTab && ViewMode == CodeViewMode.IL;
+    public bool IsSplitMode => !IsDiffTab && ViewMode == CodeViewMode.SplitCSharpAndIL;
+
+    partial void OnViewModeChanged(CodeViewMode value)
+    {
+        OnPropertyChanged(nameof(IsCSharpOnly));
+        OnPropertyChanged(nameof(IsIlOnly));
+        OnPropertyChanged(nameof(IsSplitMode));
+    }
+
+    public CodeTabViewModel(
+        string tabKey,
+        string title,
+        string breadcrumb,
+        bool isDiffTab = false)
+    {
+        TabKey = tabKey;
+        _title = title;
+        _breadcrumb = breadcrumb;
+        IsDiffTab = isDiffTab;
+    }
+}

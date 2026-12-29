@@ -1,0 +1,80 @@
+<Window x:Class="NetPeek.App.Views.CompareDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="新建程序集 / 目录 / 压缩包比对"
+        Width="600" Height="312"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize"
+        Background="{DynamicResource Brush.Surface.Window}"
+        Foreground="{DynamicResource Brush.Text.Primary}"
+        UseLayoutRounding="True" SnapsToDevicePixels="True">
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="16" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="12" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="16" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0">
+            <TextBlock FontSize="{StaticResource FontSize.Title}" FontWeight="SemiBold" Text="选择两个比对源（支持 DLL / EXE / 目录 / ZIP / NUPKG）" />
+            <TextBlock Style="{StaticResource Text.Muted}" Margin="0,4,0,0" Text="逐层过滤比对（SHA-256 → Metadata → Normalized IL），仅在点击差异成员时按需反编译 C#" />
+        </StackPanel>
+
+        <!-- Source A -->
+        <Grid Grid.Row="2">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="4" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <TextBlock Grid.Row="0" Style="{StaticResource Text.Secondary}" Text="基准源 Source A（旧版本 / 基准环境）" />
+            <Grid Grid.Row="2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="8" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="4" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="SourceABox" Grid.Column="0" AllowDrop="True" PreviewDragOver="PathBox_PreviewDragOver" Drop="SourceABox_Drop" />
+                <Button Grid.Column="2" Style="{StaticResource Button.Secondary}" Content="文件/ZIP" Click="BrowseFileA_Click" />
+                <Button Grid.Column="4" Style="{StaticResource Button.Secondary}" Content="目录" Click="BrowseDirA_Click" />
+            </Grid>
+        </Grid>
+
+        <!-- Source B -->
+        <Grid Grid.Row="4">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="4" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <TextBlock Grid.Row="0" Style="{StaticResource Text.Secondary}" Text="目标源 Source B（新版本 / 待测环境）" />
+            <Grid Grid.Row="2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="8" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="4" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="SourceBBox" Grid.Column="0" AllowDrop="True" PreviewDragOver="PathBox_PreviewDragOver" Drop="SourceBBox_Drop" />
+                <Button Grid.Column="2" Style="{StaticResource Button.Secondary}" Content="文件/ZIP" Click="BrowseFileB_Click" />
+                <Button Grid.Column="4" Style="{StaticResource Button.Secondary}" Content="目录" Click="BrowseDirB_Click" />
+            </Grid>
+        </Grid>
+
+        <CheckBox x:Name="UseCacheCheck" Grid.Row="6" IsChecked="True" Content="启用本地 SQLite 增量缓存（加速重复比对）" />
+
+        <StackPanel Grid.Row="8" Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Style="{StaticResource Button.Primary}" Height="32" Padding="20,0" Content="开始比对" Click="Confirm_Click" />
+            <Button Style="{StaticResource Button.Secondary}" Height="32" Padding="16,0" Margin="8,0,0,0" Content="取消" IsCancel="True" />
+        </StackPanel>
+    </Grid>
+</Window>

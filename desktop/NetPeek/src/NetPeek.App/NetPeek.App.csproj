@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>NetPeek</AssemblyName>
+    <RootNamespace>NetPeek.App</RootNamespace>
+    <AssemblyTitle>NetPeek — .NET 反编译与差异诊断工作台</AssemblyTitle>
+    <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="AvalonEdit" />
+    <PackageReference Include="CommunityToolkit.Mvvm" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+    <PackageReference Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NetPeek.Core\NetPeek.Core.csproj" />
+    <ProjectReference Include="..\NetPeek.Analysis\NetPeek.Analysis.csproj" />
+    <ProjectReference Include="..\NetPeek.Storage\NetPeek.Storage.csproj" />
+  </ItemGroup>
+</Project>

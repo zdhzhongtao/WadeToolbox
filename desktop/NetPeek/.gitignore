@@ -1,0 +1,15 @@
+bin/
+obj/
+dist/
+*.user
+*.suo
+*.db
+*.db-shm
+*.db-wal
+spikes/**/bin/
+spikes/**/obj/
+TestResults/
+BenchmarkDotNet.Artifacts/
+# 严禁提交客户程序集与解决方案
+customer-samples/
+*.nupkg

@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>缠论扫描 · Web 管理后台（离线）</title>
+<style>
+  :root {
+    --bg: #f5f6f8;
+    --panel: #ffffff;
+    --line: #dde1e7;
+    --text: #1f2933;
+    --muted: #6b7280;
+    --buy: #d93025;
+    --sell: #1a7f37;
+    --accent: #0ea5e9;
+    --warn-bg: #fff7ed;
+    --warn-line: #fdba74;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 13px;
+  }
+  header {
+    background: var(--panel); border-bottom: 1px solid var(--line);
+    padding: 12px 16px;
+  }
+  header h1 { margin: 0 0 6px; font-size: 16px; }
+  .disclaimer {
+    background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 6px;
+    padding: 8px 10px; color: #9a3412;
+  }
+  .layout { display: flex; gap: 12px; padding: 12px 16px; align-items: flex-start; }
+  aside {
+    width: 280px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    padding: 12px; flex-shrink: 0;
+  }
+  main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+  section.panel {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px;
+  }
+  .row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+  label { color: var(--muted); }
+  select, input[type="text"], input[type="number"] {
+    border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font-size: 13px;
+    background: #fff; color: var(--text); width: 100%;
+  }
+  .field { margin-bottom: 8px; }
+  .field label { display: block; margin-bottom: 4px; }
+  button {
+    background: var(--accent); color: #fff; border: 0; border-radius: 6px;
+    padding: 7px 12px; font-size: 13px; cursor: pointer;
+  }
+  button.secondary { background: #6b7280; }
+  code-list, .code-list { list-style: none; margin: 8px 0 0; padding: 0; max-height: 220px; overflow-y: auto; }
+  .code-list li {
+    padding: 6px 8px; border-radius: 6px; cursor: pointer; display: flex; justify-content: space-between;
+  }
+  .code-list li:hover { background: #eef2f7; }
+  .code-list li.active { background: #e0f2fe; }
+  .code-list .has { color: var(--sell); }
+  .code-list .no { color: var(--muted); }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; }
+  th, td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; }
+  th { color: var(--muted); font-weight: 600; }
+  .cards { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 10px; background: #fafbfc; }
+  .card .name { color: var(--muted); margin-bottom: 6px; }
+  .card .value { font-size: 16px; font-weight: 600; }
+  svg { width: 100%; height: auto; display: block; }
+  .meta-line { color: var(--muted); margin: 4px 0 8px; }
+  .tag-buy { color: var(--buy); font-weight: 600; }
+  .tag-sell { color: var(--sell); font-weight: 600; }
+  .note { color: var(--muted); }
+  .form-msg { margin-top: 6px; }
+  .form-msg.ok { color: var(--sell); }
+  .form-msg.err { color: var(--buy); }
+  @media (max-width: 900px) {
+    .layout { flex-direction: column; }
+    aside { width: 100%; }
+    .cards { grid-template-columns: repeat(2, 1fr); }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>缠论扫描 · 本机离线 Web 管理后台</h1>
+  <div class="disclaimer">
+    以下为技术分析候选结构，仅用于验证策略形态，不构成投资建议，不提供下单通道。
+    页面数据来自本地缓存行情与本地持仓簿，不联网、不连接交易账户。
+  </div>
+</header>
+
+<div class="layout">
+  <aside>
+    <section class="panel" style="margin-bottom:12px;">
+      <div class="field">
+        <label for="period">周期</label>
+        <select id="period"></select>
+      </div>
+      <div class="meta-line">策略：<span id="strategy-name" class="note">-</span></div>
+      <div class="meta-line">标的池：<span id="pool-count" class="note">-</span></div>
+      <div class="field">
+        <label>代码列表（点击切换）</label>
+        <ul id="code-list" class="code-list"></ul>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="field">
+        <label for="pf-action">持仓 / 关注操作</label>
+        <select id="pf-action">
+          <option value="add-watch">add-watch（加入观察）</option>
+          <option value="add-hold">add-hold（登记持仓）</option>
+          <option value="close">close（标记清仓）</option>
+        </select>
+      </div>
+      <div class="field"><label for="pf-code">代码</label><input type="text" id="pf-code"></div>
+      <div class="field"><label for="pf-name">名称（可选）</label><input type="text" id="pf-name"></div>
+      <div class="row">
+        <div class="field" style="flex:1;"><label for="pf-qty">数量</label><input type="number" id="pf-qty" step="any"></div>
+        <div class="field" style="flex:1;"><label for="pf-cost">成本价</label><input type="number" id="pf-cost" step="any"></div>
+      </div>
+      <div class="row">
+        <div class="field" style="flex:1;"><label for="pf-date">日期 YYYY-MM-DD</label><input type="text" id="pf-date"></div>
+        <div class="field" style="flex:1;"><label for="pf-price">清仓价（可选）</label><input type="number" id="pf-price" step="any"></div>
+      </div>
+      <button id="pf-submit">提交</button>
+      <div id="pf-msg" class="form-msg"></div>
+    </section>
+  </aside>
+
+  <main>
+    <section class="panel">
+      <div class="row">
+        <strong id="chart-title">K 线图 · 等待选择代码</strong>
+        <span class="meta-line" id="chart-state" style="margin-left:auto;"></span>
+      </div>
+      <svg id="chart" viewBox="0 0 1000 560" role="img" aria-label="K 线、中枢、笔与买卖点示意图"></svg>
+      <div id="divergence-notes" class="meta-line"></div>
+    </section>
+
+    <section class="panel">
+      <strong>信号明细</strong>
+      <table id="signal-table">
+        <thead><tr><th>类别</th><th>方向</th><th>日期</th><th>价格</th><th>强度</th><th>说明</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <section class="panel">
+      <strong>持仓 / 关注簿</strong>
+      <table id="portfolio-table">
+        <thead><tr><th>代码</th><th>名称</th><th>状态</th><th>数量</th><th>成本</th><th>建仓日</th><th>清仓日</th><th>备注</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <section class="panel">
+      <strong>离线模拟盘回测摘要（样本内历史行情，不代表未来收益）</strong>
+      <div class="cards" id="backtest-cards"></div>
+      <svg id="equity-chart" viewBox="0 0 1000 180" style="margin-top:12px;" aria-label="净值曲线"></svg>
+      <table id="trade-table" style="margin-top:12px;">
+        <thead><tr><th>代码</th><th>方向</th><th>日期</th><th>价格</th><th>数量</th><th>单笔盈亏</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+  </main>
+</div>
+
+<script>
+"use strict";
+
+const state = {
+  meta: null,
+  codes: [],
+  currentCode: null,
+  period: "10",
+  chart: null,
+  portfolio: [],
+  backtest: null,
+};
+
+// --------------------------------------------------------------------------- #
+// 通用工具
+// --------------------------------------------------------------------------- #
+
+function escapeHtml(value) {
+  if (value === null || value === undefined) return "";
+  return String(value)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+async function fetchJSON(url, options) {
+  const resp = await fetch(url, options || {});
+  const text = await resp.text();
+  let data = {};
+  try { data = text ? JSON.parse(text) : {}; } catch (e) { data = { error: text }; }
+  if (!resp.ok) {
+    const err = new Error(data.error || ("HTTP " + resp.status));
+    err.status = resp.status;
+    err.data = data;
+    throw err;
+  }
+  return data;
+}
+
+function fmtPct(value) {
+  if (value === null || value === undefined || value === "") return "-";
+  const n = Number(value);
+  if (!isFinite(n)) return "-";
+  return (n * 100).toFixed(2) + "%";
+}
+
+function fmtNum(value, digits) {
+  if (value === null || value === undefined || value === "") return "-";
+  const n = Number(value);
+  if (!isFinite(n)) return "-";
+  return n.toFixed(digits === undefined ? 2 : digits);
+}
+
+// --------------------------------------------------------------------------- #
+// 元信息与代码列表
+// --------------------------------------------------------------------------- #
+
+async function loadMeta() {
+  state.meta = await fetchJSON("/api/meta");
+  state.period = state.meta.period;
+  const periodSelect = document.getElementById("period");
+  periodSelect.innerHTML = "";
+  Object.entries(state.meta.periods).forEach(([key, label]) => {
+    const opt = document.createElement("option");
+    opt.value = key;
+    opt.textContent = key + " · " + label;
+    if (key === state.period) opt.selected = true;
+    periodSelect.appendChild(opt);
+  });
+  document.getElementById("strategy-name").textContent = state.meta.strategy || "-";
+  document.getElementById("pool-count").textContent = String((state.meta.pool || []).length);
+}
+
+async function loadCodes() {
+  const data = await fetchJSON("/api/codes?period=" + encodeURIComponent(state.period));
+  state.codes = data.codes || [];
+  const list = document.getElementById("code-list");
+  list.innerHTML = "";
+  state.codes.forEach((item) => {
+    const li = document.createElement("li");
+    if (state.currentCode === item.code) li.classList.add("active");
+    const codeSpan = document.createElement("span");
+    codeSpan.textContent = item.code;
+    const flag = document.createElement("span");
+    flag.className = item.has_data ? "has" : "no";
+    flag.textContent = item.has_data ? "有数据" : "无数据";
+    li.appendChild(codeSpan);
+    li.appendChild(flag);
+    li.addEventListener("click", () => selectCode(item.code));
+    list.appendChild(li);
+  });
+  if (!state.currentCode && state.codes.length) {
+    selectCode(state.codes[0].code);
+  }
+}
+
+function selectCode(code) {
+  state.currentCode = code;
+  document.querySelectorAll(".code-list li").forEach((li, i) => {
+    li.classList.toggle("active", state.codes[i] && state.codes[i].code === code);
+  });
+  loadChart();
+}
+
+// --------------------------------------------------------------------------- #
+// K 线图 SVG 绘制
+// --------------------------------------------------------------------------- #
+
+function dateToIndexMap(candles) {
+  const map = new Map();
+  candles.forEach((c, i) => map.set(c.date, i));
+  return map;
+}
+
+function xForDate(date, candles, map, plotLeft, plotWidth) {
+  const n = candles.length;
+  if (!n) return plotLeft + plotWidth / 2;
+  if (map.has(date)) return plotLeft + (map.get(date) + 0.5) * plotWidth / n;
+  let idx = n - 1;
+  for (let i = 0; i < n; i++) {
+    if (candles[i].date >= date) { idx = i; break; }
+  }
+  return plotLeft + (idx + 0.5) * plotWidth / n;
+}
+
+function renderChart(chart) {
+  const svg = document.getElementById("chart");
+  svg.innerHTML = "";
+  const candles = chart.candles || [];
+  document.getElementById("chart-title").textContent =
+    "K 线图 · " + (chart.code || "-") + "（周期 " + (chart.period || state.period) + "）";
+  document.getElementById("chart-state").textContent =
+    "趋势状态：" + (chart.trend_state || "-") + (chart.error ? "　错误：" + escapeHtml(chart.error) : "");
+
+  const notes = chart.divergence_notes || [];
+  document.getElementById("divergence-notes").textContent =
+    notes.length ? "背驰备注：" + notes.map(escapeHtml).join("；") : "背驰备注：-";
+
+  if (!candles.length) {
+    const empty = document.createElementNS("http://www.w3.org/2000/svg", "text");
+    empty.setAttribute("x", 500); empty.setAttribute("y", 280);
+    empty.setAttribute("text-anchor", "middle"); empty.setAttribute("fill", "#6b7280");
+    empty.textContent = "暂无行情记录";
+    svg.appendChild(empty);
+    return;
+  }
+
+  const NS = "http://www.w3.org/2000/svg";
+  const margin = { left: 70, right: 20, top: 24, bottom: 44 };
+  const plotW = 1000 - margin.left - margin.right;
+  const priceTop = margin.top;
+  const priceH = 380;
+  const volTop = priceTop + priceH + 12;
+  const volH = 52;
+
+  let minP = Infinity, maxP = -Infinity, maxVol = 0;
+  candles.forEach((c) => {
+    minP = Math.min(minP, c.low); maxP = Math.max(maxP, c.high);
+    maxVol = Math.max(maxVol, c.volume || 0);
+  });
+  const pad = (maxP - minP) * 0.08 || 1;
+  minP -= pad; maxP += pad;
+
+  const x = (i) => margin.left + (i + 0.5) * plotW / candles.length;
+  const y = (p) => priceTop + (maxP - p) * priceH / (maxP - minP);
+  const yVol = (v) => volTop + volH - (maxVol > 0 ? (v / maxVol) * volH : 0);
+
+  const map = dateToIndexMap(candles);
+
+  // 网格与价格刻度
+  for (let k = 0; k <= 4; k++) {
+    const p = minP + (maxP - minP) * k / 4;
+    const line = document.createElementNS(NS, "line");
+    line.setAttribute("x1", margin.left); line.setAttribute("x2", 1000 - margin.right);
+    line.setAttribute("y1", y(p)); line.setAttribute("y2", y(p));
+    line.setAttribute("stroke", "#eef0f3"); line.setAttribute("stroke-width", "1");
+    svg.appendChild(line);
+    const label = document.createElementNS(NS, "text");
+    label.setAttribute("x", margin.left - 8); label.setAttribute("y", y(p) + 4);
+    label.setAttribute("text-anchor", "end"); label.setAttribute("fill", "#6b7280");
+    label.setAttribute("font-size", "11");
+    label.textContent = fmtNum(p);
+    svg.appendChild(label);
+  }
+
+  // 中枢：半透明矩形（date_start ~ date_end × upper_edge ~ lower_edge）
+  (chart.pivots || []).forEach((pv) => {
+    const x1 = xForDate(pv.date_start, candles, map, margin.left, plotW);
+    const x2 = xForDate(pv.date_end, candles, map, margin.left, plotW);
+    const rect = document.createElementNS(NS, "rect");
+    rect.setAttribute("x", Math.min(x1, x2));
+    rect.setAttribute("y", y(pv.upper_edge));
+    rect.setAttribute("width", Math.max(2, Math.abs(x2 - x1)));
+    rect.setAttribute("height", Math.max(2, Math.abs(y(pv.lower_edge) - y(pv.upper_edge))));
+    rect.setAttribute("fill", "rgba(241, 196, 15, 0.18)");
+    rect.setAttribute("stroke", "#b8860b");
+    rect.setAttribute("stroke-width", "1");
+    const title = document.createElementNS(NS, "title");
+    title.textContent = "中枢 " + (pv.date_start || "") + " ~ " + (pv.date_end || "") +
+      " 上沿 " + fmtNum(pv.upper_edge) + " 下沿 " + fmtNum(pv.lower_edge);
+    rect.appendChild(title);
+    svg.appendChild(rect);
+  });
+
+  // 笔：起止日期 × 起止价格折线
+  (chart.strokes || []).forEach((st) => {
+    const x1 = xForDate(st.date_start, candles, map, margin.left, plotW);
+    const x2 = xForDate(st.date_end, candles, map, margin.left, plotW);
+    const line = document.createElementNS(NS, "line");
+    line.setAttribute("x1", x1); line.setAttribute("y1", y(st.start_price));
+    line.setAttribute("x2", x2); line.setAttribute("y2", y(st.end_price));
+    line.setAttribute("stroke", st.direction === "up" ? "#2980b9" : "#8e44ad");
+    line.setAttribute("stroke-width", "1.6");
+    const title = document.createElementNS(NS, "title");
+    title.textContent = "笔（" + (st.direction || "") + "）" + (st.date_start || "") +
+      " ~ " + (st.date_end || "");
+    line.appendChild(title);
+    svg.appendChild(line);
+  });
+
+  // 成交量柱
+  candles.forEach((c, i) => {
+    const bar = document.createElementNS(NS, "rect");
+    const up = c.close >= c.open;
+    bar.setAttribute("x", x(i) - plotW / candles.length / 4);
+    bar.setAttribute("y", yVol(c.volume || 0));
+    bar.setAttribute("width", plotW / candles.length / 2);
+    bar.setAttribute("height", volTop + volH - yVol(c.volume || 0));
+    bar.setAttribute("fill", up ? "rgba(217,48,37,0.45)" : "rgba(26,127,55,0.45)");
+    svg.appendChild(bar);
+  });
+
+  // K 线蜡烛：上涨红、下跌绿；影线 + 实体
+  const barSlot = plotW / candles.length;
+  candles.forEach((c, i) => {
+    const up = c.close >= c.open;
+    const color = up ? "#d93025" : "#1a7f37";
+    const wick = document.createElementNS(NS, "line");
+    wick.setAttribute("x1", x(i)); wick.setAttribute("x2", x(i));
+    wick.setAttribute("y1", y(c.high)); wick.setAttribute("y2", y(c.low));
+    wick.setAttribute("stroke", color); wick.setAttribute("stroke-width", "1");
+    svg.appendChild(wick);
+
+    const bodyTop = y(Math.max(c.open, c.close));
+    const bodyH = Math.max(1, Math.abs(y(c.open) - y(c.close)));
+    const body = document.createElementNS(NS, "rect");
+    body.setAttribute("x", x(i) - barSlot / 4);
+    body.setAttribute("y", bodyTop);
+    body.setAttribute("width", barSlot / 2);
+    body.setAttribute("height", bodyH);
+    body.setAttribute("fill", color);
+    const title = document.createElementNS(NS, "title");
+    title.textContent = c.date + " 开 " + fmtNum(c.open) + " 高 " + fmtNum(c.high) +
+      " 低 " + fmtNum(c.low) + " 收 " + fmtNum(c.close);
+    body.appendChild(title);
+    svg.appendChild(body);
+  });
+
+  // 买卖点标记：买点低点下方向上箭头；卖点高点上方向下箭头
+  (chart.signals || []).forEach((sg) => {
+    const xi = xForDate(sg.date, candles, map, margin.left, plotW);
+    const isBuy = sg.direction === "buy";
+    const color = isBuy ? "#d93025" : "#1a7f37";
+    const target = candles.find((c) => c.date === sg.date);
+    const basePrice = target ? (isBuy ? target.low : target.high) : sg.price;
+    const yi = y(basePrice) + (isBuy ? 14 : -14);
+    const arrow = document.createElementNS(NS, "polygon");
+    const size = 6;
+    if (isBuy) {
+      arrow.setAttribute("points",
+        `${xi},${yi - size} ${xi - size},${yi + size} ${xi + size},${yi + size}`);
+    } else {
+      arrow.setAttribute("points",
+        `${xi},${yi + size} ${xi - size},${yi - size} ${xi + size},${yi - size}`);
+    }
+    arrow.setAttribute("fill", color);
+    const title = document.createElementNS(NS, "title");
+    title.textContent = (sg.kind || "") + " " + (sg.direction || "") + " " + (sg.date || "") +
+      " 价格 " + fmtNum(sg.price) + " 强度 " + fmtNum(sg.strength) +
+      (sg.note ? " 说明：" + sg.note : "");
+    arrow.appendChild(title);
+    svg.appendChild(arrow);
+
+    const label = document.createElementNS(NS, "text");
+    label.setAttribute("x", xi);
+    label.setAttribute("y", isBuy ? yi + 22 : yi - 12);
+    label.setAttribute("text-anchor", "middle");
+    label.setAttribute("fill", color);
+    label.setAttribute("font-size", "10");
+    label.textContent = sg.kind || "";
+    svg.appendChild(label);
+  });
+
+  // X 轴日期标签（密集时间隔展示）
+  const step = Math.max(1, Math.floor(candles.length / 8));
+  candles.forEach((c, i) => {
+    if (i % step !== 0) return;
+    const label = document.createElementNS(NS, "text");
+    label.setAttribute("x", x(i)); label.setAttribute("y", volTop + volH + 20);
+    label.setAttribute("text-anchor", "middle"); label.setAttribute("fill", "#6b7280");
+    label.setAttribute("font-size", "10");
+    label.textContent = (c.date || "").slice(0, 10);
+    svg.appendChild(label);
+  });
+}
+
+async function loadChart() {
+  if (!state.currentCode) return;
+  const data = await fetchJSON(
+    "/api/chart?code=" + encodeURIComponent(state.currentCode) +
+    "&period=" + encodeURIComponent(state.period)
+  );
+  state.chart = data;
+  renderChart(data);
+  renderSignalTable(data.signals || []);
+}
+
+function renderSignalTable(signals) {
+  const tbody = document.querySelector("#signal-table tbody");
+  tbody.innerHTML = "";
+  signals.forEach((sg) => {
+    const tr = document.createElement("tr");
+    const dirClass = sg.direction === "buy" ? "tag-buy" : "tag-sell";
+    tr.innerHTML =
+      "<td>" + escapeHtml(sg.kind) + "</td>" +
+      "<td class='" + dirClass + "'>" + escapeHtml(sg.direction) + "</td>" +
+      "<td>" + escapeHtml(sg.date) + "</td>" +
+      "<td>" + fmtNum(sg.price) + "</td>" +
+      "<td>" + fmtNum(sg.strength) + "</td>" +
+      "<td class='note'>" + escapeHtml(sg.note || "") + "</td>";
+    tbody.appendChild(tr);
+  });
+}
+
+// --------------------------------------------------------------------------- #
+// 持仓簿
+// --------------------------------------------------------------------------- #
+
+async function loadPortfolio() {
+  const data = await fetchJSON("/api/portfolio");
+  state.portfolio = data.records || [];
+  const tbody = document.querySelector("#portfolio-table tbody");
+  tbody.innerHTML = "";
+  state.portfolio.forEach((r) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML =
+      "<td>" + escapeHtml(r.code) + "</td>" +
+      "<td>" + escapeHtml(r.name) + "</td>" +
+      "<td>" + escapeHtml(r.status) + "</td>" +
+      "<td>" + fmtNum(r.qty, 0) + "</td>" +
+      "<td>" + fmtNum(r.cost) + "</td>" +
+      "<td>" + escapeHtml(r.opened_dt || "-") + "</td>" +
+      "<td>" + escapeHtml(r.closed_dt || "-") + "</td>" +
+      "<td class='note'>" + escapeHtml(r.note || "") + "</td>";
+    tbody.appendChild(tr);
+  });
+}
+
+async function submitPortfolio(ev) {
+  ev.preventDefault();
+  const msg = document.getElementById("pf-msg");
+  const body = {
+    action: document.getElementById("pf-action").value,
+    code: document.getElementById("pf-code").value.trim(),
+    name: document.getElementById("pf-name").value.trim(),
+    qty: document.getElementById("pf-qty").value === "" ? null : Number(document.getElementById("pf-qty").value),
+    cost: document.getElementById("pf-cost").value === "" ? null : Number(document.getElementById("pf-cost").value),
+    date: document.getElementById("pf-date").value.trim(),
+    price: document.getElementById("pf-price").value === "" ? null : Number(document.getElementById("pf-price").value),
+  };
+  try {
+    const data = await fetchJSON("/api/portfolio", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    msg.textContent = "已保存";
+    msg.className = "form-msg ok";
+    await loadPortfolio();
+    await loadCodes();
+  } catch (err) {
+    msg.textContent = err.message;
+    msg.className = "form-msg err";
+  }
+}
+
+// --------------------------------------------------------------------------- #
+// 回测摘要与净值曲线
+// --------------------------------------------------------------------------- #
+
+async function loadBacktest() {
+  const data = await fetchJSON("/api/backtest");
+  state.backtest = data;
+  renderBacktestCards(data.stats || {});
+  renderEquityCurve(data.equity_curve || []);
+  renderTradeTable(data.trades || []);
+}
+
+function renderBacktestCards(stats) {
+  const cards = document.getElementById("backtest-cards");
+  cards.innerHTML = "";
+  const defs = [
+    { name: "成交笔数", key: "trade_count", fmt: (v) => fmtNum(v, 0) },
+    { name: "胜率", key: "win_rate", fmt: fmtPct },
+    { name: "盈亏因子", key: "profit_factor", fmt: (v) => fmtNum(v) },
+    { name: "最大回撤", key: "max_drawdown", fmt: fmtPct },
+    { name: "总收益", key: "total_return", fmt: fmtPct },
+    { name: "期末净值", key: "final_equity", fmt: (v) => fmtNum(v) },
+  ];
+  defs.forEach((d) => {
+    const card = document.createElement("div");
+    card.className = "card";
+    card.innerHTML =
+      "<div class='name'>" + escapeHtml(d.name) + "</div>" +
+      "<div class='value'>" + escapeHtml(d.fmt(stats[d.key])) + "</div>";
+    cards.appendChild(card);
+  });
+}
+
+function renderEquityCurve(curve) {
+  const svg = document.getElementById("equity-chart");
+  svg.innerHTML = "";
+  if (!curve.length) {
+    const empty = document.createElementNS("http://www.w3.org/2000/svg", "text");
+    empty.setAttribute("x", 500); empty.setAttribute("y", 90);
+    empty.setAttribute("text-anchor", "middle"); empty.setAttribute("fill", "#6b7280");
+    empty.textContent = "暂无净值曲线（可在后端运行回测后查看）";
+    svg.appendChild(empty);
+    return;
+  }
+  const NS = "http://www.w3.org/2000/svg";
+  const margin = { left: 70, right: 20, top: 16, bottom: 28 };
+  const plotW = 1000 - margin.left - margin.right;
+  const plotH = 180 - margin.top - margin.bottom;
+  let min = Infinity, max = -Infinity;
+  curve.forEach((r) => { min = Math.min(min, r.equity); max = Math.max(max, r.equity); });
+  const y = (v) => margin.top + (max - v) * plotH / (max - min || 1);
+  const x = (i) => margin.left + i * plotW / Math.max(1, curve.length - 1);
+
+  const points = curve.map((r, i) => `${x(i).toFixed(1)},${y(r.equity).toFixed(1)}`).join(" ");
+  const line = document.createElementNS(NS, "polyline");
+  line.setAttribute("points", points);
+  line.setAttribute("fill", "none");
+  line.setAttribute("stroke", "#0ea5e9");
+  line.setAttribute("stroke-width", "2");
+  svg.appendChild(line);
+
+  const step = Math.max(1, Math.floor(curve.length / 8));
+  curve.forEach((r, i) => {
+    if (i % step !== 0) return;
+    const label = document.createElementNS(NS, "text");
+    label.setAttribute("x", x(i)); label.setAttribute("y", 180 - 8);
+    label.setAttribute("text-anchor", "middle"); label.setAttribute("fill", "#6b7280");
+    label.setAttribute("font-size", "10");
+    label.textContent = (r.date || "").slice(0, 10);
+    svg.appendChild(label);
+  });
+}
+
+function renderTradeTable(trades) {
+  const tbody = document.querySelector("#trade-table tbody");
+  tbody.innerHTML = "";
+  trades.forEach((t) => {
+    const tr = document.createElement("tr");
+    const dirClass = t.side === "buy" ? "tag-buy" : "tag-sell";
+    tr.innerHTML =
+      "<td>" + escapeHtml(t.code) + "</td>" +
+      "<td class='" + dirClass + "'>" + escapeHtml(t.side) + "</td>" +
+      "<td>" + escapeHtml(t.dt) + "</td>" +
+      "<td>" + fmtNum(t.price) + "</td>" +
+      "<td>" + fmtNum(t.qty, 0) + "</td>" +
+      "<td>" + fmtPct(t.pct) + "</td>";
+    tbody.appendChild(tr);
+  });
+}
+
+// --------------------------------------------------------------------------- #
+// 事件绑定与启动
+// --------------------------------------------------------------------------- #
+
+document.getElementById("period").addEventListener("change", (ev) => {
+  state.period = ev.target.value;
+  loadChart();
+});
+document.getElementById("pf-submit").addEventListener("click", submitPortfolio);
+
+(async function init() {
+  await loadMeta();
+  await loadCodes();
+  await loadPortfolio();
+  await loadBacktest();
+})();
+</script>
+</body>
+</html>

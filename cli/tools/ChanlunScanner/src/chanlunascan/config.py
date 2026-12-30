@@ -92,6 +92,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "note": "定时任务（cron / Windows 计划任务）需用户明确确认后另行配置；"
         "CLI 本身不创建系统调度、不自动推送，也不接入下单通道。",
     },
+    # Web 管理后台为可选配置块；不进入 REQUIRED_KEYS 强制校验。
+    "web": {"host": "127.0.0.1", "port": 8765},
 }
 
 REQUIRED_KEYS = (

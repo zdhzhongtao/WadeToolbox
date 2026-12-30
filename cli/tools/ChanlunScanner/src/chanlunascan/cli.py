@@ -256,6 +256,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     backtest_parser.add_argument("--begin", help="回测起始日期 YYYY-MM-DD，覆盖配置 backtest.begin_date")
     backtest_parser.add_argument("--end", help="回测结束日期 YYYY-MM-DD，覆盖配置 backtest.end_date")
+
+    web_parser = subparsers.add_parser(
+        "web",
+        parents=[common],
+        help="启动本机离线 Web 管理后台（仅绑定 127.0.0.1，不接交易通道）",
+    )
+    web_parser.add_argument("--host", help="监听地址；缺省取配置 web.host")
+    web_parser.add_argument("--port", type=int, help="监听端口；缺省取配置 web.port")
     return parser
 
 
@@ -408,6 +416,20 @@ def main(argv: Optional[list[str]] = None) -> int:
 
         if args.command == "backtest":
             return _cmd_backtest(config, args)
+
+        if args.command == "web":
+            from chanlunascan.web.server import run_server
+
+            web_cfg = config.get("web", {}) or {}
+            host = args.host or web_cfg.get("host") or "127.0.0.1"
+            port = args.port if args.port is not None else web_cfg.get("port") or 8765
+            httpd = run_server(config, host=host, port=port)
+            print(
+                f"Web 管理后台已启动：http://{host}:{port}/ "
+                "（仅本机访问，离线查看策略结构；不连接交易账户，不产生委托）"
+            )
+            httpd.serve_forever()
+            return 0
 
         if args.command == "list-pool":
             pool = merge_pool(config)

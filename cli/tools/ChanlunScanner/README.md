@@ -43,6 +43,8 @@ chanlunascan list-pool
 | `report` | 基于最近缓存行情重新生成日报，不重新取数 |
 | `list-pool` | 列出合并配置代码与外部清单后的标的池 |
 | `ledger` | 查看跟踪台账：开放 / 已了结记录与汇总统计（历史统计不代表未来收益） |
+| `portfolio` | 查看与维护持仓 / 关注簿：`list`（默认）、`add-hold`、`add-watch`、`close`（本地记账，不接交易通道） |
+| `backtest` | 基于本地缓存行情运行离线模拟盘回测，输出回测 JSON 与 Markdown 摘要（不产生真实委托） |
 
 全局参数（可放在子命令前后；`--code` 仅在 `scan` / `report` / `list-pool` 下可用）：
 
@@ -57,6 +59,8 @@ chanlunascan list-pool
 
 `ledger` 子命令参数：`--status open|closed|all`（默认 `all`）、`--ledger-code <code>`（按代码过滤）。
 
+`portfolio` 子命令参数：`--code`、`--name`、`--qty`、`--cost`、`--date`、`--price`；`backtest` 子命令参数：`--begin`、`--end`、`--out-dir`。
+
 示例：
 
 ```bash
@@ -64,6 +68,8 @@ chanlunascan list-pool
 ./chanlunascan.sh report --out-dir ./reports --no-html
 ./chanlunascan.sh list-pool --code 600000.SH --code 000001.SZ
 ./chanlunascan.sh ledger --status open
+./chanlunascan.sh portfolio add-hold --code 600519.SH --name 茅台 --qty 100 --cost 1680.0 --date 2025-01-06
+./chanlunascan.sh backtest --begin 2025-01-06 --end 2025-12-31 --out-dir ./backtest-out
 ```
 
 ## 3. 目录结构
@@ -91,6 +97,14 @@ ChanlunScanner/
 │   ├── screening/
 │   │   ├── pool.py                 # 标的池合并去重
 │   │   └── scoring.py              # 信号评分、过滤、排序（纯函数）
+│   ├── strategy/
+│   │   ├── base.py                # Strategy 协议：select 收集候选 / rank 截断榜单
+│   │   └── default.py             # 默认策略包装 scoring；注册表与未知名回退
+│   ├── portfolio/
+│   │   └── book.py                # 持仓 / 关注簿 JSON 持久化（本地记账，不接交易通道）
+│   ├── backtest/
+│   │   ├── stats.py               # 胜率 / 盈亏因子 / 最大回撤 / 总收益纯函数统计
+│   │   └── engine.py              # Broker 模拟记账 + run_backtest 离线回测编排
 │   ├── tracking/
 │   │   └── ledger.py               # 候选信号台账：去重记录、了结、汇总
 │   ├── news/
@@ -99,6 +113,7 @@ ChanlunScanner/
 │   │   └── wind_export.py          # 新闻导出缓存读取 Provider
 │   ├── report/
 │   │   ├── report.py               # 日报数据结构 + Markdown 渲染
+│   │   ├── backtest_report.py      # 回测结果 Markdown 摘要
 │   │   └── html_report.py          # 单文件离线 HTML 报告
 │   ├── notify/
 │   │   └── push.py                 # 文件落盘；webhook 占位；无下单通道

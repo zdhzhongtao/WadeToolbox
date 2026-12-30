@@ -1,4 +1,4 @@
-"""命令行入口：``scan`` / ``report`` / ``list-pool`` / ``ledger``。
+"""命令行入口：``scan`` / ``report`` / ``list-pool`` / ``ledger`` / ``portfolio`` / ``backtest``。
 
 引擎模块在函数内延迟导入，便于在引擎尚未落盘时，流水线与测试独立运行。
 """
@@ -7,20 +7,25 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import json
 import sys
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from chanlunascan.backtest.engine import run_backtest
 from chanlunascan.config import load_config
 from chanlunascan.data.sample_provider import SampleProvider
 from chanlunascan.data.wind_export import WindExportProvider
 from chanlunascan.news.context import build_news_context
 from chanlunascan.news.wind_export import NewsWindExportProvider
 from chanlunascan.notify.push import push_report
+from chanlunascan.portfolio.book import PortfolioBook
+from chanlunascan.report.backtest_report import render_backtest_markdown
 from chanlunascan.report.html_report import render_html
 from chanlunascan.report.report import build_report, render_markdown
 from chanlunascan.screening.pool import merge_pool
 from chanlunascan.screening.scoring import collect_candidates, rank_candidates
+from chanlunascan.strategy import get_strategy
 from chanlunascan.tracking.ledger import SignalLedger
 
 
@@ -138,6 +143,14 @@ def run_scan(
     news_payload = {"factor_by_code": factor_map, "items": news_items}
     portfolio_cfg = config.get("portfolio", {}) or {}
     holding_codes = list(portfolio_cfg.get("holding_codes") or [])
+    book_file = portfolio_cfg.get("file")
+    if book_file:
+        book = PortfolioBook(book_file)
+        book_codes = book.holding_codes()
+        if portfolio_cfg.get("include_closed", False):
+            book_codes = book_codes + book.closed_codes()
+        # 兼容旧配置：持仓簿为空时回退 legacy holding_codes 字段。
+        holding_codes = book_codes or holding_codes
     report = build_report(
         top,
         watchlist,
@@ -220,6 +233,29 @@ def build_parser() -> argparse.ArgumentParser:
         help="按状态过滤：open / closed / all",
     )
     ledger_parser.add_argument("--ledger-code", help="按代码过滤台账记录")
+
+    portfolio_parser = subparsers.add_parser(
+        "portfolio", parents=[common], help="查看与维护持仓 / 关注簿（本地记账，不接交易通道）"
+    )
+    portfolio_parser.add_argument(
+        "action",
+        choices=("list", "add-hold", "add-watch", "close"),
+        nargs="?",
+        default="list",
+        help="簿操作；默认 list",
+    )
+    portfolio_parser.add_argument("--code", help="证券代码")
+    portfolio_parser.add_argument("--name", help="名称")
+    portfolio_parser.add_argument("--qty", type=float, help="持仓数量（add-hold）")
+    portfolio_parser.add_argument("--cost", type=float, help="持仓成本价（add-hold）")
+    portfolio_parser.add_argument("--date", help="日期（YYYY-MM-DD）；add-hold 为建仓日，close 为清仓日")
+    portfolio_parser.add_argument("--price", type=float, help="清仓价（close，可选）")
+
+    backtest_parser = subparsers.add_parser(
+        "backtest", parents=[common], help="基于本地缓存行情运行离线模拟盘回测（不产生真实委托）"
+    )
+    backtest_parser.add_argument("--begin", help="回测起始日期 YYYY-MM-DD，覆盖配置 backtest.begin_date")
+    backtest_parser.add_argument("--end", help="回测结束日期 YYYY-MM-DD，覆盖配置 backtest.end_date")
     return parser
 
 
@@ -239,6 +275,108 @@ def _cmd_ledger(config: dict[str, Any], args: argparse.Namespace) -> int:
         f"汇总：开放 {summary['open']}，已了结 {summary['closed']}，盈利 {summary['wins']}，"
         f"亏损 {summary['losses']}，平均 outcome {avg_text}（{summary['note']}）"
     )
+    return 0
+
+
+def _cmd_portfolio(config: dict[str, Any], args: argparse.Namespace) -> int:
+    pcfg = config.get("portfolio", {}) or {}
+    default_file = str(
+        Path(config["report"]["out_dir"]).expanduser().parent / "portfolio" / "portfolio.json"
+    )
+    book = PortfolioBook(pcfg.get("file") or default_file)
+    action = args.action
+
+    if action == "add-hold":
+        if not args.code or args.qty is None or args.cost is None:
+            print("add-hold 需要 --code --qty --cost（--name / --date 可选）", file=sys.stderr)
+            return 2
+        book.add_holding(args.code, args.name or args.code, args.qty, args.cost, args.date or "")
+        print(f"已登记持仓：{args.code} {args.name or ''}")
+        return 0
+
+    if action == "add-watch":
+        if not args.code:
+            print("add-watch 需要 --code（--name 可选）", file=sys.stderr)
+            return 2
+        book.add_watch(args.code, args.name or args.code)
+        print(f"已加入观察名单：{args.code} {args.name or ''}")
+        return 0
+
+    if action == "close":
+        if not args.code or not args.date:
+            print("close 需要 --code --date（--price 可选）", file=sys.stderr)
+            return 2
+        if not book.close(args.code, args.date, args.price):
+            print(f"未找到持仓记录：{args.code}", file=sys.stderr)
+            return 2
+        print(f"已标记清仓：{args.code}")
+        return 0
+
+    records = book.list_records()
+    for record in records:
+        qty = "-" if record.qty is None else record.qty
+        cost = "-" if record.cost is None else record.cost
+        print(
+            f"{record.code} | {record.name} | {record.status} | qty {qty} | cost {cost} | "
+            f"opened {record.opened_dt or '-'} | closed {record.closed_dt or '-'}"
+        )
+    print(
+        f"持仓 {len(book.holding_codes())}　观察 {len(book.watch_codes())}　"
+        f"已清仓 {len(book.closed_codes())}"
+    )
+    return 0
+
+
+def _cmd_backtest(config: dict[str, Any], args: argparse.Namespace) -> int:
+    period = str(config["period"])
+    backtest_cfg: dict[str, Any] = dict(config.get("backtest", {}) or {})
+    begin = args.begin or backtest_cfg.get("begin_date")
+    end = args.end or backtest_cfg.get("end_date")
+    backtest_cfg["begin_date"] = begin
+    backtest_cfg["end_date"] = end
+
+    out_dir = Path(args.out_dir or config["report"]["out_dir"]).expanduser()
+    data_cfg = config.get("data", {}) or {}
+    cache_dir = data_cfg.get("cache_dir") or str(
+        Path(config["report"]["out_dir"]).expanduser().parent / "cache"
+    )
+    provider = WindExportProvider(cache_dir)
+
+    pool = merge_pool(config)
+    records_by_code: dict[str, list[dict[str, Any]]] = {}
+    for code in pool:
+        records = provider.fetch_records(code, period, begin, end)
+        if records:
+            records_by_code[code] = records
+
+    strategy = get_strategy((config.get("strategy") or {}).get("name", "default"))
+    book_file = (config.get("portfolio") or {}).get("file")
+    book = PortfolioBook(book_file) if book_file else None
+
+    result = run_backtest(
+        records_by_code,
+        strategy,
+        config["screening"],
+        backtest_cfg,
+        book=book,
+        engine_params=config["engine"],
+    )
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    json_path = out_dir / "backtest.json"
+    md_path = out_dir / "backtest.md"
+    json_path.write_text(
+        json.dumps(result.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    md_path.write_text(render_backtest_markdown(result), encoding="utf-8")
+
+    stats = result.stats
+    print(
+        f"回测完成：区间 {begin} ~ {end}，已了结 {stats['trade_count']} 笔，"
+        f"期末净值 {stats['final_equity']:.2f}，最大回撤 {stats['max_drawdown'] * 100:.2f}%"
+    )
+    print(f"  输出：{json_path}")
+    print(f"  输出：{md_path}")
     return 0
 
 
@@ -264,6 +402,12 @@ def main(argv: Optional[list[str]] = None) -> int:
 
         if args.command == "ledger":
             return _cmd_ledger(config, args)
+
+        if args.command == "portfolio":
+            return _cmd_portfolio(config, args)
+
+        if args.command == "backtest":
+            return _cmd_backtest(config, args)
 
         if args.command == "list-pool":
             pool = merge_pool(config)

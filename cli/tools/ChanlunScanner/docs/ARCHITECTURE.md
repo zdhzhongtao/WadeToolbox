@@ -26,9 +26,20 @@
 │   ├── sample_provider.py 确定性合成序列（演示 / 测试）          │
 │   └── wind_export.py     Wind 导出缓存读取（不联网、不调 MCP） │
 ├──────────────────────────────────────────────────────────────┤
+│  策略层  strategy/                                             │
+│   ├── base.py    Strategy 协议：select 收集候选 / rank 截断榜单 │
+│   └── default.py 默认策略包装 scoring 口径；注册表与未知名回退   │
+├──────────────────────────────────────────────────────────────┤
+│  持仓 / 关注簿层  portfolio/book.py                           │
+│   holding / watchlist / closed 记录；JSON 原子写；损坏回退空簿 │
+├──────────────────────────────────────────────────────────────┤
 │  台账层  tracking/ledger.py                                    │
 │   候选去重写入 open；buy 被 sell 了结、sell 被 buy 了结；汇总统计 │
 │   仅复盘参考；不回写评分；不提供下单 / 平仓动作                 │
+├──────────────────────────────────────────────────────────────┤
+│  回测层  backtest/                                              │
+│   ├── stats.py  胜率 / 盈亏因子 / 最大回撤 / 总收益纯函数统计   │
+│   └── engine.py Broker 模拟记账 + run_backtest 离线回测编排    │
 ├──────────────────────────────────────────────────────────────┤
 │  报告层  report/                                               │
 │   ├── report.py      日报数据结构 + Markdown 渲染               │
@@ -85,6 +96,12 @@ config.load_config
 | `screening/pool.py` | 代码列表与外部清单合并、去重保序 | 空清单文件不报错，由 CLI 给出提示 |
 | `screening/scoring.py` | 类别权重 + 强度 + 趋势一致性 + 结构完整度评分；纯函数；新闻因子按权重叠加并裁剪 [0,1] | 未通过开关或强度下限返回 `None`；weight=0 时技术评分不变 |
 | `tracking/ledger.py` | 候选台账 JSON 读写；去重写入、买卖了结、outcome_pct 与汇总；损坏文件回退空台账 | 仅复盘参考；不提供下单 / 平仓；历史统计不代表未来收益 |
+| `strategy/base.py` | Strategy 协议：`select(results, screening, news_factors, news_weight)` 收集候选；`rank(candidates, max_results)` 截断榜单 | 策略只产出技术候选，不生成委托指令 |
+| `strategy/default.py` | `DefaultStrategy` 包装 `collect_candidates` / `rank_candidates`；`REGISTRY` 注册表与 `get_strategy`；未知名回退 default 并记录说明 | 未知名不抛致命错误；新增策略在注册表登记即可切换 |
+| `portfolio/book.py` | 持仓 / 关注簿 JSON 持久化：`PortfolioRecord` 数据类；`holding` / `watchlist` / `closed` 三态；原子写入；缺失 / 损坏回退空簿 | 清仓记录保留；`include_closed=False` 时 closed 不计入计算池；不接交易账户 |
+| `backtest/stats.py` | 纯函数绩效统计：成交笔数、胜率、平均盈亏、盈亏因子、最大回撤、总收益、期末净值 | 空序列安全默认值（计数 0，比率 / 均值为 `None`） |
+| `backtest/engine.py` | `slice_records` 截止日切片（无未来数据）；`Broker` 现金 / 持仓记账与佣金 / 印花税 / 滑点扣费；`run_backtest` 逐交易日编排与 `BacktestResult` | 离线模拟记账；不产生真实委托 / 成交 / 撤单；候选仅非持仓求买、持仓求卖 |
+| `report/backtest_report.py` | 回测结果 Markdown 摘要：绩效表、净值曲线要点、已了结交易、异常与风险提示 | 文案禁止目标价 / 买卖建议 / 收益承诺 |
 | `news/base.py` | NewsProvider 抽象接口：`fetch_news(code, begin_date, end_date)` | 标签由导出侧提供；接口不含模型调用 |
 | `news/context.py` | 标签因子映射（+1 / 0 / -1）与多条均值聚合，裁剪 [-1,1] | 无新闻或禁用时因子为 0；不做 NLP / LLM 打分 |
 | `news/wind_export.py` | 读取代理导出的新闻缓存 JSON | docstring 记录与 `mcp__wind_alice__get_financial_news` 映射；缓存不存密钥 |
@@ -119,6 +136,9 @@ config.load_config
 | 新新闻来源 | `news/base.py` 新增 Provider 实现 | 标签必须由外部导出给出；CLI 内不得新增文本模型打分 |
 | 新信号规则 / 权重 | `screening/scoring.py` | 调整评分构成、类别开关或权重配置；引擎信号结构保持契约不变 |
 | 台账留存与复盘扩展 | `tracking/ledger.py` | 可增加历史筛选、复盘导出；不得扩展为委托或仓位管理动作 |
+| 新策略 | `strategy/` 新增实现并登记 `REGISTRY` | 实现 `select` / `rank`；只产出候选，不生成委托指令 |
+| 持仓簿扩展 | `portfolio/book.py` | 可增加备注、分组等字段；不得扩展为自动调仓或下单动作 |
+| 回测口径扩展 | `backtest/engine.py` / `stats.py` | 可新增成交规则、基准收益对比；统计保持纯函数可测试；不接入真实交易 |
 | 新报告格式 | `report/` 新增渲染模块 | 输入为 `build_report` 产出的日报数据结构 |
 | 新推送渠道 | `notify/push.py` | 仅信息通知；不得扩展为交易委托通道 |
 | 多周期级别联立 | 引擎 + 配置段（后续扩展位，见 7.1 / 7.4） | 核心当前为单周期；跨周期信号对齐与共振裁决未在本期实现 |
@@ -140,17 +160,17 @@ config.load_config
 - 一级当前为日 K 单周期；每股裁决取最新有效信号，结合趋势状态判断：信号与趋势一致给出对应倾向，背离则降级 `watch`（见 `screening/scoring.py::resolve_verdicts`）。
 - 二级多周期联立需要：各周期独立出信号、信号按时间轴对齐、再按级别加权或判定共振；本期引擎只接收单一 `period`，未实现跨周期对齐与联立裁决。
 
-### 7.2 计算池构成（持仓簿 / 关注簿为规划位）
+### 7.2 计算池构成（持仓簿 / 关注簿已实现）
 
 | 来源 | 状态 | 是否纳入计算池 | 说明 |
 | --- | --- | --- | --- |
 | 基础流动池（内置 50 只，可换沪深 300 / 自定义清单） | 已实现 | 是 | 配置 `pool.codes` + `pool.external_list_file` |
-| 关注簿 watchlist（用户手动加入） | 规划位 | 是，持续纳入 | 手动加入的代码每个扫描周期都参与计算 |
-| 持仓簿 portfolio · `holding`（持仓中） | 部分实现 | 是 | 配置 `portfolio.holding_codes` 已落地：仅持仓代码进入卖点榜；建仓日期、成本价、数量、状态等完整持仓簿记录为规划位 |
-| 持仓簿 portfolio · `closed`（已清仓） | 规划位 | 默认否 | 清仓代码退出取数与计算，仅保留台账历史供复盘；是否纳入复盘由配置开关控制 |
+| 关注簿 watchlist（用户手动加入） | 已实现 | 是，持续纳入 | `portfolio/book.py` 的 `watchlist` 记录；手动加入的代码每个扫描周期都参与计算 |
+| 持仓簿 portfolio · `holding`（持仓中） | 已实现 | 是 | `PortfolioBook` 记录数量、成本、建仓日；仅持仓代码进入卖点榜；旧配置 `portfolio.holding_codes` 字段作为兼容回退 |
+| 持仓簿 portfolio · `closed`（已清仓） | 已实现 | 默认否 | 清仓记录保留在簿内供复盘；`portfolio.include_closed=False` 时不计入计算池，置 `true` 时才并入 |
 
-计算池目标口径：`基础池 ∪ 关注簿 ∪ 持仓中(holding)代码`，并按配置排除已清仓(closed)代码。
-现有 `tracking/ledger.py` 是**信号复盘台账**（记录候选信号及其了结结果），不等同于用户真实持仓簿；完整持仓簿需另行记录建仓日期、价格、数量（可选）、状态与平仓记录，且不提供下单、委托或自动调仓动作。
+计算池口径：`基础池 ∪ 关注簿 ∪ 持仓中(holding)代码`，并按配置排除已清仓(closed)代码。
+`tracking/ledger.py` 是**信号复盘台账**（记录候选信号及其了结结果），与 `portfolio/book.py` 的持仓 / 关注簿相互独立；两者都只做本地记账，不提供下单、委托或自动调仓动作。
 
 ### 7.3 定期全量刷新与休市口径（规划位，定时实体未创建）
 
@@ -169,7 +189,7 @@ config.load_config
 
 ### 7.5 管理页面（规划位）
 
-本期交付为 CLI + 离线 HTML 日报；持仓 / 关注的录入界面与持仓看板属于后续独立前端，基于日报 JSON 渲染。本期不含 Web 服务、窗体或在线托管。
+本期交付为 CLI + 离线 HTML 日报；持仓 / 关注的录入界面与持仓看板属于后续独立前端，基于日报 JSON 渲染。本期不含 Web 服务、窗体或在线托管。存储选型、代码与数据分离、Web 后台形态的候选方案见第 11 节。
 
 ## 8. 调度方案（仅文档说明，未创建任务）
 
@@ -191,51 +211,69 @@ CLI 读取它但不据此注册任何计划任务：
 - **Linux / macOS**：确认需求后，可在 crontab 中添加条目，定时执行 `chanlunascan.sh scan`。
 - 调度触发前应由用户确认扫描频率、标的池、推送通道与报告留存策略；工具本身不注册、不启用计划任务，也不自动推送。
 
-## 10. 策略抽象与模拟盘回测（规划位，代码未实现）
+## 10. 策略抽象、持仓簿与模拟盘回测（已实现）
 
-> 本节为目标设计口径；策略接口、回测引擎、成交记账与绩效统计本期均未落地，避免与现状混淆。
+> 本节对应代码模块：`strategy/`、`portfolio/`、`backtest/`。策略、持仓簿与回测均为本地离线实现，
+> 只产出技术候选与模拟记账，不连接交易账户，不产生真实委托、成交或撤单。
 
-### 10.1 策略抽象（规划位）
+### 10.1 策略层 `strategy/`
 
-将现有筛选规则封装为可替换的策略对象，目标接口：
+- `base.py`：`Strategy` 协议——`name: str`；`select(results, screening, news_factors=None, news_weight=0.0) -> list[Candidate]`；`rank(candidates, max_results) -> list[Candidate]`。候选类型复用 `screening.scoring.Candidate`。
+- `default.py`：`DefaultStrategy` 包装现有 `collect_candidates` 与 `rank_candidates`；模块级 `REGISTRY` 字典与 `get_strategy(name)`；策略名未注册时回退 `default` 并把说明追加到 `FALLBACK_NOTES`，不抛致命错误。
+- 策略只负责候选收集与排序，不生成委托指令；新增策略在 `REGISTRY` 登记后由配置 `strategy.name` 切换。
 
-- `filter(result: ChanlunResult) -> bool`：是否纳入候选（类别开关、强度阈值、结构完整度等）。
-- `score(result, signals) -> float`：技术评分构成与权重。
-- `verdict(candidates) -> dict[code, Verdict]`：每股方向裁决（偏多 / 偏空 / 观察）。
+### 10.2 持仓 / 关注簿 `portfolio/book.py`
 
-默认策略即当前 `screening/scoring.py` 的口径；后续可新增策略并在配置中切换。策略只产出技术候选，不生成委托指令。
+- `PortfolioRecord` 数据类：`code`、`name`、`status`（`holding` / `watchlist` / `closed`）、`qty`、`cost`、`opened_dt`、`closed_dt`、`note`。
+- `PortfolioBook(file_path)`：`load()` 在文件缺失或损坏时返回空簿；`save()` 写临时文件后 `os.replace` 原子覆盖；JSON 结构 `{"records": [...]}`。
+- 写入：`add_holding(code, name, qty, cost, opened_dt)`、`add_watch(code, name)`、`close(code, closed_dt, exit_price=None)`；查询：`list_records(status)`、`holding_codes()`、`watch_codes()`、`closed_codes()`。
+- 清仓记录保留在簿内；`include_closed=False` 时 `closed` 代码不计入计算池。
 
-### 10.2 模拟盘回测流程（规划位）
+### 10.3 回测 `backtest/`
+
+**数据流**
 
 ```
-历史行情缓存（离线，不联网）
-   │  按截止日切片：只保留 end_date 之前的 K 线
+本地缓存行情记录（离线，不联网）
+   │  slice_records：引擎调用前按 end_date 切片，date <= end_date，按日期升序
    ▼
-策略在切片上出信号（买点 / 卖点 / 观察）
+逐交易日：先结算上一信号日待成交委托（fill_rule）
+   │      当日切片（date <= 当日）跑分析器 → 策略 select / rank
    ▼
-模拟成交：按既定成交口径生成持仓与现金记账
+非持仓代码求买点候选；持仓代码求卖点候选；受现金 / 单票仓位 / 最大持仓数约束
    ▼
-交易记录 + 持仓变动 + 净值曲线
+Broker 记账（现金、持仓、佣金、印花税、滑点）；每日记录净值曲线
    ▼
-与切片之后的真实行情对照，统计胜率、盈亏比、最大回撤等
+stats.compute_stats 汇总成交笔数、胜率、盈亏因子、最大回撤、总收益、期末净值
 ```
 
-### 10.3 待确认的成交与资金口径（实现前需用户拍板）
+**默认参数与成交口径**（配置段 `backtest`）
 
-| 项目 | 待定口径 |
-| --- | --- |
-| 成交价 | 信号当日收盘价 / 次日开盘价 / 次日均价 |
-| 手续费 | 佣金费率、印花税、过户费 |
-| 滑点 | 固定点数 / 比例滑点 |
-| 初始资金与仓位 | 初始资金、单票仓位上限、是否允许分批 |
-| 持仓规则 | 持仓数量、成本记录、止损 / 止盈是否纳入策略 |
-| 对照基准 | 同期指数 / 等权基准收益 |
+| 项目 | 默认值 | 口径 |
+| --- | --- | --- |
+| `initial_cash` | `1000000.0` | 初始现金（元） |
+| `commission_rate` | `0.0003` | 佣金费率，买卖双边收取 |
+| `stamp_tax_rate` | `0.0005` | 印花税，仅卖出收取 |
+| `slippage_rate` | `0.001` | 比例滑点：买入成交价上浮、卖出成交价下浮 |
+| `max_position_per_stock` | `0.2` | 单票仓位占初始资金上限 |
+| `max_holdings` | `10` | 最大同时持仓数量 |
+| `fill_rule` | `next_open` | `next_open` 信号次日开盘成交；`next_close` 次日收盘成交 |
+| `benchmark_code` | `null` | 对照基准代码（预留，本期不计算基准收益） |
+| `starting_holding` | `[]` | 回测起始持仓种子（`code` / `qty` / `cost` / `opened_dt`） |
+
+**引擎约束**
+
+- 交易日取全部代码记录日期的并集，升序排列；当日只使用 `date <= 当日` 的记录，严禁引入未来数据。
+- 买入候选来自非持仓代码；卖出候选来自持仓代码；委托在信号次日按 `fill_rule` 成交。
+- `analyzer` 可注入调用；默认延迟导入缠论引擎，bars 经 `from_records` 装载。
+- `BacktestResult` 含 `trades`、`equity_curve`、`stats`、`config` 摘要与 `errors` 列表。
 
 ### 10.4 回测边界
 
 - 回测基于历史缓存与既定规则，属样本内历史验证，**不代表未来收益或胜率**。
 - 模拟盘仅在本地记账，不连接真实证券账户，不产生真实委托、成交或撤单。
-- 停牌、涨跌停、流动性不足等情形下的可成交性，回测需显式建模；未建模前成交结果偏乐观。
+- 停牌、涨跌停、流动性不足等情形下的可成交性本期未建模；未建模前成交结果偏乐观。
+- 佣金、印花税、滑点为默认假设，可在 `backtest` 配置调整；过户费、分红除权等未单独建模。
 
 ## 9. 退出码约定
 
@@ -244,3 +282,52 @@ CLI 读取它但不据此注册任何计划任务：
 | `0` | 流水线完成（单只异常已记入报告异常区） |
 | `2` | 使用 / 配置错误：配置文件缺失、配置校验失败、标的池为空 |
 | `1` | 兜底致命运行错误 |
+
+## 11. 存储与部署架构（候选方案，待拍板；本期代码未落地）
+
+本节回答"数据是否入库、能否本机嵌入式、拉代码即可运行、是否需要 Web 后台、代码与数据如何分仓"。当前实现与候选方案分开陈述，避免把规划位误读为已交付。
+
+### 11.1 现状（本期已实现）
+
+- 运行期数据全部为本地文件，仅依赖 Python 标准库，无数据库服务进程：
+  - 行情缓存：`data/cache.py::CacheStore`，每只标的一个 JSON，schema `{code, period, source, bars}`，按日期增量合并去重。
+  - 持仓 / 关注簿：`portfolio/book.py::PortfolioBook`，单个 JSON，原子写（临时文件 + `os.replace`）。
+  - 信号台账：`tracking/ledger.py`，本地 JSON 记录候选信号与事后了结。
+- 行情历史与运行期数据位于 `.scratch/` 或本机数据目录，已被 `.gitignore` 排除，不进入代码提交。
+- 首次运行只需要 Python 运行环境；默认配置内置，数据目录在写入时按需创建。
+
+### 11.2 嵌入式数据库候选：SQLite（推荐方向，未落地）
+
+- 选型理由：标准库 `sqlite3` 自带、嵌入式单文件、无需安装或启动数据库服务、零第三方依赖，最契合"本机运行、拉代码即用、可整体备份迁移"的目标。
+- 拟入库的表（候选 schema，本轮未建表）：
+  - `bars`：行情 K 线（code、period、date、OHLC、volume、amount、turnover、avg_price、source），按 `(code, period, date)` 唯一。
+  - `portfolio_records`：持仓 / 关注 / 已清仓记录与状态。
+  - `ledger_records`：信号台账与了结结果。
+  - `backtest_trades`、`backtest_equity`：回测成交流水与每日净值。
+- 迁移路径：保留 JSON 作为导入 / 导出格式；先在存储层抽象读写接口，再把 CacheStore / PortfolioBook / Ledger 的底层从 JSON 切换到 SQLite，上层 CLI、策略、回测与报告接口不变。本轮未做该重构，以避免与当前 JSON 实现并行冲突。
+- 备选：若后续需要多人协作或并发写入，再评估独立数据库；本机单机场景 SQLite 已足够。
+
+### 11.3 代码仓与数据分离（推荐）
+
+| 类别 | 是否进 git | 内容 |
+| --- | --- | --- |
+| 源码、schema、测试、默认配置、文档 | 是 | `src/`、`tests/`、`config/default_config.json`、`docs/` |
+| 行情历史缓存、SQLite 数据文件、持仓簿、台账、回测产物 | 否 | 体积大、更新频繁，且持仓记录属个人信息；放本机数据目录并 gitignore |
+| 跨机器迁移 | 备份机制 | 单个 `.db` 文件或 JSON 导出整体拷贝；如需多机同步，可另设私有数据仓，与代码仓分开 |
+
+- 接口不再提供的历史数据：取数成功即落本地库 / 缓存，后续计算离线复用，不依赖每次实时联网（与第 2.1 节"缓存优先"口径一致）。
+
+### 11.4 Web 管理后台（规划位，本期未实现）
+
+- 分层：存储层（JSON / 候选 SQLite）→ 策略、扫描、回测内核 → CLI 与 Web 两条入口；内核不依赖具体入口。
+- 后台拟覆盖：持仓 / 关注 / 节假日表单维护、持仓与关注看板、当日信号列表、回测结果与净值曲线查看。
+- 边界：仅本机访问、不部署公网、不接交易通道、不下单；极简版可用标准库 `http.server` 承载，若接受第三方依赖再引入轻量 Web 框架。
+- 本期交付为 CLI + 离线 HTML 日报；Web 服务属后续独立工作项。
+
+### 11.5 待用户拍板的架构项
+
+1. 存储是否采用 SQLite 嵌入式单文件；或维持 JSON 文件。
+2. 运行期数据文件是否允许进入代码仓（默认不建议：行情历史与持仓信息不入库）。
+3. Web 后台形态：标准库极简本机版，还是允许引入轻量 Web 框架；访问范围是否仅限本机。
+4. 回测基准指数对照（`benchmark_code` 预留字段，本期未计算）。
+5. 标的池扩展：当前连接器取不到成分清单；如需沪深 300 / 全 A，需用户提供代码清单文件。

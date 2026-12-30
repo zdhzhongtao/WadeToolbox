@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import atexit
 import datetime as dt
 import json
 from dataclasses import asdict
@@ -23,17 +24,30 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import parse_qs, urlparse
 
+from chanlunascan.backtest.compare import compare_table, run_compare
 from chanlunascan.backtest.engine import run_backtest
 from chanlunascan.portfolio.book import PortfolioBook
+from chanlunascan.report.archive import archive_report, list_reports, load_report
 from chanlunascan.report.backtest_report import render_backtest_markdown
 from chanlunascan.screening.pool import merge_pool
 from chanlunascan.strategy import get_strategy
+from chanlunascan.strategy.profiles import get_active_profile_id, list_profiles
+from chanlunascan.web.auth import SessionStore, ensure_auth, verify_password
+from chanlunascan.web.config_store import (
+    get_public_config,
+    save_user_config,
+    update_config,
+)
+from chanlunascan.web.export_data import build_export, records_to_csv
+from chanlunascan.web.scheduler import ReportScheduler
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 # 静态资源白名单：除 index.html 外一律拒绝，避免目录穿越读取其它文件。
 STATIC_WHITELIST = {"index.html"}
 
 PERIOD_LABELS = {"10": "日K", "11": "周K", "12": "月K"}
+
+COOKIE_NAME = "cs_session"
 
 _SCREENING_KEYS = (
     "min_strength",
@@ -196,16 +210,52 @@ def _run_and_save_backtest(config: dict[str, Any]) -> dict[str, Any]:
     return result.to_dict()
 
 
+def _compare_cache_path(config: dict[str, Any]) -> Path:
+    out_dir = Path(config["report"]["out_dir"]).expanduser()
+    return out_dir / "compare.json"
+
+
+def _load_compare_cache(cache_path: Path) -> Optional[list[dict[str, Any]]]:
+    if not cache_path.exists():
+        return None
+    try:
+        data = json.loads(cache_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError, UnicodeDecodeError):
+        return None
+    return data if isinstance(data, list) else None
+
+
+def _save_compare_cache(cache_path: Path, results: list[dict[str, Any]]) -> None:
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    cache_path.write_text(
+        json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
 # --------------------------------------------------------------------------- #
 # HTTP Handler
 # --------------------------------------------------------------------------- #
 
 
-def build_handler(config: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
-    """依据配置构造请求处理类；配置通过闭包绑定，便于测试注入临时目录。"""
+def build_handler(
+    config: dict[str, Any],
+    config_path: Optional[str] = None,
+    sessions: Optional[SessionStore] = None,
+    scheduler: Optional[ReportScheduler] = None,
+) -> type[BaseHTTPRequestHandler]:
+    """依据配置构造请求处理类；配置通过闭包绑定，便于测试注入临时目录。
+
+    :param config: 运行期配置字典。
+    :param config_path: 用户配置文件路径；非空时配置更新后写回该文件。
+    :param sessions: 进程内会话表；缺省新建。
+    :param scheduler: 已构造并启动的调度器；服务关闭时一并停止。
+    """
 
     class WebHandler(BaseHTTPRequestHandler):
         handler_config = config
+        handler_config_path = config_path
+        handler_sessions = sessions if sessions is not None else SessionStore()
+        handler_scheduler = scheduler
 
         # 静默默认访问日志，避免后台启动时刷控制台。
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
@@ -215,11 +265,27 @@ def build_handler(config: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
         # 响应辅助
         # ------------------------------------------------------------------ #
 
-        def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+        def _send_json(
+            self,
+            status: int,
+            payload: dict[str, Any],
+            set_cookie: Optional[str] = None,
+            clear_cookie: bool = False,
+        ) -> None:
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
+            if set_cookie:
+                self.send_header(
+                    "Set-Cookie",
+                    f"{COOKIE_NAME}={set_cookie}; Path=/; HttpOnly",
+                )
+            if clear_cookie:
+                self.send_header(
+                    "Set-Cookie",
+                    f"{COOKIE_NAME}=; Path=/; HttpOnly; Max-Age=0",
+                )
             self.end_headers()
             self.wfile.write(body)
 
@@ -239,6 +305,62 @@ def build_handler(config: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
             self.end_headers()
             self.wfile.write(body)
 
+        def _read_body(self) -> Optional[dict[str, Any]]:
+            length = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(length) if length else b""
+            try:
+                body = json.loads(raw.decode("utf-8")) if raw else {}
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                self._send_json(400, {"ok": False, "error": "请求体不是合法 JSON"})
+                return None
+            if not isinstance(body, dict):
+                self._send_json(400, {"ok": False, "error": "请求体必须为 JSON 对象"})
+                return None
+            return body
+
+        # ------------------------------------------------------------------ #
+        # 认证辅助
+        # ------------------------------------------------------------------ #
+
+        def _session_id(self) -> Optional[str]:
+            cookie_header = self.headers.get("Cookie") or ""
+            for piece in cookie_header.split(";"):
+                piece = piece.strip()
+                if not piece:
+                    continue
+                name, _, value = piece.partition("=")
+                if name.strip() == COOKIE_NAME:
+                    return value.strip() or None
+            return None
+
+        def _current_user(self) -> Optional[str]:
+            sid = self._session_id()
+            if not sid:
+                return None
+            return self.handler_sessions.get(sid)
+
+        def _is_public_route(self, route: str, method: str) -> bool:
+            if method == "GET" and route in ("/", "/static/index.html"):
+                return True
+            if route in ("/api/login", "/api/me"):
+                return True
+            return False
+
+        def _require_auth(self, route: str, method: str) -> bool:
+            if self._is_public_route(route, method):
+                return True
+            if self._current_user() is not None:
+                return True
+            self._send_json(401, {"ok": False, "error": "unauthorized"})
+            return False
+
+        def _set_session_cookie(self, sid: str) -> None:
+            # 由 :meth:`_send_json` 在响应头阶段统一写出；保留方法供可读性。
+            return
+
+        def _clear_session_cookie(self) -> None:
+            return
+
         # ------------------------------------------------------------------ #
         # GET 路由
         # ------------------------------------------------------------------ #
@@ -247,6 +369,9 @@ def build_handler(config: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
             parsed = urlparse(self.path)
             route = parsed.path
             query = parse_qs(parsed.query)
+
+            if not self._require_auth(route, "GET"):
+                return
 
             if route == "/" or route == "/static/index.html":
                 self._send_static("index.html")
@@ -270,6 +395,30 @@ def build_handler(config: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
             if route == "/api/portfolio":
                 self._handle_portfolio_get()
                 return
+            if route == "/api/me":
+                self._handle_me()
+                return
+            if route == "/api/config":
+                self._handle_config_get()
+                return
+            if route == "/api/profiles":
+                self._handle_profiles()
+                return
+            if route == "/api/compare":
+                profile = query.get("profile", [None])[0]
+                run_flag = query.get("run", ["0"])[0] == "1"
+                self._handle_compare(profile, run_flag)
+                return
+            if route == "/api/reports":
+                date = query.get("date", [None])[0]
+                self._handle_reports(date)
+                return
+            if route == "/api/export":
+                code = query.get("code", [""])[0]
+                period = query.get("period", [None])[0]
+                fmt = query.get("format", ["json"])[0]
+                self._handle_export(code, period, fmt)
+                return
 
             self._send_json(404, {"ok": False, "error": f"未知路径：{route}"})
 
@@ -279,24 +428,66 @@ def build_handler(config: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
 
         def do_POST(self) -> None:
             parsed = urlparse(self.path)
-            if parsed.path != "/api/portfolio":
-                self._send_json(404, {"ok": False, "error": f"未知路径：{parsed.path}"})
+            route = parsed.path
+
+            if not self._require_auth(route, "POST"):
                 return
 
-            length = int(self.headers.get("Content-Length") or 0)
-            raw = self.rfile.read(length) if length else b""
-            try:
-                body = json.loads(raw.decode("utf-8")) if raw else {}
-            except (json.JSONDecodeError, UnicodeDecodeError):
-                self._send_json(400, {"ok": False, "error": "请求体不是合法 JSON"})
+            if route == "/api/login":
+                body = self._read_body()
+                if body is not None:
+                    self._handle_login(body)
                 return
-            if not isinstance(body, dict):
-                self._send_json(400, {"ok": False, "error": "请求体必须为 JSON 对象"})
+            if route == "/api/logout":
+                self._handle_logout()
                 return
-            self._handle_portfolio_post(body)
+            if route == "/api/config":
+                body = self._read_body()
+                if body is not None:
+                    self._handle_config_post(body)
+                return
+            if route == "/api/portfolio":
+                body = self._read_body()
+                if body is not None:
+                    self._handle_portfolio_post(body)
+                return
+
+            self._send_json(404, {"ok": False, "error": f"未知路径：{route}"})
 
         # ------------------------------------------------------------------ #
-        # API 处理
+        # API 处理：认证
+        # ------------------------------------------------------------------ #
+
+        def _handle_login(self, body: dict[str, Any]) -> None:
+            cfg = self.handler_config
+            web_cfg = cfg.get("web", {}) or {}
+            expected_user = str(web_cfg.get("admin_user") or "admin")
+            stored = web_cfg.get("auth") or {}
+            user = str(body.get("user") or "")
+            password = str(body.get("password") or "")
+
+            if user != expected_user or not verify_password(password, stored):
+                self._send_json(401, {"ok": False, "error": "用户名或密码错误"})
+                return
+
+            sid = self.handler_sessions.create(user)
+            self._send_json(200, {"ok": True, "user": user}, set_cookie=sid)
+
+        def _handle_logout(self) -> None:
+            sid = self._session_id()
+            if sid:
+                self.handler_sessions.destroy(sid)
+            self._send_json(200, {"ok": True}, clear_cookie=True)
+
+        def _handle_me(self) -> None:
+            user = self._current_user()
+            self._send_json(
+                200,
+                {"authenticated": user is not None, "user": user},
+            )
+
+        # ------------------------------------------------------------------ #
+        # API 处理：元信息 / 代码 / 图表 / 持仓 / 回测（既有行为保留）
         # ------------------------------------------------------------------ #
 
         def _handle_meta(self) -> None:
@@ -390,6 +581,134 @@ def build_handler(config: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
             records = [_record_to_dict(record) for record in book.list_records()]
             self._send_json(200, {"ok": True, "records": records})
 
+        # ------------------------------------------------------------------ #
+        # API 处理：配置管理
+        # ------------------------------------------------------------------ #
+
+        def _handle_config_get(self) -> None:
+            self._send_json(200, {"ok": True, "config": get_public_config(self.handler_config)})
+
+        def _handle_config_post(self, body: dict[str, Any]) -> None:
+            cfg = self.handler_config
+            try:
+                update_config(cfg, body)
+            except ValueError as exc:
+                self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+            if self.handler_config_path:
+                save_user_config(cfg, self.handler_config_path)
+            self._send_json(
+                200,
+                {"ok": True, "config": get_public_config(cfg)},
+            )
+
+        # ------------------------------------------------------------------ #
+        # API 处理：多策略对比
+        # ------------------------------------------------------------------ #
+
+        def _handle_profiles(self) -> None:
+            cfg = self.handler_config
+            self._send_json(
+                200,
+                {
+                    "active": get_active_profile_id(cfg),
+                    "profiles": list_profiles(cfg),
+                },
+            )
+
+        def _handle_compare(self, profile: Optional[str], run: bool) -> None:
+            cfg = self.handler_config
+            cache_path = _compare_cache_path(cfg)
+
+            results: Optional[list[dict[str, Any]]] = None
+            if not run:
+                results = _load_compare_cache(cache_path)
+
+            if results is None:
+                period = str(cfg["period"])
+                bt_cfg = cfg.get("backtest", {}) or {}
+                begin = bt_cfg.get("begin_date")
+                end = bt_cfg.get("end_date")
+                provider = _provider(cfg)
+                records_by_code: dict[str, list[dict[str, Any]]] = {}
+                for code in merge_pool(cfg):
+                    try:
+                        records = provider.fetch_records(code, period, begin, end)
+                    except Exception:
+                        records = []
+                    if records:
+                        records_by_code[code] = records
+
+                book = _portfolio_book(cfg)
+                try:
+                    results = run_compare(records_by_code, cfg, book=book)
+                    _save_compare_cache(cache_path, results)
+                except Exception as exc:  # 顶层异常兜底；单项异常已由 compare 模块记 errors
+                    self._send_json(
+                        200,
+                        {"table": [], "results": [], "errors": [{"error": f"{type(exc).__name__}: {exc}"}]},
+                    )
+                    return
+            else:
+                # 缓存结果也应在内存中对齐；不重复落盘。
+                pass
+
+            filtered = results
+            if profile:
+                filtered = [item for item in results if item.get("profile_id") == profile]
+
+            self._send_json(
+                200,
+                {"table": compare_table(filtered), "results": filtered},
+            )
+
+        # ------------------------------------------------------------------ #
+        # API 处理：报表历史
+        # ------------------------------------------------------------------ #
+
+        def _handle_reports(self, date: Optional[str]) -> None:
+            cfg = self.handler_config
+            out_dir = cfg["report"]["out_dir"]
+            if date:
+                report = load_report(out_dir, date)
+                self._send_json(200, {"report": report})
+                return
+            self._send_json(200, {"reports": list_reports(out_dir)})
+
+        # ------------------------------------------------------------------ #
+        # API 处理：原始数据导出
+        # ------------------------------------------------------------------ #
+
+        def _handle_export(self, code: str, period: Optional[str], fmt: str) -> None:
+            cfg = self.handler_config
+            period = str(period or cfg.get("period", "10"))
+            bt_cfg = cfg.get("backtest", {}) or {}
+            begin = bt_cfg.get("begin_date")
+            end = bt_cfg.get("end_date")
+            provider = _provider(cfg)
+            try:
+                records = provider.fetch_records(code, period, begin, end)
+            except Exception:
+                records = []
+
+            fmt = (fmt or "json").lower()
+            if fmt == "csv":
+                csv_text = records_to_csv(records)
+                body = csv_text.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/csv; charset=utf-8")
+                self.send_header(
+                    "Content-Disposition",
+                    f'attachment; filename="{code or "export"}.csv"',
+                )
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            payload = build_export(records, code, period)
+            self._send_json(200, payload)
+
     return WebHandler
 
 
@@ -398,18 +717,70 @@ def build_handler(config: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
 # --------------------------------------------------------------------------- #
 
 
+def _make_run_scan_callable(config: dict[str, Any]) -> Any:
+    """构造调度器回调：调用 CLI ``run_scan``，成功产物归档到报告历史目录。"""
+    from chanlunascan.cli import run_scan
+
+    out_dir = Path(config["report"]["out_dir"]).expanduser()
+
+    def _callback(runtime_config: dict[str, Any]) -> None:
+        try:
+            output = run_scan(runtime_config)
+            archive_report(output, out_dir)
+        except Exception:
+            # 调度器既有容错口径：异常吞入，不使后台线程退出。
+            return
+
+    return _callback
+
+
 def run_server(
     config: dict[str, Any],
     host: Optional[str] = None,
     port: Optional[int] = None,
+    config_path: Optional[str] = None,
+    start_scheduler: bool = False,
 ) -> HTTPServer:
     """绑定监听地址并返回 ``HTTPServer`` 实例；调用方再调用 ``serve_forever`` 阻塞运行。
 
     默认仅绑定 ``127.0.0.1``，不开放公网访问；端口缺省取配置 ``web.port``。
+
+    :param config_path: 用户配置文件路径；非空时 ``/api/config`` 更新后写回。
+    :param start_scheduler: 为 ``True`` 且 ``schedule.enabled`` 为真时，随服务启动后台
+        扫描调度线程；服务关闭时一并停止。
     """
     web_cfg = config.get("web", {}) or {}
     resolved_host = host or web_cfg.get("host") or "127.0.0.1"
     resolved_port = int(port if port is not None else web_cfg.get("port") or 8765)
-    handler = build_handler(config)
+
+    sessions = SessionStore()
+    scheduler: Optional[ReportScheduler] = None
+
+    schedule_cfg = config.get("schedule") or {}
+    if start_scheduler and bool(schedule_cfg.get("enabled", False)):
+        out_dir = Path(config["report"]["out_dir"]).expanduser()
+        state_file = out_dir / "scheduler_state.json"
+        scheduler = ReportScheduler(
+            config,
+            _make_run_scan_callable(config),
+            state_file=state_file,
+        )
+        scheduler.start()
+
+    handler = build_handler(config, config_path=config_path, sessions=sessions, scheduler=scheduler)
     httpd = HTTPServer((resolved_host, resolved_port), handler)
+
+    if scheduler is not None:
+        def _stop_scheduler() -> None:
+            scheduler.stop(timeout=5.0)
+
+        atexit.register(_stop_scheduler)
+        original_close = httpd.server_close
+
+        def _server_close() -> None:
+            scheduler.stop(timeout=5.0)
+            original_close()
+
+        httpd.server_close = _server_close  # type: ignore[method-assign]
+
     return httpd

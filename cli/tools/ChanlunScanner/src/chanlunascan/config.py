@@ -57,7 +57,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "notify": {"mode": "file", "webhook_url": None},
     "data": {"cache_dir": "%LOCALAPPDATA%/ChanlunScanner/cache", "provider": "wind_export"},
     "tracking": {"enabled": True, "ledger_file": "%LOCALAPPDATA%/ChanlunScanner/ledger/signals.json"},
-    "strategy": {"name": "default"},
+    "strategy": {"name": "default", "active": "default", "profiles": []},
     "portfolio": {
         "file": "%APPDATA%/ChanlunScanner/portfolio/portfolio.json",
         "holding_codes": [],
@@ -89,11 +89,16 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "market_close_time": "15:00",
         "data_ready_time": "15:30",
         "report_time": "16:00",
-        "note": "定时任务（cron / Windows 计划任务）需用户明确确认后另行配置；"
-        "CLI 本身不创建系统调度、不自动推送，也不接入下单通道。",
+        "note": "进程内后台线程按交易日与 report_time 触发本地扫描落盘；不注册系统 cron / 计划任务，"
+        "不自动推送，不接入下单通道。",
     },
     # Web 管理后台为可选配置块；不进入 REQUIRED_KEYS 强制校验。
-    "web": {"host": "127.0.0.1", "port": 8765},
+    "web": {
+        "host": "127.0.0.1",
+        "port": 8765,
+        "admin_user": "admin",
+        "auth": None,
+    },
 }
 
 REQUIRED_KEYS = (

@@ -43,10 +43,11 @@
   }
   .row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
   label { color: var(--muted); }
-  select, input[type="text"], input[type="number"] {
+  select, input[type="text"], input[type="number"], input[type="password"], textarea {
     border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font-size: 13px;
     background: #fff; color: var(--text); width: 100%;
   }
+  textarea { resize: vertical; min-height: 64px; }
   .field { margin-bottom: 8px; }
   .field label { display: block; margin-bottom: 4px; }
   button {
@@ -54,7 +55,7 @@
     padding: 7px 12px; font-size: 13px; cursor: pointer;
   }
   button.secondary { background: #6b7280; }
-  code-list, .code-list { list-style: none; margin: 8px 0 0; padding: 0; max-height: 220px; overflow-y: auto; }
+  .code-list { list-style: none; margin: 8px 0 0; padding: 0; max-height: 220px; overflow-y: auto; }
   .code-list li {
     padding: 6px 8px; border-radius: 6px; cursor: pointer; display: flex; justify-content: space-between;
   }
@@ -65,6 +66,9 @@
   table { border-collapse: collapse; width: 100%; font-size: 12px; }
   th, td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; }
   th { color: var(--muted); font-weight: 600; }
+  tr.profile-row { cursor: pointer; }
+  tr.profile-row:hover { background: #eef2f7; }
+  tr.profile-row.active { background: #e0f2fe; }
   .cards { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
   .card { border: 1px solid var(--line); border-radius: 8px; padding: 10px; background: #fafbfc; }
   .card .name { color: var(--muted); margin-bottom: 6px; }
@@ -77,10 +81,35 @@
   .form-msg { margin-top: 6px; }
   .form-msg.ok { color: var(--sell); }
   .form-msg.err { color: var(--buy); }
+
+  /* 登录视图 */
+  #login-view { display: flex; justify-content: center; padding: 48px 16px; }
+  #login-card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 24px; width: 320px;
+  }
+  #login-card h2 { margin: 0 0 16px; font-size: 15px; }
+
+  /* 标签栏 */
+  .tabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+  .tabs button {
+    background: transparent; color: var(--muted); border: 0; border-radius: 6px 6px 0 0;
+    padding: 8px 12px; font-size: 13px; cursor: pointer;
+  }
+  .tabs button.active { background: var(--panel); color: var(--text); font-weight: 600; }
+  .tab-pane { display: none; }
+  .tab-pane.active { display: flex; flex-direction: column; gap: 12px; }
+
+  .config-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+  .config-group { border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+  .config-group h3 { margin: 0 0 8px; font-size: 13px; color: var(--muted); }
+  .checkbox-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+  .checkbox-row input { width: auto; }
   @media (max-width: 900px) {
     .layout { flex-direction: column; }
     aside { width: 100%; }
     .cards { grid-template-columns: repeat(2, 1fr); }
+    .config-grid { grid-template-columns: 1fr; }
   }
 </style>
 </head>
@@ -93,8 +122,28 @@
   </div>
 </header>
 
-<div class="layout">
+<!-- 登录视图 -->
+<div id="login-view">
+  <section id="login-card">
+    <h2>登录 Web 管理后台</h2>
+    <div class="field"><label for="login-user">用户名</label><input type="text" id="login-user" autocomplete="username"></div>
+    <div class="field"><label for="login-password">密码</label><input type="password" id="login-password" autocomplete="current-password"></div>
+    <button id="login-submit" style="width:100%;">登录</button>
+    <div id="login-msg" class="form-msg"></div>
+  </section>
+</div>
+
+<!-- 主界面 -->
+<div class="layout" id="app-view" style="display:none;">
   <aside>
+    <section class="panel" style="margin-bottom:12px;">
+      <div class="row">
+        <strong>会话</strong>
+        <span class="meta-line" id="session-user" style="margin-left:auto;"></span>
+      </div>
+      <button id="logout-btn" class="secondary" style="width:100%;">退出登录</button>
+    </section>
+
     <section class="panel" style="margin-bottom:12px;">
       <div class="field">
         <label for="period">周期</label>
@@ -133,7 +182,16 @@
   </aside>
 
   <main>
-    <section class="panel">
+    <nav class="tabs" id="tabs">
+      <button data-tab="chart" class="active">K 线图表</button>
+      <button data-tab="compare">策略对比</button>
+      <button data-tab="reports">报表历史</button>
+      <button data-tab="config">参数配置</button>
+      <button data-tab="export">数据导出</button>
+    </nav>
+
+    <!-- K 线图表 -->
+    <section class="panel tab-pane active" id="pane-chart">
       <div class="row">
         <strong id="chart-title">K 线图 · 等待选择代码</strong>
         <span class="meta-line" id="chart-state" style="margin-left:auto;"></span>
@@ -142,7 +200,7 @@
       <div id="divergence-notes" class="meta-line"></div>
     </section>
 
-    <section class="panel">
+    <section class="panel tab-pane" id="pane-chart-signals">
       <strong>信号明细</strong>
       <table id="signal-table">
         <thead><tr><th>类别</th><th>方向</th><th>日期</th><th>价格</th><th>强度</th><th>说明</th></tr></thead>
@@ -150,7 +208,7 @@
       </table>
     </section>
 
-    <section class="panel">
+    <section class="panel tab-pane" id="pane-portfolio">
       <strong>持仓 / 关注簿</strong>
       <table id="portfolio-table">
         <thead><tr><th>代码</th><th>名称</th><th>状态</th><th>数量</th><th>成本</th><th>建仓日</th><th>清仓日</th><th>备注</th></tr></thead>
@@ -158,12 +216,73 @@
       </table>
     </section>
 
-    <section class="panel">
+    <section class="panel tab-pane" id="pane-backtest">
       <strong>离线模拟盘回测摘要（样本内历史行情，不代表未来收益）</strong>
       <div class="cards" id="backtest-cards"></div>
       <svg id="equity-chart" viewBox="0 0 1000 180" style="margin-top:12px;" aria-label="净值曲线"></svg>
       <table id="trade-table" style="margin-top:12px;">
         <thead><tr><th>代码</th><th>方向</th><th>日期</th><th>价格</th><th>数量</th><th>单笔盈亏</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <!-- 策略对比 -->
+    <section class="panel tab-pane" id="pane-compare">
+      <div class="row">
+        <strong>多策略离线回测对比</strong>
+        <button id="compare-rerun" class="secondary" style="margin-left:auto;">重新运行对比</button>
+      </div>
+      <div class="meta-line">
+        榜单候选由缠论引擎结构信号经策略筛选排序得到；下表为「策略入选榜单」的离线模拟回测结果，引擎结构候选与策略入选名单区分展示。
+      </div>
+      <table id="compare-table">
+        <thead><tr>
+          <th>策略名</th><th>说明</th><th>成交数</th><th>盈利</th><th>亏损</th>
+          <th>胜率</th><th>盈亏因子</th><th>最大回撤</th><th>总收益</th><th>期末净值</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+      <div class="meta-line" style="margin-top:10px;">选中策略的净值曲线与成交明细：</div>
+      <svg id="compare-equity-chart" viewBox="0 0 1000 180" aria-label="选中策略净值曲线"></svg>
+      <table id="compare-trade-table" style="margin-top:12px;">
+        <thead><tr><th>代码</th><th>方向</th><th>日期</th><th>价格</th><th>数量</th><th>单笔盈亏</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <!-- 报表历史 -->
+    <section class="panel tab-pane" id="pane-reports">
+      <div class="row"><strong>历史扫描报告</strong></div>
+      <table id="reports-table">
+        <thead><tr><th>日期</th><th>买点</th><th>卖点</th><th>观察</th><th>异常</th><th>文件</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div id="report-detail" style="margin-top:12px;"></div>
+    </section>
+
+    <!-- 参数配置 -->
+    <section class="panel tab-pane" id="pane-config">
+      <div class="row"><strong>运行参数（保存后写回本地配置文件）</strong>
+        <button id="config-save" style="margin-left:auto;">保存配置</button>
+      </div>
+      <div id="config-msg" class="form-msg"></div>
+      <div class="config-grid" id="config-form"></div>
+    </section>
+
+    <!-- 数据导出 -->
+    <section class="panel tab-pane" id="pane-export">
+      <div class="row"><strong>原始行情记录导出（本地缓存，离线）</strong></div>
+      <div class="row">
+        <div class="field" style="flex:1;"><label for="export-code">代码</label><select id="export-code"></select></div>
+        <div class="field" style="flex:1;"><label for="export-period">周期</label><select id="export-period"></select></div>
+        <div class="field" style="flex:1;"><label for="export-format">格式</label>
+          <select id="export-format"><option value="json">JSON</option><option value="csv">CSV</option></select>
+        </div>
+        <div class="field" style="flex:1; align-self:flex-end;"><button id="export-download">下载</button></div>
+      </div>
+      <div id="export-msg" class="form-msg"></div>
+      <table id="export-preview" style="margin-top:12px;">
+        <thead><tr><th>日期</th><th>开盘</th><th>最高</th><th>最低</th><th>收盘</th><th>成交量</th></tr></thead>
         <tbody></tbody>
       </table>
     </section>
@@ -181,6 +300,11 @@ const state = {
   chart: null,
   portfolio: [],
   backtest: null,
+  config: null,
+  compareResults: [],
+  selectedProfile: null,
+  reports: [],
+  authed: false,
 };
 
 // --------------------------------------------------------------------------- #
@@ -196,6 +320,12 @@ function escapeHtml(value) {
 
 async function fetchJSON(url, options) {
   const resp = await fetch(url, options || {});
+  if (resp.status === 401) {
+    handleUnauthorized();
+    const err = new Error("unauthorized");
+    err.status = 401;
+    throw err;
+  }
   const text = await resp.text();
   let data = {};
   try { data = text ? JSON.parse(text) : {}; } catch (e) { data = { error: text }; }
@@ -223,6 +353,68 @@ function fmtNum(value, digits) {
 }
 
 // --------------------------------------------------------------------------- #
+// 会话与登录
+// --------------------------------------------------------------------------- #
+
+function showApp() {
+  document.getElementById("login-view").style.display = "none";
+  document.getElementById("app-view").style.display = "flex";
+}
+
+function showLogin() {
+  document.getElementById("app-view").style.display = "none";
+  document.getElementById("login-view").style.display = "flex";
+}
+
+function handleUnauthorized() {
+  state.authed = false;
+  showLogin();
+}
+
+async function checkSession() {
+  const data = await fetchJSON("/api/me");
+  state.authed = !!data.authenticated;
+  if (state.authed) {
+    document.getElementById("session-user").textContent = data.user || "";
+    showApp();
+    await bootstrapApp();
+  } else {
+    showLogin();
+  }
+}
+
+async function doLogin() {
+  const msg = document.getElementById("login-msg");
+  const body = {
+    user: document.getElementById("login-user").value.trim(),
+    password: document.getElementById("login-password").value,
+  };
+  try {
+    const data = await fetchJSON("/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    state.authed = true;
+    document.getElementById("session-user").textContent = data.user || "";
+    msg.textContent = "";
+    showApp();
+    await bootstrapApp();
+  } catch (err) {
+    msg.textContent = err.message;
+    msg.className = "form-msg err";
+  }
+}
+
+async function doLogout() {
+  try {
+    await fetchJSON("/api/logout", { method: "POST" });
+  } catch (e) { /* 忽略 */ }
+  state.authed = false;
+  showLogin();
+}
+
+// --------------------------------------------------------------------------- #
 // 元信息与代码列表
 // --------------------------------------------------------------------------- #
 
@@ -240,6 +432,16 @@ async function loadMeta() {
   });
   document.getElementById("strategy-name").textContent = state.meta.strategy || "-";
   document.getElementById("pool-count").textContent = String((state.meta.pool || []).length);
+  // 导出周期下拉复用
+  const exportPeriod = document.getElementById("export-period");
+  exportPeriod.innerHTML = "";
+  Object.entries(state.meta.periods).forEach(([key, label]) => {
+    const opt = document.createElement("option");
+    opt.value = key;
+    opt.textContent = key + " · " + label;
+    if (key === state.period) opt.selected = true;
+    exportPeriod.appendChild(opt);
+  });
 }
 
 async function loadCodes() {
@@ -259,6 +461,14 @@ async function loadCodes() {
     li.appendChild(flag);
     li.addEventListener("click", () => selectCode(item.code));
     list.appendChild(li);
+  });
+  const exportCode = document.getElementById("export-code");
+  exportCode.innerHTML = "";
+  state.codes.forEach((item) => {
+    const opt = document.createElement("option");
+    opt.value = item.code;
+    opt.textContent = item.code;
+    exportCode.appendChild(opt);
   });
   if (!state.currentCode && state.codes.length) {
     selectCode(state.codes[0].code);
@@ -338,7 +548,6 @@ function renderChart(chart) {
 
   const map = dateToIndexMap(candles);
 
-  // 网格与价格刻度
   for (let k = 0; k <= 4; k++) {
     const p = minP + (maxP - minP) * k / 4;
     const line = document.createElementNS(NS, "line");
@@ -354,7 +563,6 @@ function renderChart(chart) {
     svg.appendChild(label);
   }
 
-  // 中枢：半透明矩形（date_start ~ date_end × upper_edge ~ lower_edge）
   (chart.pivots || []).forEach((pv) => {
     const x1 = xForDate(pv.date_start, candles, map, margin.left, plotW);
     const x2 = xForDate(pv.date_end, candles, map, margin.left, plotW);
@@ -373,7 +581,6 @@ function renderChart(chart) {
     svg.appendChild(rect);
   });
 
-  // 笔：起止日期 × 起止价格折线
   (chart.strokes || []).forEach((st) => {
     const x1 = xForDate(st.date_start, candles, map, margin.left, plotW);
     const x2 = xForDate(st.date_end, candles, map, margin.left, plotW);
@@ -389,7 +596,6 @@ function renderChart(chart) {
     svg.appendChild(line);
   });
 
-  // 成交量柱
   candles.forEach((c, i) => {
     const bar = document.createElementNS(NS, "rect");
     const up = c.close >= c.open;
@@ -401,7 +607,6 @@ function renderChart(chart) {
     svg.appendChild(bar);
   });
 
-  // K 线蜡烛：上涨红、下跌绿；影线 + 实体
   const barSlot = plotW / candles.length;
   candles.forEach((c, i) => {
     const up = c.close >= c.open;
@@ -427,7 +632,6 @@ function renderChart(chart) {
     svg.appendChild(body);
   });
 
-  // 买卖点标记：买点低点下方向上箭头；卖点高点上方向下箭头
   (chart.signals || []).forEach((sg) => {
     const xi = xForDate(sg.date, candles, map, margin.left, plotW);
     const isBuy = sg.direction === "buy";
@@ -462,7 +666,6 @@ function renderChart(chart) {
     svg.appendChild(label);
   });
 
-  // X 轴日期标签（密集时间隔展示）
   const step = Math.max(1, Math.floor(candles.length / 8));
   candles.forEach((c, i) => {
     if (i % step !== 0) return;
@@ -556,15 +759,15 @@ async function submitPortfolio(ev) {
 }
 
 // --------------------------------------------------------------------------- #
-// 回测摘要与净值曲线
+// 回测摘要与净值曲线（可复用绘制函数）
 // --------------------------------------------------------------------------- #
 
 async function loadBacktest() {
   const data = await fetchJSON("/api/backtest");
   state.backtest = data;
   renderBacktestCards(data.stats || {});
-  renderEquityCurve(data.equity_curve || []);
-  renderTradeTable(data.trades || []);
+  renderEquityCurve(data.equity_curve || [], document.getElementById("equity-chart"));
+  renderTradeTable(data.trades || [], document.querySelector("#trade-table tbody"));
 }
 
 function renderBacktestCards(stats) {
@@ -588,8 +791,8 @@ function renderBacktestCards(stats) {
   });
 }
 
-function renderEquityCurve(curve) {
-  const svg = document.getElementById("equity-chart");
+function renderEquityCurve(curve, svgEl) {
+  const svg = svgEl || document.getElementById("equity-chart");
   svg.innerHTML = "";
   if (!curve.length) {
     const empty = document.createElementNS("http://www.w3.org/2000/svg", "text");
@@ -628,8 +831,8 @@ function renderEquityCurve(curve) {
   });
 }
 
-function renderTradeTable(trades) {
-  const tbody = document.querySelector("#trade-table tbody");
+function renderTradeTable(trades, tbodyEl) {
+  const tbody = tbodyEl || document.querySelector("#trade-table tbody");
   tbody.innerHTML = "";
   trades.forEach((t) => {
     const tr = document.createElement("tr");
@@ -646,6 +849,443 @@ function renderTradeTable(trades) {
 }
 
 // --------------------------------------------------------------------------- #
+// 策略对比
+// --------------------------------------------------------------------------- #
+
+async function loadCompare(run) {
+  const url = "/api/compare" + (run ? "?run=1" : "");
+  const data = await fetchJSON(url);
+  state.compareResults = data.results || [];
+  renderCompareTable(data.table || []);
+  if (state.selectedProfile) {
+    const matched = state.compareResults.find((r) => r.profile_id === state.selectedProfile);
+    if (matched) renderCompareProfile(matched);
+  } else if (state.compareResults.length) {
+    renderCompareProfile(state.compareResults[0]);
+  } else {
+    renderCompareProfile(null);
+  }
+}
+
+function renderCompareTable(table) {
+  const tbody = document.querySelector("#compare-table tbody");
+  tbody.innerHTML = "";
+  if (!table.length) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = "<td colspan='10' class='note'>暂无对比结果</td>";
+    tbody.appendChild(tr);
+    return;
+  }
+  table.forEach((item) => {
+    const tr = document.createElement("tr");
+    tr.className = "profile-row";
+    if (item.profile_id === state.selectedProfile) tr.classList.add("active");
+    tr.innerHTML =
+      "<td>" + escapeHtml(item.name) + "</td>" +
+      "<td class='note'>" + escapeHtml(item.description || "") + "</td>" +
+      "<td>" + fmtNum(item.trade_count, 0) + "</td>" +
+      "<td>" + fmtNum(item.wins, 0) + "</td>" +
+      "<td>" + fmtNum(item.losses, 0) + "</td>" +
+      "<td>" + fmtPct(item.win_rate) + "</td>" +
+      "<td>" + fmtNum(item.profit_factor) + "</td>" +
+      "<td>" + fmtPct(item.max_drawdown) + "</td>" +
+      "<td>" + fmtPct(item.total_return) + "</td>" +
+      "<td>" + fmtNum(item.final_equity) + "</td>";
+    tr.addEventListener("click", () => {
+      state.selectedProfile = item.profile_id;
+      const matched = state.compareResults.find((r) => r.profile_id === item.profile_id);
+      renderCompareTable(table);
+      if (matched) renderCompareProfile(matched);
+    });
+    tbody.appendChild(tr);
+  });
+}
+
+function renderCompareProfile(item) {
+  const svg = document.getElementById("compare-equity-chart");
+  const tbody = document.querySelector("#compare-trade-table tbody");
+  if (!item) {
+    renderEquityCurve([], svg);
+    tbody.innerHTML = "";
+    return;
+  }
+  renderEquityCurve(item.equity_curve || [], svg);
+  renderTradeTable(item.trades || [], tbody);
+}
+
+// --------------------------------------------------------------------------- #
+// 报表历史
+// --------------------------------------------------------------------------- #
+
+async function loadReports() {
+  const data = await fetchJSON("/api/reports");
+  state.reports = data.reports || [];
+  const tbody = document.querySelector("#reports-table tbody");
+  tbody.innerHTML = "";
+  if (!state.reports.length) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = "<td colspan='6' class='note'>暂无历史报告（运行 scan 后生成归档）</td>";
+    tbody.appendChild(tr);
+    document.getElementById("report-detail").innerHTML = "";
+    return;
+  }
+  state.reports.forEach((rep) => {
+    const tr = document.createElement("tr");
+    const c = rep.counts || {};
+    const files = [rep.has_json ? "JSON" : "", rep.has_md ? "MD" : "", rep.has_html ? "HTML" : ""]
+      .filter(Boolean).join(" / ");
+    tr.innerHTML =
+      "<td>" + escapeHtml(rep.date) + "</td>" +
+      "<td>" + (c.buy || 0) + "</td>" +
+      "<td>" + (c.sell || 0) + "</td>" +
+      "<td>" + (c.watchlist || 0) + "</td>" +
+      "<td>" + (c.errors || 0) + "</td>" +
+      "<td class='note'>" + escapeHtml(files || "-") + "</td>";
+    tr.style.cursor = "pointer";
+    tr.addEventListener("click", () => loadReportDetail(rep.date));
+    tbody.appendChild(tr);
+  });
+}
+
+async function loadReportDetail(date) {
+  const data = await fetchJSON("/api/reports?date=" + encodeURIComponent(date));
+  const report = data.report;
+  const box = document.getElementById("report-detail");
+  if (!report) {
+    box.innerHTML = "<div class='note'>该日期报告缺失或已损坏。</div>";
+    return;
+  }
+  const buy = report.buy_candidates || {};
+  const sell = report.sell_candidates || {};
+  const buyRows = [].concat(buy.buy1 || [], buy.buy2 || []);
+  const sellRows = [].concat(sell.sell1 || [], sell.sell2 || []);
+  const watch = report.watchlist || [];
+  const errors = report.errors || [];
+  let html = "<strong>" + escapeHtml(date) + " 候选简表</strong>";
+  html += "<table style='margin-top:8px;'><thead><tr><th>类别</th><th>代码</th><th>名称/说明</th><th>强度/得分</th></tr></thead><tbody>";
+  const rows = [];
+  buyRows.forEach((c) => rows.push({ kind: "买点", c }));
+  sellRows.forEach((c) => rows.push({ kind: "卖点", c }));
+  rows.forEach(({ kind, c }) => {
+    html += "<tr><td>" + escapeHtml(kind) + "</td>" +
+      "<td>" + escapeHtml(c.code || "") + "</td>" +
+      "<td class='note'>" + escapeHtml(c.name || c.note || "") + "</td>" +
+      "<td>" + fmtNum(c.strength !== undefined ? c.strength : c.score) + "</td></tr>";
+  });
+  html += "</tbody></table>";
+  html += "<div class='meta-line' style='margin-top:8px;'>观察名单：" + watch.length + "　异常：" + errors.length + "</div>";
+  box.innerHTML = html;
+}
+
+// --------------------------------------------------------------------------- #
+// 参数配置表单
+// --------------------------------------------------------------------------- #
+
+function buildField(label, input) {
+  const field = document.createElement("div");
+  field.className = "field";
+  const lab = document.createElement("label");
+  lab.textContent = label;
+  field.appendChild(lab);
+  field.appendChild(input);
+  return field;
+}
+
+function textareaInput(value) {
+  const ta = document.createElement("textarea");
+  ta.value = value || "";
+  return ta;
+}
+
+function numberInput(value) {
+  const inp = document.createElement("input");
+  inp.type = "number";
+  inp.step = "any";
+  inp.value = value === null || value === undefined ? "" : value;
+  return inp;
+}
+
+function textInput(value) {
+  const inp = document.createElement("input");
+  inp.type = "text";
+  inp.value = value === null || value === undefined ? "" : value;
+  return inp;
+}
+
+function buildConfigForm(cfg) {
+  const form = document.getElementById("config-form");
+  form.innerHTML = "";
+  const groups = [];
+
+  // 标的池与周期
+  const g1 = document.createElement("div");
+  g1.className = "config-group";
+  g1.innerHTML = "<h3>标的池与周期</h3>";
+  const poolCodes = (cfg.pool && cfg.pool.codes) || [];
+  g1.appendChild(buildField("标的池代码（每行一个）", textareaInput(poolCodes.join("\n"))));
+  g1.querySelector("textarea").id = "cfg-pool-codes";
+  g1.appendChild(buildField("周期（10 日K / 11 周K / 12 月K", (() => {
+    const sel = document.createElement("select");
+    sel.id = "cfg-period";
+    Object.entries(state.meta ? state.meta.periods : { "10": "日K", "11": "周K", "12": "月K" })
+      .forEach(([k, v]) => {
+        const o = document.createElement("option"); o.value = k; o.textContent = k + " · " + v;
+        if (k === cfg.period) o.selected = true;
+        sel.appendChild(o);
+      });
+    return sel;
+  })()));
+  g1.appendChild(buildField("history_days（历史回溯天数）", numberInput(cfg.history_days)));
+  g1.querySelector(".field:last-child input").id = "cfg-history-days";
+  groups.push(g1);
+
+  // 引擎参数
+  const g2 = document.createElement("div");
+  g2.className = "config-group";
+  g2.innerHTML = "<h3>引擎参数</h3>";
+  const engine = cfg.engine || {};
+  g2.appendChild(buildField("stroke_min_merged_bars", numberInput(engine.stroke_min_merged_bars)));
+  g2.lastChild.querySelector("input").id = "cfg-engine-stroke";
+  g2.appendChild(buildField("pivot_min_strokes", numberInput(engine.pivot_min_strokes)));
+  g2.lastChild.querySelector("input").id = "cfg-engine-pivot";
+  g2.appendChild(buildField("divergence_lookback", numberInput(engine.divergence_lookback)));
+  g2.lastChild.querySelector("input").id = "cfg-engine-div";
+  const segRow = document.createElement("div");
+  segRow.className = "checkbox-row";
+  const segCb = document.createElement("input");
+  segCb.type = "checkbox"; segCb.id = "cfg-engine-seg";
+  segCb.checked = !!engine.segment_enabled;
+  const segLab = document.createElement("label"); segLab.textContent = "segment_enabled（线段开关）";
+  segRow.appendChild(segCb); segRow.appendChild(segLab);
+  g2.appendChild(segRow);
+  groups.push(g2);
+
+  // 筛选条件
+  const g3 = document.createElement("div");
+  g3.className = "config-group";
+  g3.innerHTML = "<h3>筛选条件 screening</h3>";
+  const screening = cfg.screening || {};
+  g3.appendChild(buildField("min_strength（最低强度）", numberInput(screening.min_strength)));
+  g3.lastChild.querySelector("input").id = "cfg-screen-min-strength";
+  g3.appendChild(buildField("max_results（最多入选数）", numberInput(screening.max_results)));
+  g3.lastChild.querySelector("input").id = "cfg-screen-max-results";
+  [["enable_buy1", "启用买一", screening.enable_buy1],
+   ["enable_buy2", "启用买二", screening.enable_buy2],
+   ["enable_sell1", "启用卖一", screening.enable_sell1],
+   ["enable_sell2", "启用卖二", screening.enable_sell2]].forEach(([id, lab, val]) => {
+    const row = document.createElement("div");
+    row.className = "checkbox-row";
+    const cb = document.createElement("input"); cb.type = "checkbox"; cb.id = "cfg-" + id; cb.checked = !!val;
+    const l = document.createElement("label"); l.textContent = lab;
+    row.appendChild(cb); row.appendChild(l); g3.appendChild(row);
+  });
+  const weights = screening.weights || {};
+  g3.appendChild(buildField("权重 buy1", numberInput(weights.buy1)));
+  g3.lastChild.querySelector("input").id = "cfg-w-buy1";
+  g3.appendChild(buildField("权重 sell1", numberInput(weights.sell1)));
+  g3.lastChild.querySelector("input").id = "cfg-w-sell1";
+  g3.appendChild(buildField("权重 buy2", numberInput(weights.buy2)));
+  g3.lastChild.querySelector("input").id = "cfg-w-buy2";
+  g3.appendChild(buildField("权重 sell2", numberInput(weights.sell2)));
+  g3.lastChild.querySelector("input").id = "cfg-w-sell2";
+  groups.push(g3);
+
+  // 回测参数
+  const g4 = document.createElement("div");
+  g4.className = "config-group";
+  g4.innerHTML = "<h3>回测参数 backtest</h3>";
+  const bt = cfg.backtest || {};
+  g4.appendChild(buildField("初始现金 initial_cash", numberInput(bt.initial_cash)));
+  g4.lastChild.querySelector("input").id = "cfg-bt-cash";
+  g4.appendChild(buildField("佣金费率 commission_rate", numberInput(bt.commission_rate)));
+  g4.lastChild.querySelector("input").id = "cfg-bt-commission";
+  g4.appendChild(buildField("印花税率 stamp_tax_rate", numberInput(bt.stamp_tax_rate)));
+  g4.lastChild.querySelector("input").id = "cfg-bt-stamp";
+  g4.appendChild(buildField("滑点费率 slippage_rate", numberInput(bt.slippage_rate)));
+  g4.lastChild.querySelector("input").id = "cfg-bt-slippage";
+  g4.appendChild(buildField("单票仓位上限 max_position_per_stock", numberInput(bt.max_position_per_stock)));
+  g4.lastChild.querySelector("input").id = "cfg-bt-pos";
+  g4.appendChild(buildField("最大持仓数 max_holdings", numberInput(bt.max_holdings)));
+  g4.lastChild.querySelector("input").id = "cfg-bt-max-hold";
+  const fillSel = document.createElement("select");
+  fillSel.id = "cfg-bt-fill";
+  ["next_open", "next_close", "same_open"].forEach((f) => {
+    const o = document.createElement("option"); o.value = f; o.textContent = f;
+    if (f === bt.fill_rule) o.selected = true;
+    fillSel.appendChild(o);
+  });
+  g4.appendChild(buildField("成交规则 fill_rule", fillSel));
+  g4.appendChild(buildField("回测起始日期 begin_date", textInput(bt.begin_date)));
+  g4.lastChild.querySelector("input").id = "cfg-bt-begin";
+  g4.appendChild(buildField("回测结束日期 end_date", textInput(bt.end_date)));
+  g4.lastChild.querySelector("input").id = "cfg-bt-end";
+  groups.push(g4);
+
+  // 节假日与 Web
+  const g5 = document.createElement("div");
+  g5.className = "config-group";
+  g5.innerHTML = "<h3>节假日 / Web 服务</h3>";
+  const holidays = cfg.holidays || {};
+  g5.appendChild(buildField("节假日 dates（每行一个日期）", textareaInput((holidays.dates || []).join("\n"))));
+  g5.lastChild.querySelector("textarea").id = "cfg-holiday-dates";
+  g5.appendChild(buildField("调休工作日 workdays（每行一个日期）", textareaInput((holidays.workdays || []).join("\n"))));
+  g5.lastChild.querySelector("textarea").id = "cfg-holiday-workdays";
+  const web = cfg.web || {};
+  g5.appendChild(buildField("Web 监听地址 host", textInput(web.host)));
+  g5.lastChild.querySelector("input").id = "cfg-web-host";
+  g5.appendChild(buildField("Web 端口 port", numberInput(web.port)));
+  g5.lastChild.querySelector("input").id = "cfg-web-port";
+  g5.appendChild(buildField("管理员用户名 admin_user", textInput(web.admin_user)));
+  g5.lastChild.querySelector("input").id = "cfg-web-user";
+  groups.push(g5);
+
+  groups.forEach((g) => form.appendChild(g));
+}
+
+function collectConfigUpdates() {
+  const val = (id) => document.getElementById(id).value;
+  const codes = val("cfg-pool-codes").split("\n").map((s) => s.trim()).filter(Boolean);
+  const num = (id) => {
+    const v = document.getElementById(id).value;
+    return v === "" ? null : Number(v);
+  };
+  const updates = {
+    pool: { codes },
+    period: val("cfg-period"),
+    history_days: num("cfg-history-days"),
+    engine: {
+      stroke_min_merged_bars: num("cfg-engine-stroke"),
+      pivot_min_strokes: num("cfg-engine-pivot"),
+      divergence_lookback: num("cfg-engine-div"),
+      segment_enabled: document.getElementById("cfg-engine-seg").checked,
+    },
+    screening: {
+      min_strength: num("cfg-screen-min-strength"),
+      max_results: num("cfg-screen-max-results"),
+      enable_buy1: document.getElementById("cfg-enable_buy1").checked,
+      enable_buy2: document.getElementById("cfg-enable_buy2").checked,
+      enable_sell1: document.getElementById("cfg-enable_sell1").checked,
+      enable_sell2: document.getElementById("cfg-enable_sell2").checked,
+      weights: {
+        buy1: num("cfg-w-buy1"), sell1: num("cfg-w-sell1"),
+        buy2: num("cfg-w-buy2"), sell2: num("cfg-w-sell2"),
+      },
+    },
+    backtest: {
+      initial_cash: num("cfg-bt-cash"),
+      commission_rate: num("cfg-bt-commission"),
+      stamp_tax_rate: num("cfg-bt-stamp"),
+      slippage_rate: num("cfg-bt-slippage"),
+      max_position_per_stock: num("cfg-bt-pos"),
+      max_holdings: num("cfg-bt-max-hold"),
+      fill_rule: val("cfg-bt-fill"),
+      begin_date: val("cfg-bt-begin"),
+      end_date: val("cfg-bt-end"),
+    },
+    holidays: {
+      dates: val("cfg-holiday-dates").split("\n").map((s) => s.trim()).filter(Boolean),
+      workdays: val("cfg-holiday-workdays").split("\n").map((s) => s.trim()).filter(Boolean),
+    },
+    web: {
+      host: val("cfg-web-host"),
+      port: Number(val("cfg-web-port")),
+      admin_user: val("cfg-web-user"),
+    },
+  };
+  return updates;
+}
+
+async function loadConfigForm() {
+  const data = await fetchJSON("/api/config");
+  state.config = data.config;
+  buildConfigForm(state.config);
+}
+
+async function saveConfig() {
+  const msg = document.getElementById("config-msg");
+  try {
+    const updates = collectConfigUpdates();
+    const data = await fetchJSON("/api/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(updates),
+    });
+    state.config = data.config;
+    msg.textContent = "配置已保存";
+    msg.className = "form-msg ok";
+  } catch (err) {
+    msg.textContent = err.message;
+    msg.className = "form-msg err";
+  }
+}
+
+// --------------------------------------------------------------------------- #
+// 数据导出
+// --------------------------------------------------------------------------- #
+
+async function doExport() {
+  const msg = document.getElementById("export-msg");
+  const code = document.getElementById("export-code").value;
+  const period = document.getElementById("export-period").value;
+  const format = document.getElementById("export-format").value;
+  const url = "/api/export?code=" + encodeURIComponent(code) +
+    "&period=" + encodeURIComponent(period) + "&format=" + encodeURIComponent(format);
+  if (format === "csv") {
+    try {
+      const resp = await fetch(url);
+      if (resp.status === 401) { handleUnauthorized(); return; }
+      const text = await resp.text();
+      const blob = new Blob([text], { type: "text/csv;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = (code || "export") + ".csv";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(a.href);
+      msg.textContent = "CSV 已导出";
+      msg.className = "form-msg ok";
+    } catch (err) {
+      msg.textContent = err.message;
+      msg.className = "form-msg err";
+    }
+    return;
+  }
+  try {
+    const data = await fetchJSON(url);
+    state.exportRecords = data.records || [];
+    renderExportPreview(state.exportRecords);
+    msg.textContent = "JSON 已加载（共 " + state.exportRecords.length + " 条）";
+    msg.className = "form-msg ok";
+  } catch (err) {
+    msg.textContent = err.message;
+    msg.className = "form-msg err";
+  }
+}
+
+function renderExportPreview(records) {
+  const tbody = document.querySelector("#export-preview tbody");
+  tbody.innerHTML = "";
+  if (!records.length) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = "<td colspan='6' class='note'>暂无记录</td>";
+    tbody.appendChild(tr);
+    return;
+  }
+  records.slice(0, 50).forEach((r) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML =
+      "<td>" + escapeHtml(r.date || "") + "</td>" +
+      "<td>" + fmtNum(r.open) + "</td>" +
+      "<td>" + fmtNum(r.high) + "</td>" +
+      "<td>" + fmtNum(r.low) + "</td>" +
+      "<td>" + fmtNum(r.close) + "</td>" +
+      "<td>" + fmtNum(r.volume, 0) + "</td>";
+    tbody.appendChild(tr);
+  });
+}
+
+// --------------------------------------------------------------------------- #
 // 事件绑定与启动
 // --------------------------------------------------------------------------- #
 
@@ -654,13 +1294,33 @@ document.getElementById("period").addEventListener("change", (ev) => {
   loadChart();
 });
 document.getElementById("pf-submit").addEventListener("click", submitPortfolio);
+document.getElementById("login-submit").addEventListener("click", doLogin);
+document.getElementById("logout-btn").addEventListener("click", doLogout);
+document.getElementById("compare-rerun").addEventListener("click", () => loadCompare(true));
+document.getElementById("config-save").addEventListener("click", saveConfig);
+document.getElementById("export-download").addEventListener("click", doExport);
 
-(async function init() {
+document.getElementById("tabs").addEventListener("click", (ev) => {
+  const btn = ev.target.closest("button[data-tab]");
+  if (!btn) return;
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.remove("active"));
+  document.querySelectorAll(".tab-pane").forEach((p) => p.classList.remove("active"));
+  btn.classList.add("active");
+  const pane = document.getElementById("pane-" + btn.dataset.tab);
+  if (pane) pane.classList.add("active");
+  if (btn.dataset.tab === "compare") loadCompare(false);
+  if (btn.dataset.tab === "reports") loadReports();
+  if (btn.dataset.tab === "config") loadConfigForm();
+});
+
+async function bootstrapApp() {
   await loadMeta();
   await loadCodes();
   await loadPortfolio();
   await loadBacktest();
-})();
+}
+
+checkSession();
 </script>
 </body>
 </html>

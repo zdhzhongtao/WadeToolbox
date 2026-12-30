@@ -45,7 +45,7 @@ chanlunascan list-pool
 | `ledger` | 查看跟踪台账：开放 / 已了结记录与汇总统计（历史统计不代表未来收益） |
 | `portfolio` | 查看与维护持仓 / 关注簿：`list`（默认）、`add-hold`、`add-watch`、`close`（本地记账，不接交易通道） |
 | `backtest` | 基于本地缓存行情运行离线模拟盘回测，输出回测 JSON 与 Markdown 摘要（不产生真实委托） |
-| `web` | 启动本机离线 Web 后台：K 线图叠加买卖点 / 中枢 / 笔标注、持仓关注维护、回测净值与成交表查看（仅绑定 127.0.0.1） |
+| `web` | 启动离线 Web 后台：登录鉴权、K 线结构标注、多策略模拟对比、报表历史、参数配置页面、原始数据导出；持仓关注维护与回测净值查看 |
 
 全局参数（可放在子命令前后；`--code` 仅在 `scan` / `report` / `list-pool` 下可用）：
 
@@ -74,15 +74,20 @@ chanlunascan list-pool
 ./chanlunascan.sh web --host 127.0.0.1 --port 8765
 ```
 
-### 2.4 Web 本机后台（离线可视化）
+### 2.4 Web 后台（离线可视化 + 鉴权 + 策略对比）
 
-`web` 子命令启动标准库 `http.server` 承载的本机页面，页面为单文件内联 CSS / 原生 JS / SVG，**无外部 CDN、字体或图表库**，离线可用：
+`web` 子命令启动标准库 `http.server` 承载的页面，单文件内联 CSS / 原生 JS / SVG，**无外部 CDN、字体或图表库**，离线可用：
 
-- **K 线结构标注**：蜡烛图 + 成交量副图；中枢半透明矩形；笔折线；一类 / 二类买点向上箭头、一类 / 二类卖点向下箭头，并在信号表列出类别、方向、日期、价格、强度与说明。
-- **周期切换**：日 K（10）/ 周 K（11）/ 月 K（12）；结构按所选周期由引擎实时分析。
+- **登录鉴权**：管理员账号由配置 `web.admin_user`（默认 `admin`）指定；首次启动若 `web.auth` 为空，系统生成随机初始密码并打印在控制台（仅本次显示）；会话以 Cookie 维持，受保护接口未登录返回 401。当前未提供页面改密流程，也无登录失败锁定与会话超时。
+- **K 线结构标注**：蜡烛图 + 成交量副图；中枢半透明矩形；笔折线；一类 / 二类买点向上箭头、一类 / 二类卖点向下箭头；信号表列出类别、方向、日期、价格、强度与说明。周期可切换日 K（10）/ 周 K（11）/ 月 K（12）。
+- **策略对比**：`strategy.profiles` 定义多个参数集（阈值、类别开关、权重、引擎与回测参数覆盖）；页面并列展示各策略的成交数、胜率、盈亏因子、最大回撤、总收益、期末净值，选中后查看其净值曲线与成交流水。榜单候选由缠论引擎结构信号经策略筛选排序得到，页面区分"引擎结构候选"与"策略入选榜单"。
+- **报表历史**：每次扫描产物按日期归档到 `report.out_dir/history/<日期>/`；页面列表展示买 / 卖 / 观察 / 异常计数，点击查看当日候选明细。
+- **参数配置页面**：标的池、周期、回看天数、引擎参数、筛选阈值与开关、权重、回测参数、节假日日期、监听地址端口与管理员账号均可在页面修改；白名单内字段写回运行期配置，指定 `--config` 时同步落盘用户 JSON。
+- **数据导出**：按代码与周期导出本地缓存记录为 JSON 或 CSV（列：date, dt, open, high, low, close, volume, amount, turnover, avg_price）。
 - **持仓 / 关注维护**：页面表单新增持仓、加入关注、清仓；与 CLI `portfolio` 命令读写同一本地持仓簿 JSON。
-- **回测查看**：绩效卡片（成交笔数、胜率、盈亏因子、最大回撤、总收益、期末净值）、净值曲线与成交流水表；`/api/backtest?run=1` 可基于本地缓存重算。
-- **边界**：服务默认仅绑定 `127.0.0.1`，不开放公网、不接交易通道、不下单；页面无登录认证机制，仅供本机单用户使用。图表中的信号与中枢为技术候选结构，不构成投资建议。
+- **后台调度**：`schedule.enabled` 为真时，服务进程内启动后台线程，在交易日 `schedule.report_time` 之后触发一次本地扫描并归档；线程不注册系统 cron / 计划任务，进程停机期间错过的交易日不补跑。
+
+**访问边界**：默认绑定 `127.0.0.1`；如需远端访问，把 `web.host` 改为网卡地址并置于可信内网或反向代理之后。认证为单管理员简易口令校验，无多用户体系、无 HTTPS；不要在不可信网络暴露端口。服务不接交易通道、不下单；图表信号与中枢为技术候选结构，不构成投资建议。
 
 页面从 `data.cache_dir` 读取本地缓存行情；缓存缺失的代码在列表中 `has_data` 为 false，图上返回空结构并标注"缓存中无行情记录"。离线演示可将 `data.provider` 设为 `sample` 使用合成序列。
 
@@ -113,12 +118,14 @@ ChanlunScanner/
 │   │   └── scoring.py              # 信号评分、过滤、排序（纯函数）
 │   ├── strategy/
 │   │   ├── base.py                # Strategy 协议：select 收集候选 / rank 截断榜单
-│   │   └── default.py             # 默认策略包装 scoring；注册表与未知名回退
+│   │   ├── default.py             # 默认策略包装 scoring；注册表与未知名回退
+│   │   └── profiles.py            # 策略参数集清单、激活项解析与基线深合并
 │   ├── portfolio/
 │   │   └── book.py                # 持仓 / 关注簿 JSON 持久化（本地记账，不接交易通道）
 │   ├── backtest/
 │   │   ├── stats.py               # 胜率 / 盈亏因子 / 最大回撤 / 总收益纯函数统计
-│   │   └── engine.py              # Broker 模拟记账 + run_backtest 离线回测编排
+│   │   ├── engine.py              # Broker 模拟记账 + run_backtest 离线回测编排
+│   │   └── compare.py              # 多策略 profile 离线回测对比与精简绩效表
 │   ├── tracking/
 │   │   └── ledger.py               # 候选信号台账：去重记录、了结、汇总
 │   ├── news/
@@ -128,11 +135,16 @@ ChanlunScanner/
 │   ├── report/
 │   │   ├── report.py               # 日报数据结构 + Markdown 渲染
 │   │   ├── backtest_report.py      # 回测结果 Markdown 摘要
-│   │   └── html_report.py          # 单文件离线 HTML 报告
+│   │   ├── html_report.py          # 单文件离线 HTML 报告
+│   │   └── archive.py              # 报表按日期归档、历史列表计数与取回
 │   ├── web/
+│   │   ├── auth.py                 # 口令哈希、会话表与首次凭据生成
+│   │   ├── config_store.py         # 白名单配置更新、对外快照与用户配置落盘
 │   │   ├── chart_data.py           # 引擎结果 → 前端图表 dict（纯函数，不含数组下标）
 │   │   ├── server.py               # 标准库 http.server 后端与 JSON API
-│   │   └── static/index.html       # 单文件内联 CSS / JS / SVG K 线可视化页面
+│   │   ├── scheduler.py            # 进程内交易日定时扫描线程（非系统 cron）
+│   │   ├── export_data.py          # 缓存记录 JSON / CSV 导出
+│   │   └── static/index.html       # 单文件内联 CSS / JS / SVG 可视化页面
 │   ├── notify/
 │   │   └── push.py                 # 文件落盘；webhook 占位；无下单通道
 │   └── chanlun/                    # 缠论引擎包（结构计算 + 信号识别）
@@ -209,9 +221,10 @@ ChanlunScanner/
 - `notify.mode`：`file`（默认本地落盘）或 `webhook`（仅占位，需配置 `webhook_url`，默认关闭）。
 - `data.cache_dir`：缓存目录；`data.provider`：`wind_export`（默认）或 `sample`（合成演示）。
 - `tracking.enabled`：是否写入 / 更新台账；`tracking.ledger_file`：台账 JSON 路径（目录自动创建，损坏文件回退空台账）。
+- `strategy.name`：注册表策略实例名（默认 `default`）；`strategy.active`：当前选中的 profile id；`strategy.profiles`：策略参数集列表（每项含 `id`、`name`、`description` 与 `screening` / `engine` / `backtest` 覆盖段），供多策略离线对比。
 - `news.enabled`：是否读取新闻背景（默认关闭）；`news.weight`：新闻因子权重（默认 `0.0`，不影响技术评分）；`news.cache_dir`：新闻缓存目录；`news.provider`：`wind_export`。新闻标签只能来自外部导出文件，CLI 内不做 NLP / LLM 打分。
-- `schedule.enabled`：调度开关（默认 `false`，CLI 不创建系统定时任务）；`schedule.trade_days`：交易日口径（默认 `mon-fri`）；`schedule.market_close_time`：收盘时间（默认 `15:00`）；`schedule.data_ready_time`：可取当日日 K 的时点（默认 `15:30`）；`schedule.report_time`：目标出报时间（默认 `16:00`）。调度与推送通道需用户确认后另行配置。
-- `web.host` / `web.port`：Web 后台监听地址与端口（默认 `127.0.0.1` / `8765`；仅本机访问，不强制校验该配置块）。
+- `schedule.enabled`：调度开关（默认 `false`）；为真时 Web 服务进程内启动后台线程，在交易日 `report_time` 后触发一次扫描归档；不注册系统 cron / 计划任务，停机期间错过的交易日不补跑。`schedule.trade_days`：交易日口径；`schedule.market_close_time` / `data_ready_time` / `report_time`：收盘、可取数、出报时点（HH:MM）。
+- `web.host` / `web.port`：监听地址与端口（默认 `127.0.0.1` / `8765`）；`web.admin_user`：管理员账号（默认 `admin`）；`web.auth`：口令哈希与盐值（首次启动自动生成，不在页面回显）。
 
 路径占位符：`%LOCALAPPDATA%`、`%APPDATA%`；非 Windows 分别映射到 `~/.local/share/ChanlunScanner` 与 `~/.config/ChanlunScanner`。
 

@@ -7,6 +7,7 @@ API 与页面路由；测试结束关闭服务。
 
 from __future__ import annotations
 
+import http.cookiejar
 import json
 import tempfile
 import threading
@@ -18,6 +19,7 @@ from pathlib import Path
 import _path  # noqa: F401
 
 from chanlunascan.config import load_config
+from chanlunascan.web.auth import ensure_auth
 from chanlunascan.web.server import run_server
 
 
@@ -30,6 +32,7 @@ def _make_config(tmp_dir: Path) -> dict:
     config["portfolio"]["file"] = str(tmp_dir / "portfolio" / "portfolio.json")
     config["pool"]["codes"] = ["DEMO01", "DEMO02", "DEMO03"]
     config["history_days"] = 120
+    config["schedule"]["enabled"] = False
     return config
 
 
@@ -38,10 +41,16 @@ class TestWebServer(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         tmp_dir = Path(self._tmp.name)
         self.config = _make_config(tmp_dir)
+        # 预置认证哈希；明文密码供测试登录使用。
+        self._auth = ensure_auth(self.config["web"])
         self.httpd = run_server(self.config, host="127.0.0.1", port=0)
         self.port = self.httpd.server_address[1]
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.thread.start()
+        self._jar = http.cookiejar.CookieJar()
+        self._opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(self._jar)
+        )
 
     def tearDown(self) -> None:
         self.httpd.shutdown()
@@ -58,7 +67,7 @@ class TestWebServer(unittest.TestCase):
 
     def _get(self, path: str) -> tuple[int, dict]:
         try:
-            with urllib.request.urlopen(self._url(path), timeout=5) as resp:
+            with self._opener.open(self._url(path), timeout=5) as resp:
                 body = resp.read().decode("utf-8")
                 return resp.status, json.loads(body)
         except urllib.error.HTTPError as exc:
@@ -73,13 +82,19 @@ class TestWebServer(unittest.TestCase):
             headers={"Content-Type": "application/json"},
         )
         try:
-            with urllib.request.urlopen(req, timeout=5) as resp:
+            with self._opener.open(req, timeout=5) as resp:
                 return resp.status, json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             return exc.code, json.loads(exc.read().decode("utf-8"))
 
+    def _login(self) -> tuple[int, dict]:
+        return self._post(
+            "/api/login",
+            {"user": self._auth["user"], "password": self._auth["password"]},
+        )
+
     # ------------------------------------------------------------------ #
-    # 用例
+    # 公开页面路由（无需登录）
     # ------------------------------------------------------------------ #
 
     def test_index_page_served(self) -> None:
@@ -95,7 +110,61 @@ class TestWebServer(unittest.TestCase):
             self.assertEqual(resp.status, 200)
             self.assertIn("缠论扫描", body)
 
+    # ------------------------------------------------------------------ #
+    # 认证：未登录 401，登录后 200，登出后 401
+    # ------------------------------------------------------------------ #
+
+    def test_protected_routes_reject_anonymous(self) -> None:
+        for path in (
+            "/api/chart?code=DEMO01&period=10",
+            "/api/config",
+            "/api/compare",
+            "/api/reports",
+            "/api/export?code=DEMO01&period=10&format=json",
+            "/api/meta",
+            "/api/codes",
+            "/api/portfolio",
+        ):
+            status, payload = self._get(path)
+            self.assertEqual(status, 401, path)
+            self.assertFalse(payload["ok"])
+            self.assertEqual(payload["error"], "unauthorized")
+
+    def test_login_wrong_password_returns_401(self) -> None:
+        status, payload = self._post(
+            "/api/login", {"user": self._auth["user"], "password": "wrong-password"}
+        )
+        self.assertEqual(status, 401)
+        self.assertFalse(payload["ok"])
+
+    def test_login_success_me_and_logout(self) -> None:
+        status, payload = self._login()
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["user"], self._auth["user"])
+
+        status, me = self._get("/api/me")
+        self.assertEqual(status, 200)
+        self.assertTrue(me["authenticated"])
+        self.assertEqual(me["user"], self._auth["user"])
+
+        status, out = self._post("/api/logout", {})
+        self.assertEqual(status, 200)
+        self.assertTrue(out["ok"])
+
+        status, me = self._get("/api/me")
+        self.assertEqual(status, 200)
+        self.assertFalse(me["authenticated"])
+
+        status, payload = self._get("/api/chart?code=DEMO01&period=10")
+        self.assertEqual(status, 401)
+
+    # ------------------------------------------------------------------ #
+    # 既有业务路由（登录后）
+    # ------------------------------------------------------------------ #
+
     def test_meta_payload(self) -> None:
+        self._login()
         status, payload = self._get("/api/meta")
         self.assertEqual(status, 200)
         self.assertEqual(payload["period"], "10")
@@ -111,6 +180,7 @@ class TestWebServer(unittest.TestCase):
         self.assertEqual(payload["pool"], ["DEMO01", "DEMO02", "DEMO03"])
 
     def test_codes_list_has_data_flag(self) -> None:
+        self._login()
         status, payload = self._get("/api/codes?period=10")
         self.assertEqual(status, 200)
         codes = payload["codes"]
@@ -122,6 +192,7 @@ class TestWebServer(unittest.TestCase):
         self.assertTrue(all(item["has_data"] for item in codes))
 
     def test_chart_payload_structure(self) -> None:
+        self._login()
         status, payload = self._get("/api/chart?code=DEMO01&period=10")
         self.assertEqual(status, 200)
         self.assertTrue(payload["candles"], "合成行情应返回非空 K 线")
@@ -131,18 +202,20 @@ class TestWebServer(unittest.TestCase):
         self.assertEqual(payload["period"], "10")
 
     def test_chart_unknown_code_empty_fallback(self) -> None:
+        self._login()
         status, payload = self._get("/api/chart?code=NO_SUCH_CODE&period=10")
         self.assertEqual(status, 200)
-        # 合成 Provider 对任意代码均生成记录；此处仅校验结构兜底键存在。
         self.assertIn("candles", payload)
         self.assertIn("error", payload)
 
     def test_portfolio_get_empty(self) -> None:
+        self._login()
         status, payload = self._get("/api/portfolio")
         self.assertEqual(status, 200)
         self.assertEqual(payload["records"], [])
 
     def test_portfolio_add_watch_then_list(self) -> None:
+        self._login()
         status, payload = self._post("/api/portfolio", {"action": "add-watch", "code": "DEMO02"})
         self.assertEqual(status, 200)
         self.assertTrue(payload["ok"])
@@ -154,6 +227,7 @@ class TestWebServer(unittest.TestCase):
         self.assertTrue(any(r["code"] == "DEMO02" for r in listed["records"]))
 
     def test_portfolio_add_hold_missing_fields_returns_400(self) -> None:
+        self._login()
         status, payload = self._post(
             "/api/portfolio", {"action": "add-hold", "code": "DEMO03", "cost": 10.0}
         )
@@ -162,6 +236,7 @@ class TestWebServer(unittest.TestCase):
         self.assertIn("qty", payload["error"])
 
     def test_portfolio_close_missing_date_returns_400(self) -> None:
+        self._login()
         status, payload = self._post(
             "/api/portfolio", {"action": "close", "code": "DEMO01"}
         )
@@ -169,9 +244,125 @@ class TestWebServer(unittest.TestCase):
         self.assertFalse(payload["ok"])
 
     def test_unknown_route_returns_404(self) -> None:
+        self._login()
         status, payload = self._get("/api/no-such-route")
         self.assertEqual(status, 404)
         self.assertFalse(payload["ok"])
+
+    # ------------------------------------------------------------------ #
+    # 配置管理
+    # ------------------------------------------------------------------ #
+
+    def test_config_get_strips_auth(self) -> None:
+        self._login()
+        status, payload = self._get("/api/config")
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["ok"])
+        self.assertNotIn("auth", payload["config"]["web"])
+
+    def test_config_update_valid_and_rejects_illegal_key(self) -> None:
+        self._login()
+        status, payload = self._post("/api/config", {"history_days": 200})
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["config"]["history_days"], 200)
+
+        status, payload = self._post("/api/config", {"notify": {"mode": "webhook"}})
+        self.assertEqual(status, 400)
+        self.assertFalse(payload["ok"])
+
+    # ------------------------------------------------------------------ #
+    # 策略对比
+    # ------------------------------------------------------------------ #
+
+    def test_profiles_contains_default(self) -> None:
+        self._login()
+        status, payload = self._get("/api/profiles")
+        self.assertEqual(status, 200)
+        ids = [p["id"] for p in payload["profiles"]]
+        self.assertIn("default", ids)
+        self.assertEqual(payload["active"], "default")
+
+    def test_compare_returns_table_and_results(self) -> None:
+        self._login()
+        status, payload = self._get("/api/compare?run=1")
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["table"])
+        self.assertTrue(payload["results"])
+        row = payload["table"][0]
+        for key in (
+            "profile_id", "name", "description", "trade_count", "wins", "losses",
+            "win_rate", "profit_factor", "max_drawdown", "total_return", "final_equity",
+        ):
+            self.assertIn(key, row)
+
+    def test_compare_profile_filter(self) -> None:
+        self._login()
+        status, payload = self._get("/api/compare?run=1&profile=default")
+        self.assertEqual(status, 200)
+        for item in payload["results"]:
+            self.assertEqual(item["profile_id"], "default")
+
+    # ------------------------------------------------------------------ #
+    # 报表历史
+    # ------------------------------------------------------------------ #
+
+    def test_reports_empty_then_archived_count(self) -> None:
+        from chanlunascan.report.archive import archive_report
+
+        self._login()
+        status, payload = self._get("/api/reports")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["reports"], [])
+
+        fake_output = {
+            "report": {
+                "window": {"end_date": "2025-12-31"},
+                "buy_candidates": {"buy1": [{"code": "DEMO01"}], "buy2": []},
+                "sell_candidates": {"sell1": [], "sell2": []},
+                "watchlist": [{"code": "DEMO02"}],
+                "errors": [],
+            },
+            "markdown": "# report",
+            "html": None,
+        }
+        archive_report(fake_output, self.config["report"]["out_dir"])
+
+        status, payload = self._get("/api/reports")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(payload["reports"]), 1)
+        counts = payload["reports"][0]["counts"]
+        self.assertEqual(counts["buy"], 1)
+        self.assertEqual(counts["watchlist"], 1)
+
+        date = payload["reports"][0]["date"]
+        status, detail = self._get(f"/api/reports?date={date}")
+        self.assertEqual(status, 200)
+        self.assertIsNotNone(detail["report"])
+
+    # ------------------------------------------------------------------ #
+    # 原始数据导出
+    # ------------------------------------------------------------------ #
+
+    def test_export_json_and_csv(self) -> None:
+        self._login()
+        status, payload = self._get("/api/export?code=DEMO01&period=10&format=json")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["code"], "DEMO01")
+        self.assertIn("records", payload)
+        self.assertIn("count", payload)
+
+        # CSV 通过原始请求读取文本表头。
+        req = urllib.request.Request(
+            self._url("/api/export?code=DEMO01&period=10&format=csv"), method="GET"
+        )
+        with self._opener.open(req, timeout=5) as resp:
+            self.assertEqual(resp.headers.get("Content-Type"), "text/csv; charset=utf-8")
+            csv_text = resp.read().decode("utf-8")
+        header = csv_text.splitlines()[0]
+        for column in ("date", "open", "high", "low", "close", "volume"):
+            self.assertIn(column, header)
+
 
 
 if __name__ == "__main__":

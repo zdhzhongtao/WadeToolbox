@@ -418,12 +418,25 @@ def main(argv: Optional[list[str]] = None) -> int:
             return _cmd_backtest(config, args)
 
         if args.command == "web":
+            from chanlunascan.web.auth import ensure_auth
             from chanlunascan.web.server import run_server
 
             web_cfg = config.get("web", {}) or {}
+            auth_info = ensure_auth(web_cfg)
+            if auth_info.get("password"):
+                print(
+                    f"初始登录用户名：{auth_info['user']}　初始密码：{auth_info['password']}"
+                )
+                print("提示：首次登录后请尽快修改密码（本轮 CLI 未提供改密流程）。")
             host = args.host or web_cfg.get("host") or "127.0.0.1"
             port = args.port if args.port is not None else web_cfg.get("port") or 8765
-            httpd = run_server(config, host=host, port=port)
+            httpd = run_server(
+                config,
+                host=host,
+                port=port,
+                config_path=args.config,
+                start_scheduler=True,
+            )
             print(
                 f"Web 管理后台已启动：http://{host}:{port}/ "
                 "（仅本机访问，离线查看策略结构；不连接交易账户，不产生委托）"

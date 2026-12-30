@@ -41,6 +41,8 @@ class Candidate:
     signal_price: float = 0.0
     news_factor: float = 0.0
     technical_score: float = 0.0
+    verdict: str = "watch"
+    verdict_reason: str = ""
 
 
 def _weights(screening: dict[str, Any]) -> dict[str, float]:
@@ -171,6 +173,55 @@ def _dedup_candidates(candidates: list[Candidate]) -> list[Candidate]:
     return list(best.values())
 
 
+TREND_CN: dict[str, str] = {"up": "上行", "down": "下行", "neutral": "震荡", "unknown": "未知"}
+
+
+def _normalize_trend(state: Any) -> str:
+    s = str(state or "").lower()
+    if s in ("uptrend", "up", "bull", "rising"):
+        return "up"
+    if s in ("downtrend", "down", "bear", "falling"):
+        return "down"
+    return "neutral"
+
+
+def resolve_verdicts(candidates: list[Candidate]) -> list[Candidate]:
+    """对每只标的给出单一裁决方向：``buy`` / ``sell`` / ``watch``。
+
+    口径：取该标的最新一条有效信号为基准，结合当前趋势状态——
+    信号方向与趋势一致则给出对应倾向；信号与趋势背离则降级 ``watch``；
+    其余历史反向信号随同一裁决口径标注，但不进入对应主榜单。
+    裁决仅为技术候选倾向，不构成买卖建议。
+    """
+    grouped: dict[str, list[Candidate]] = {}
+    for candidate in candidates:
+        grouped.setdefault(candidate.code, []).append(candidate)
+
+    for code, group in grouped.items():
+        latest = max(group, key=lambda c: c.signal_dt)
+        trend = _normalize_trend(getattr(latest.result, "trend_state", ""))
+        trend_cn = TREND_CN.get(trend, TREND_CN["unknown"])
+        base = f"最新信号 {latest.signal_kind}（{latest.signal_dt or '日期缺失'}），当前趋势：{trend_cn}"
+
+        if latest.direction == "buy":
+            if trend == "down":
+                verdict, reason = "watch", f"{base}；买点信号与下跌趋势不一致，列入观察等待结构确认"
+            else:
+                verdict, reason = "buy", f"{base}；偏多候选"
+        elif latest.direction == "sell":
+            if trend == "up":
+                verdict, reason = "watch", f"{base}；卖点信号与上涨趋势不一致，列入观察等待结构确认"
+            else:
+                verdict, reason = "sell", f"{base}；偏空候选"
+        else:
+            verdict, reason = "watch", f"{base}；方向不明确，列入观察"
+
+        for candidate in group:
+            candidate.verdict = verdict
+            candidate.verdict_reason = reason
+    return candidates
+
+
 def collect_candidates(
     results: Iterable[Any],
     screening: dict[str, Any],
@@ -188,6 +239,7 @@ def collect_candidates(
                 candidates.append(candidate)
     apply_news_factors(candidates, news_factors or {}, news_weight)
     candidates = _dedup_candidates(candidates)
+    resolve_verdicts(candidates)
     candidates.sort(key=lambda c: (-c.score, -c.strength, c.code, c.signal_kind))
     return candidates
 

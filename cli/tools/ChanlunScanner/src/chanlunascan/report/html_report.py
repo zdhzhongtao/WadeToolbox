@@ -19,26 +19,31 @@ def _fmt_price(value: Any) -> str:
     return f"{float(value):.2f}"
 
 
+VERDICT_CN = {"buy": "偏多候选", "sell": "偏空候选", "watch": "观察"}
+
+
 def _rows_html(rows: list[dict[str, Any]]) -> str:
     if not rows:
         return '<p class="empty">本期无满足条件的记录。</p>'
     cells = []
     for row in rows:
+        verdict_cn = VERDICT_CN.get(row.get("verdict", "watch"), "观察")
         cells.append(
             "<tr>"
             f"<td>{_esc(row['code'])}</td>"
-            f"<td>{_esc(row['direction'])}</td>"
+            f"<td>{_esc(verdict_cn)}</td>"
             f"<td>{_esc(row['signal_kind'])}</td>"
             f"<td>{_esc(row.get('signal_dt') or '-')}</td>"
             f"<td>{_esc(_fmt_price(row.get('signal_price', 0.0)))}</td>"
             f"<td>{_esc(f'{row['strength']:.2f}')}</td>"
             f"<td>{_esc(f'{row['score']:.2f}')}</td>"
+            f"<td>{_esc(row.get('verdict_reason') or '-')}</td>"
             f"<td>{_esc(row['summary'])}</td>"
             "</tr>"
         )
     header = (
-        "<tr><th>代码</th><th>方向</th><th>类别</th><th>信号日</th><th>信号价</th>"
-        "<th>强度</th><th>评分</th><th>摘要</th></tr>"
+        "<tr><th>代码</th><th>裁决</th><th>类别</th><th>信号日</th><th>信号价</th>"
+        "<th>强度</th><th>评分</th><th>裁决依据</th><th>摘要</th></tr>"
     )
     return f"<table><thead>{header}</thead><tbody>{''.join(cells)}</tbody></table>"
 

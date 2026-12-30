@@ -143,6 +143,27 @@ class TestScoring(unittest.TestCase):
         candidates = collect_candidates([FakeResult("A", signals)], SCREENING)
         self.assertEqual({c.signal_kind for c in candidates}, {"buy1", "buy2"})
 
+    def test_verdict_buy_in_uptrend(self):
+        result = FakeResult("A", [FakeSignal("buy1", "buy", 0.9, dt="2026-12-28")], trend_state="uptrend")
+        candidates = collect_candidates([result], SCREENING)
+        self.assertEqual(candidates[0].verdict, "buy")
+        self.assertTrue(candidates[0].verdict_reason)
+
+    def test_verdict_buy_against_downtrend_is_watch(self):
+        result = FakeResult("A", [FakeSignal("buy1", "buy", 0.9, dt="2026-12-28")], trend_state="downtrend")
+        candidates = collect_candidates([result], SCREENING)
+        self.assertEqual(candidates[0].verdict, "watch")
+
+    def test_verdict_sell_in_uptrend_is_watch(self):
+        result = FakeResult("A", [FakeSignal("sell1", "sell", 0.9, dt="2026-12-28")], trend_state="uptrend")
+        candidates = collect_candidates([result], SCREENING)
+        self.assertEqual(candidates[0].verdict, "watch")
+
+    def test_verdict_sell_in_downtrend(self):
+        result = FakeResult("A", [FakeSignal("sell1", "sell", 0.9, dt="2026-12-28")], trend_state="downtrend")
+        candidates = collect_candidates([result], SCREENING)
+        self.assertEqual(candidates[0].verdict, "sell")
+
 
 if __name__ == "__main__":
     unittest.main()

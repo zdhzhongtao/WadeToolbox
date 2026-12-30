@@ -28,6 +28,8 @@ def _candidate_dict(candidate: Candidate) -> dict[str, Any]:
         "name": candidate.name,
         "signal_kind": candidate.signal_kind,
         "direction": candidate.direction,
+        "verdict": candidate.verdict,
+        "verdict_reason": candidate.verdict_reason,
         "strength": round(candidate.strength, 4),
         "score": round(candidate.score, 4),
         "summary": candidate.summary,
@@ -35,6 +37,9 @@ def _candidate_dict(candidate: Candidate) -> dict[str, Any]:
         "signal_price": round(candidate.signal_price, 4),
         "news_factor": round(candidate.news_factor, 4),
     }
+
+
+VERDICT_CN: dict[str, str] = {"buy": "偏多候选", "sell": "偏空候选", "watch": "观察"}
 
 
 def _default_ledger() -> dict[str, Any]:
@@ -50,15 +55,20 @@ def build_report(
     ledger: dict[str, Any] | None = None,
     news: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """组装日报数据结构：买点分组、卖点分组、观察名单、台账、新闻背景、错误区与免责声明。"""
+    """组装日报数据结构：按裁决方向分买点榜、卖点榜、观察名单、台账、新闻、错误区与免责声明。"""
     buy: dict[str, list[dict[str, Any]]] = {"buy1": [], "buy2": []}
     sell: dict[str, list[dict[str, Any]]] = {"sell1": [], "sell2": []}
+    watch_rows: list[dict[str, Any]] = []
 
-    for candidate in candidates:
-        if candidate.signal_kind in BUY_KINDS:
-            buy[candidate.signal_kind].append(_candidate_dict(candidate))
-        elif candidate.signal_kind in SELL_KINDS:
-            sell[candidate.signal_kind].append(_candidate_dict(candidate))
+    ordered = list(candidates) + list(watchlist)
+    for candidate in ordered:
+        row = _candidate_dict(candidate)
+        if candidate.direction == "buy" and candidate.verdict == "buy":
+            buy[candidate.signal_kind].append(row)
+        elif candidate.direction == "sell" and candidate.verdict == "sell":
+            sell[candidate.signal_kind].append(row)
+        else:
+            watch_rows.append(row)
 
     return {
         "report_date": report_date or dt.date.today().isoformat(),
@@ -66,7 +76,7 @@ def build_report(
         "window": window,
         "buy_candidates": buy,
         "sell_candidates": sell,
-        "watchlist": [_candidate_dict(item) for item in watchlist],
+        "watchlist": watch_rows,
         "errors": [dict(error) for error in errors],
         "ledger": ledger or _default_ledger(),
         "news": news or {"factor_by_code": {}, "items": []},
@@ -81,18 +91,20 @@ def _fmt_price(value: Any) -> str:
 
 
 def _table(rows: list[dict[str, Any]]) -> str:
-    headers = ["代码", "方向", "类别", "信号日", "信号价", "强度", "评分", "摘要"]
+    headers = ["代码", "裁决", "类别", "信号日", "信号价", "强度", "评分", "裁决依据", "摘要"]
     lines = ["| " + " | ".join(headers) + " |", "|" + " --- |" * len(headers)]
     for row in rows:
+        verdict_cn = VERDICT_CN.get(row.get("verdict", "watch"), VERDICT_CN["watch"])
         lines.append(
-            "| {code} | {direction} | {kind} | {dt} | {price} | {strength:.2f} | {score:.2f} | {summary} |".format(
+            "| {code} | {verdict} | {kind} | {dt} | {price} | {strength:.2f} | {score:.2f} | {reason} | {summary} |".format(
                 code=row["code"],
-                direction=row["direction"],
+                verdict=verdict_cn,
                 kind=row["signal_kind"],
                 dt=row.get("signal_dt") or "-",
                 price=_fmt_price(row.get("signal_price", 0.0)),
                 strength=row["strength"],
                 score=row["score"],
+                reason=row.get("verdict_reason") or "-",
                 summary=row["summary"],
             )
         )

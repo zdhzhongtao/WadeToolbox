@@ -12,7 +12,7 @@ from chanlunascan.report.report import DISCLAIMER, build_report, render_markdown
 from chanlunascan.screening.scoring import Candidate
 
 
-def _candidate(code, kind, direction, strength, score, dt="", price=0.0):
+def _candidate(code, kind, direction, strength, score, dt="", price=0.0, verdict="watch"):
     return Candidate(
         code=code,
         name=code,
@@ -24,6 +24,7 @@ def _candidate(code, kind, direction, strength, score, dt="", price=0.0):
         result=None,
         signal_dt=dt,
         signal_price=price,
+        verdict=verdict,
     )
 
 
@@ -59,16 +60,26 @@ class TestReport(unittest.TestCase):
 
     def test_grouping_buy_and_sell(self):
         candidates = [
-            _candidate("A", "buy1", "buy", 0.9, 0.95),
-            _candidate("B", "buy2", "buy", 0.8, 0.80),
-            _candidate("C", "sell1", "sell", 0.85, 0.82),
-            _candidate("D", "sell2", "sell", 0.7, 0.70),
+            _candidate("A", "buy1", "buy", 0.9, 0.95, verdict="buy"),
+            _candidate("B", "buy2", "buy", 0.8, 0.80, verdict="buy"),
+            _candidate("C", "sell1", "sell", 0.85, 0.82, verdict="sell"),
+            _candidate("D", "sell2", "sell", 0.7, 0.70, verdict="sell"),
         ]
         report = build_report(candidates, [], [], WINDOW)
         self.assertEqual([row["code"] for row in report["buy_candidates"]["buy1"]], ["A"])
         self.assertEqual([row["code"] for row in report["buy_candidates"]["buy2"]], ["B"])
         self.assertEqual([row["code"] for row in report["sell_candidates"]["sell1"]], ["C"])
         self.assertEqual([row["code"] for row in report["sell_candidates"]["sell2"]], ["D"])
+
+    def test_watch_verdict_goes_to_watchlist(self):
+        candidates = [
+            _candidate("A", "buy1", "buy", 0.9, 0.95, verdict="watch"),
+            _candidate("B", "sell1", "sell", 0.85, 0.82, verdict="watch"),
+        ]
+        report = build_report(candidates, [], [], WINDOW)
+        self.assertEqual(report["buy_candidates"]["buy1"], [])
+        self.assertEqual(report["sell_candidates"]["sell1"], [])
+        self.assertEqual({row["code"] for row in report["watchlist"]}, {"A", "B"})
 
     def test_report_columns_show_signal_date_and_price(self):
         candidates = [_candidate("A", "buy1", "buy", 0.9, 0.95, dt="2026-12-28", price=12.34)]
@@ -96,8 +107,8 @@ class TestReport(unittest.TestCase):
             self.assertNotIn(forbidden, markdown)
 
     def test_watchlist_attached(self):
-        top = [_candidate("A", "buy1", "buy", 0.9, 0.95)]
-        watch = [_candidate("B", "buy2", "buy", 0.8, 0.80)]
+        top = [_candidate("A", "buy1", "buy", 0.9, 0.95, verdict="buy")]
+        watch = [_candidate("B", "buy2", "buy", 0.8, 0.80, verdict="watch")]
         report = build_report(top, watch, [], WINDOW)
         self.assertEqual([row["code"] for row in report["watchlist"]], ["B"])
 

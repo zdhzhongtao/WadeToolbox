@@ -12,7 +12,7 @@ from chanlunascan.report.report import DISCLAIMER, build_report, render_markdown
 from chanlunascan.screening.scoring import Candidate
 
 
-def _candidate(code, kind, direction, strength, score):
+def _candidate(code, kind, direction, strength, score, dt="", price=0.0):
     return Candidate(
         code=code,
         name=code,
@@ -22,6 +22,8 @@ def _candidate(code, kind, direction, strength, score):
         score=score,
         summary=f"{kind} 候选信号，强度 {strength:.2f}，综合评分 {score:.2f}",
         result=None,
+        signal_dt=dt,
+        signal_price=price,
     )
 
 
@@ -67,6 +69,18 @@ class TestReport(unittest.TestCase):
         self.assertEqual([row["code"] for row in report["buy_candidates"]["buy2"]], ["B"])
         self.assertEqual([row["code"] for row in report["sell_candidates"]["sell1"]], ["C"])
         self.assertEqual([row["code"] for row in report["sell_candidates"]["sell2"]], ["D"])
+
+    def test_report_columns_show_signal_date_and_price(self):
+        candidates = [_candidate("A", "buy1", "buy", 0.9, 0.95, dt="2026-12-28", price=12.34)]
+        report = build_report(candidates, [], [], WINDOW)
+        markdown = render_markdown(report)
+        self.assertIn("信号日", markdown)
+        self.assertIn("信号价", markdown)
+        self.assertIn("2026-12-28", markdown)
+        self.assertIn("12.34", markdown)
+        html = render_html(report)
+        self.assertIn("信号日", html)
+        self.assertIn("12.34", html)
 
     def test_disclaimer_present(self):
         report = build_report([], [], [], WINDOW)

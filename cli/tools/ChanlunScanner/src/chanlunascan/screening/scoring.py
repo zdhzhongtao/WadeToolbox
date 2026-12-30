@@ -153,6 +153,24 @@ def apply_news_factors(
     return candidates
 
 
+def _dedup_candidates(candidates: list[Candidate]) -> list[Candidate]:
+    """同一代码同一类别只保留一条：优先综合评分最高，平分时取信号日最新。
+
+    一只标的在一段行情里可能产生多条同类背驰信号；日报按"每股每类最新一条"
+    口径去重，避免重复候选挤占主榜单。
+    """
+    best: dict[tuple[str, str], Candidate] = {}
+    for candidate in candidates:
+        key = (candidate.code, candidate.signal_kind)
+        current = best.get(key)
+        if current is None:
+            best[key] = candidate
+            continue
+        if (candidate.score, candidate.signal_dt) > (current.score, current.signal_dt):
+            best[key] = candidate
+    return list(best.values())
+
+
 def collect_candidates(
     results: Iterable[Any],
     screening: dict[str, Any],
@@ -169,6 +187,7 @@ def collect_candidates(
             if candidate:
                 candidates.append(candidate)
     apply_news_factors(candidates, news_factors or {}, news_weight)
+    candidates = _dedup_candidates(candidates)
     candidates.sort(key=lambda c: (-c.score, -c.strength, c.code, c.signal_kind))
     return candidates
 

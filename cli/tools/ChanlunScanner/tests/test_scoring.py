@@ -21,14 +21,14 @@ SCREENING = {
 
 
 class FakeSignal:
-    def __init__(self, kind, direction, strength, note=""):
+    def __init__(self, kind, direction, strength, note="", dt="", price=0.0):
         self.kind = kind
         self.direction = direction
         self.strength = strength
         self.note = note
         self.bar_index = 0
-        self.price = 0.0
-        self.dt = ""
+        self.price = price
+        self.dt = dt
         self.related = {}
 
 
@@ -115,6 +115,33 @@ class TestScoring(unittest.TestCase):
             [result], SCREENING, news_factors={"A": 1.0}, news_weight=1.0
         )
         self.assertLessEqual(candidates[0].score, 1.0)
+
+    def test_dedup_keeps_higher_score_same_code_kind(self):
+        signals = [
+            FakeSignal("buy1", "buy", 0.9, dt="2026-12-20", price=10.0),
+            FakeSignal("buy1", "buy", 0.6, dt="2026-12-28", price=11.0),
+        ]
+        candidates = collect_candidates([FakeResult("A", signals)], SCREENING)
+        self.assertEqual(len(candidates), 1)
+        self.assertAlmostEqual(candidates[0].strength, 0.9)
+        self.assertEqual(candidates[0].signal_dt, "2026-12-20")
+
+    def test_dedup_takes_newer_dt_on_tie(self):
+        signals = [
+            FakeSignal("buy1", "buy", 0.9, dt="2026-12-20", price=10.0),
+            FakeSignal("buy1", "buy", 0.9, dt="2026-12-28", price=11.0),
+        ]
+        candidates = collect_candidates([FakeResult("A", signals)], SCREENING)
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0].signal_dt, "2026-12-28")
+
+    def test_dedup_keeps_distinct_kinds(self):
+        signals = [
+            FakeSignal("buy1", "buy", 0.9, dt="2026-12-20"),
+            FakeSignal("buy2", "buy", 0.8, dt="2026-12-21"),
+        ]
+        candidates = collect_candidates([FakeResult("A", signals)], SCREENING)
+        self.assertEqual({c.signal_kind for c in candidates}, {"buy1", "buy2"})
 
 
 if __name__ == "__main__":

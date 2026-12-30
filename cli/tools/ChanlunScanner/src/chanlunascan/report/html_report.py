@@ -13,6 +13,12 @@ def _esc(value: Any) -> str:
     return html.escape(str(value if value is not None else ""), quote=True)
 
 
+def _fmt_price(value: Any) -> str:
+    if value is None or float(value) <= 0.0:
+        return "-"
+    return f"{float(value):.2f}"
+
+
 def _rows_html(rows: list[dict[str, Any]]) -> str:
     if not rows:
         return '<p class="empty">本期无满足条件的记录。</p>'
@@ -23,13 +29,16 @@ def _rows_html(rows: list[dict[str, Any]]) -> str:
             f"<td>{_esc(row['code'])}</td>"
             f"<td>{_esc(row['direction'])}</td>"
             f"<td>{_esc(row['signal_kind'])}</td>"
+            f"<td>{_esc(row.get('signal_dt') or '-')}</td>"
+            f"<td>{_esc(_fmt_price(row.get('signal_price', 0.0)))}</td>"
             f"<td>{_esc(f'{row['strength']:.2f}')}</td>"
             f"<td>{_esc(f'{row['score']:.2f}')}</td>"
             f"<td>{_esc(row['summary'])}</td>"
             "</tr>"
         )
     header = (
-        "<tr><th>代码</th><th>方向</th><th>类别</th><th>强度</th><th>评分</th><th>摘要</th></tr>"
+        "<tr><th>代码</th><th>方向</th><th>类别</th><th>信号日</th><th>信号价</th>"
+        "<th>强度</th><th>评分</th><th>摘要</th></tr>"
     )
     return f"<table><thead>{header}</thead><tbody>{''.join(cells)}</tbody></table>"
 

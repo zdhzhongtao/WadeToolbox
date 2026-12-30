@@ -74,15 +74,23 @@ def build_report(
     }
 
 
+def _fmt_price(value: Any) -> str:
+    if value is None or float(value) <= 0.0:
+        return "-"
+    return f"{float(value):.2f}"
+
+
 def _table(rows: list[dict[str, Any]]) -> str:
-    headers = ["代码", "方向", "类别", "强度", "评分", "摘要"]
+    headers = ["代码", "方向", "类别", "信号日", "信号价", "强度", "评分", "摘要"]
     lines = ["| " + " | ".join(headers) + " |", "|" + " --- |" * len(headers)]
     for row in rows:
         lines.append(
-            "| {code} | {direction} | {kind} | {strength:.2f} | {score:.2f} | {summary} |".format(
+            "| {code} | {direction} | {kind} | {dt} | {price} | {strength:.2f} | {score:.2f} | {summary} |".format(
                 code=row["code"],
                 direction=row["direction"],
                 kind=row["signal_kind"],
+                dt=row.get("signal_dt") or "-",
+                price=_fmt_price(row.get("signal_price", 0.0)),
                 strength=row["strength"],
                 score=row["score"],
                 summary=row["summary"],

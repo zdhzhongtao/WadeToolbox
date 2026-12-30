@@ -53,6 +53,15 @@
     "enabled": true,
     "ledger_file": "%LOCALAPPDATA%/ChanlunScanner/ledger/signals.json"
   },
+  "portfolio": {
+    "holding_codes": [],
+    "file": null,
+    "include_closed": false
+  },
+  "holidays": {
+    "dates": [],
+    "workdays": []
+  },
   "news": {
     "enabled": false,
     "weight": 0.0,

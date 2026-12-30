@@ -54,18 +54,28 @@ def build_report(
     report_date: str | None = None,
     ledger: dict[str, Any] | None = None,
     news: dict[str, Any] | None = None,
+    holding_codes: Iterable[str] | None = None,
 ) -> dict[str, Any]:
-    """组装日报数据结构：按裁决方向分买点榜、卖点榜、观察名单、台账、新闻、错误区与免责声明。"""
+    """组装日报数据结构：按裁决方向分买点榜、卖点榜、观察名单、台账、新闻、错误区与免责声明。
+
+    卖点候选仅当代码属于持仓集合 ``holding_codes`` 时进入卖榜；非持仓标的只评估买点，
+    其卖点候选降级至观察名单。
+    """
     buy: dict[str, list[dict[str, Any]]] = {"buy1": [], "buy2": []}
     sell: dict[str, list[dict[str, Any]]] = {"sell1": [], "sell2": []}
     watch_rows: list[dict[str, Any]] = []
+    holding = {code for code in (holding_codes or [])}
 
     ordered = list(candidates) + list(watchlist)
     for candidate in ordered:
         row = _candidate_dict(candidate)
         if candidate.direction == "buy" and candidate.verdict == "buy":
             buy[candidate.signal_kind].append(row)
-        elif candidate.direction == "sell" and candidate.verdict == "sell":
+        elif (
+            candidate.direction == "sell"
+            and candidate.verdict == "sell"
+            and candidate.code in holding
+        ):
             sell[candidate.signal_kind].append(row)
         else:
             watch_rows.append(row)

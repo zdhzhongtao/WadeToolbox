@@ -65,7 +65,7 @@ class TestReport(unittest.TestCase):
             _candidate("C", "sell1", "sell", 0.85, 0.82, verdict="sell"),
             _candidate("D", "sell2", "sell", 0.7, 0.70, verdict="sell"),
         ]
-        report = build_report(candidates, [], [], WINDOW)
+        report = build_report(candidates, [], [], WINDOW, holding_codes=["C", "D"])
         self.assertEqual([row["code"] for row in report["buy_candidates"]["buy1"]], ["A"])
         self.assertEqual([row["code"] for row in report["buy_candidates"]["buy2"]], ["B"])
         self.assertEqual([row["code"] for row in report["sell_candidates"]["sell1"]], ["C"])
@@ -80,6 +80,15 @@ class TestReport(unittest.TestCase):
         self.assertEqual(report["buy_candidates"]["buy1"], [])
         self.assertEqual(report["sell_candidates"]["sell1"], [])
         self.assertEqual({row["code"] for row in report["watchlist"]}, {"A", "B"})
+
+    def test_sell_candidate_only_enters_sell_list_when_holding(self):
+        candidates = [
+            _candidate("C", "sell1", "sell", 0.85, 0.82, verdict="sell"),
+            _candidate("D", "sell1", "sell", 0.80, 0.80, verdict="sell"),
+        ]
+        report = build_report(candidates, [], [], WINDOW, holding_codes=["C"])
+        self.assertEqual([row["code"] for row in report["sell_candidates"]["sell1"]], ["C"])
+        self.assertEqual([row["code"] for row in report["watchlist"]], ["D"])
 
     def test_report_columns_show_signal_date_and_price(self):
         candidates = [_candidate("A", "buy1", "buy", 0.9, 0.95, dt="2026-12-28", price=12.34)]

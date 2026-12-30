@@ -57,6 +57,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "notify": {"mode": "file", "webhook_url": None},
     "data": {"cache_dir": "%LOCALAPPDATA%/ChanlunScanner/cache", "provider": "wind_export"},
     "tracking": {"enabled": True, "ledger_file": "%LOCALAPPDATA%/ChanlunScanner/ledger/signals.json"},
+    "portfolio": {"holding_codes": [], "file": None, "include_closed": False},
+    "holidays": {"dates": [], "workdays": []},
     "news": {
         "enabled": False,
         "weight": 0.0,

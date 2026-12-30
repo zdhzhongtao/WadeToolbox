@@ -136,6 +136,8 @@ def run_scan(
         "history_days": config["history_days"],
     }
     news_payload = {"factor_by_code": factor_map, "items": news_items}
+    portfolio_cfg = config.get("portfolio", {}) or {}
+    holding_codes = list(portfolio_cfg.get("holding_codes") or [])
     report = build_report(
         top,
         watchlist,
@@ -143,6 +145,7 @@ def run_scan(
         window,
         ledger=ledger_data,
         news=news_payload,
+        holding_codes=holding_codes,
     )
     report["report_mode"] = report_mode
 

@@ -160,7 +160,7 @@ ChanlunScanner/
 
 ## 5. 需要用户自行补充的内容
 
-1. **标的池**：在配置 `pool.codes` 填写代码，或在 `pool.external_list_file` 指向清单文件（每行一个代码，`#` 开头为注释）。
+1. **标的池**：默认已内置 2026-12-29 验证的 50 只流动性标的（清单见 `config/pool.txt`，与 `pool.codes` 一致，测试会校验两者不漂移）；如需更换，可在配置 `pool.codes` 填写代码，或在 `pool.external_list_file` 指向清单文件（每行一个代码，可附名称，`#` 开头为注释）。
 2. **每日行情导出**：由代理侧按交易日调用 Wind MCP 取数并落地缓存 JSON 到配置的 `data.cache_dir`；CLI 本身不完成这一步。离线演示可将 `data.provider` 设为 `sample` 使用合成序列。
 3. **规则参数**：`engine.*` 结构参数与 `screening.*` 评分阈值可在配置中调整；规则口径与流派差异见 `docs/CHANLUN_RULES.md`。
 
@@ -177,17 +177,18 @@ ChanlunScanner/
 - `data.cache_dir`：缓存目录；`data.provider`：`wind_export`（默认）或 `sample`（合成演示）。
 - `tracking.enabled`：是否写入 / 更新台账；`tracking.ledger_file`：台账 JSON 路径（目录自动创建，损坏文件回退空台账）。
 - `news.enabled`：是否读取新闻背景（默认关闭）；`news.weight`：新闻因子权重（默认 `0.0`，不影响技术评分）；`news.cache_dir`：新闻缓存目录；`news.provider`：`wind_export`。新闻标签只能来自外部导出文件，CLI 内不做 NLP / LLM 打分。
+- `schedule.enabled`：调度开关（默认 `false`，CLI 不创建系统定时任务）；`schedule.trade_days`：交易日口径（默认 `mon-fri`）；`schedule.market_close_time`：收盘时间（默认 `15:00`）；`schedule.data_ready_time`：可取当日日 K 的时点（默认 `15:30`）；`schedule.report_time`：目标出报时间（默认 `16:00`）。调度与推送通道需用户确认后另行配置。
 
 路径占位符：`%LOCALAPPDATA%`、`%APPDATA%`；非 Windows 分别映射到 `~/.local/share/ChanlunScanner` 与 `~/.config/ChanlunScanner`。
 
 ## 7. 调度现状（未启用）
 
-本工具**未创建任何系统定时任务**（无 cron、无 Windows 计划任务）。如需每日自动扫描，可在确认需求后自行配置：
+本工具**未创建任何系统定时任务**（无 cron、无 Windows 计划任务）。方案默认口径：交易日（周一至周五）收盘 `15:00` 后取当日日 K，约 `16:00` 出日报；`schedule` 配置段仅记录该默认值，`enabled` 为 `false`。如需每日自动扫描，可在确认需求后自行配置：
 
 - Windows：任务计划程序，定时调用 `chanlunascan.cmd scan`。
 - Linux / macOS：cron 条目，定时调用 `chanlunascan.sh scan`。
 
-调度方案说明见 `docs/ARCHITECTURE.md`；风险边界见 `docs/RISK_AND_LIMITS.md`。
+推送通道当前为本地文件（`notify.mode = file`）；webhook / 消息通道需确认 `webhook_url` 后再启用。调度方案说明见 `docs/ARCHITECTURE.md`；风险边界见 `docs/RISK_AND_LIMITS.md`。
 
 ## 8. 测试
 

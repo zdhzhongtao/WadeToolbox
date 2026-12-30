@@ -14,11 +14,28 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
+_HHMM_RE = re.compile(r"^\d{2}:\d{2}$")
+
 DEFAULT_CONFIG: dict[str, Any] = {
-    "pool": {"codes": [], "external_list_file": None},
+    "pool": {
+        "codes": [
+            "000001.SZ", "000063.SZ", "000333.SZ", "000338.SZ", "000425.SZ",
+            "000538.SZ", "000568.SZ", "000651.SZ", "000725.SZ", "000776.SZ",
+            "000792.SZ", "000858.SZ", "000977.SZ", "000988.SZ", "002001.SZ",
+            "002008.SZ", "000100.SZ", "000157.SZ", "000408.SZ", "000630.SZ",
+            "000657.SZ", "000807.SZ", "000893.SZ", "000933.SZ", "000938.SZ",
+            "000975.SZ", "000559.SZ", "000525.SZ", "000831.SZ", "000999.SZ",
+            "600036.SH", "600519.SH", "600030.SH", "600031.SH", "600276.SH",
+            "600309.SH", "600150.SH", "600406.SH", "600487.SH", "600584.SH",
+            "600183.SH", "600111.SH", "600028.SH", "600690.SH", "600660.SH",
+            "600019.SH", "600188.SH", "600438.SH", "600547.SH", "600460.SH",
+        ],
+        "external_list_file": None,
+    },
     "period": "10",
     "history_days": 320,
     "engine": {
@@ -45,6 +62,15 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "weight": 0.0,
         "cache_dir": "%LOCALAPPDATA%/ChanlunScanner/news",
         "provider": "wind_export",
+    },
+    "schedule": {
+        "enabled": False,
+        "trade_days": "mon-fri",
+        "market_close_time": "15:00",
+        "data_ready_time": "15:30",
+        "report_time": "16:00",
+        "note": "定时任务（cron / Windows 计划任务）需用户明确确认后另行配置；"
+        "CLI 本身不创建系统调度、不自动推送，也不接入下单通道。",
     },
 }
 
@@ -141,6 +167,15 @@ def validate_config(cfg: dict[str, Any]) -> None:
     news = cfg["news"]
     if not isinstance(news, dict) or "weight" not in news:
         raise ValueError("配置缺少必需键: news.weight")
+
+    schedule = cfg.get("schedule")
+    if schedule is not None:
+        if not isinstance(schedule, dict):
+            raise ValueError("schedule 必须为对象")
+        for time_key in ("market_close_time", "data_ready_time", "report_time"):
+            value = schedule.get(time_key)
+            if value is not None and not _HHMM_RE.match(str(value)):
+                raise ValueError(f"schedule.{time_key} 必须为 HH:MM 格式")
 
 
 def load_config(path: str | None = None) -> dict[str, Any]:

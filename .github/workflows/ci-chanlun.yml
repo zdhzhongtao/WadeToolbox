@@ -1,0 +1,30 @@
+name: CI - 缠论扫描 ChanlunScanner
+
+on:
+  push:
+    branches: [main, 'feature/**']
+    paths:
+      - 'cli/tools/ChanlunScanner/**'
+      - '.github/workflows/ci-chanlun.yml'
+  pull_request:
+    paths:
+      - 'cli/tools/ChanlunScanner/**'
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 运行单元测试（标准库 unittest，零第三方运行依赖）
+        working-directory: cli/tools/ChanlunScanner
+        env:
+          PYTHONPATH: src
+        run: python -m unittest discover -s tests -v

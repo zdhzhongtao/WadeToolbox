@@ -60,4 +60,8 @@ __pycache__/
 .venv/
 cli/tools/*/archive/
 cli/tools/*/exports/
+cli/tools/ChanlunScanner/.scratch/
+# 数据包源码已入库，不受上面通用 data/ 忽略规则影响（仅放行 .py，字节码仍忽略）
+!cli/tools/ChanlunScanner/src/chanlunascan/data/
+!cli/tools/ChanlunScanner/src/chanlunascan/data/*.py
 

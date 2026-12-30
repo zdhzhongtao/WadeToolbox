@@ -4,7 +4,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from chanlunascan.screening.pool import merge_pool, normalize_codes, read_list_file
+from chanlunascan.screening.pool import (
+    is_stock_code,
+    merge_pool,
+    normalize_codes,
+    read_list_file,
+    split_code_name,
+)
 
 
 class TestPool(unittest.TestCase):
@@ -15,6 +21,18 @@ class TestPool(unittest.TestCase):
         codes = ["AAA", "BBB", "AAA", "  CCC  ", "BBB"]
         self.assertEqual(normalize_codes(codes), ["AAA", "BBB", "CCC"])
 
+    def test_split_code_name_strips_label(self):
+        self.assertEqual(split_code_name("000001.SZ 平安银行"), "000001.SZ")
+        self.assertEqual(split_code_name("600519.SH\t贵州茅台"), "600519.SH")
+        self.assertEqual(split_code_name("600000.SH"), "600000.SH")
+        self.assertEqual(split_code_name(""), "")
+
+    def test_is_stock_code_shape(self):
+        self.assertTrue(is_stock_code("000001.SZ"))
+        self.assertTrue(is_stock_code("600519.SH"))
+        self.assertFalse(is_stock_code("DEMO01"))
+        self.assertFalse(is_stock_code(""))
+
     def test_read_list_file_skips_comments_and_blank(self):
         list_file = self.tmp / "pool.txt"
         list_file.write_text(
@@ -22,6 +40,14 @@ class TestPool(unittest.TestCase):
             encoding="utf-8",
         )
         self.assertEqual(read_list_file(str(list_file)), ["AAA", "BBB", "CCC"])
+
+    def test_read_list_file_strips_names(self):
+        list_file = self.tmp / "pool.txt"
+        list_file.write_text(
+            "000001.SZ 平安银行\n600519.SH 贵州茅台\n# 注释\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(read_list_file(str(list_file)), ["000001.SZ", "600519.SH"])
 
     def test_read_missing_file_returns_empty(self):
         self.assertEqual(read_list_file(str(self.tmp / "missing.txt")), [])

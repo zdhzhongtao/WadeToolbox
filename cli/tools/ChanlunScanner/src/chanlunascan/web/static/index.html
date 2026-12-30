@@ -81,6 +81,11 @@
   .form-msg { margin-top: 6px; }
   .form-msg.ok { color: var(--sell); }
   .form-msg.err { color: var(--buy); }
+  .badge { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 11px; white-space: nowrap; }
+  .badge.rec { background: #e0f2fe; color: #0369a1; }
+  .badge.cur { background: #dcfce7; color: #166534; }
+  button.mini { padding: 5px 8px; font-size: 12px; }
+  button.mini:disabled { background: #9ca3af; cursor: default; }
 
   /* 登录视图 */
   #login-view { display: flex; justify-content: center; padding: 48px 16px; }
@@ -239,9 +244,11 @@
         <thead><tr>
           <th>策略名</th><th>说明</th><th>成交数</th><th>盈利</th><th>亏损</th>
           <th>胜率</th><th>盈亏因子</th><th>最大回撤</th><th>总收益</th><th>期末净值</th>
+          <th>综合评分</th><th>推荐</th><th>状态</th><th>操作</th>
         </tr></thead>
         <tbody></tbody>
       </table>
+      <div id="compare-msg" class="form-msg"></div>
       <div class="meta-line" style="margin-top:10px;">选中策略的净值曲线与成交明细：</div>
       <svg id="compare-equity-chart" viewBox="0 0 1000 180" aria-label="选中策略净值曲线"></svg>
       <table id="compare-trade-table" style="margin-top:12px;">
@@ -267,6 +274,14 @@
       </div>
       <div id="config-msg" class="form-msg"></div>
       <div class="config-grid" id="config-form"></div>
+      <div class="config-group" id="password-group" style="margin-top:12px;">
+        <h3>修改登录密码</h3>
+        <div class="field"><label for="pwd-old">旧密码</label><input type="password" id="pwd-old" autocomplete="current-password"></div>
+        <div class="field"><label for="pwd-new">新密码（至少 6 位）</label><input type="password" id="pwd-new" autocomplete="new-password"></div>
+        <div class="field"><label for="pwd-confirm">确认新密码</label><input type="password" id="pwd-confirm" autocomplete="new-password"></div>
+        <button id="pwd-submit">更新密码</button>
+        <div id="pwd-msg" class="form-msg"></div>
+      </div>
     </section>
 
     <!-- 数据导出 -->
@@ -302,6 +317,10 @@ const state = {
   backtest: null,
   config: null,
   compareResults: [],
+  compareTable: [],
+  profiles: [],
+  activeProfile: null,
+  activeProfileName: "-",
   selectedProfile: null,
   reports: [],
   authed: false,
@@ -430,7 +449,7 @@ async function loadMeta() {
     if (key === state.period) opt.selected = true;
     periodSelect.appendChild(opt);
   });
-  document.getElementById("strategy-name").textContent = state.meta.strategy || "-";
+  document.getElementById("strategy-name").textContent = state.activeProfileName || state.meta.strategy || "-";
   document.getElementById("pool-count").textContent = String((state.meta.pool || []).length);
   // 导出周期下拉复用
   const exportPeriod = document.getElementById("export-period");
@@ -442,6 +461,15 @@ async function loadMeta() {
     if (key === state.period) opt.selected = true;
     exportPeriod.appendChild(opt);
   });
+}
+
+async function loadProfiles() {
+  const data = await fetchJSON("/api/profiles");
+  state.profiles = data.profiles || [];
+  state.activeProfile = data.active || null;
+  const matched = state.profiles.find((p) => p.id === state.activeProfile);
+  state.activeProfileName = matched ? matched.name : (state.activeProfile || "-");
+  document.getElementById("strategy-name").textContent = state.activeProfileName;
 }
 
 async function loadCodes() {
@@ -853,6 +881,7 @@ function renderTradeTable(trades, tbodyEl) {
 // --------------------------------------------------------------------------- #
 
 async function loadCompare(run) {
+  await loadProfiles();
   const url = "/api/compare" + (run ? "?run=1" : "");
   const data = await fetchJSON(url);
   state.compareResults = data.results || [];
@@ -868,18 +897,30 @@ async function loadCompare(run) {
 }
 
 function renderCompareTable(table) {
+  state.compareTable = table || [];
   const tbody = document.querySelector("#compare-table tbody");
   tbody.innerHTML = "";
-  if (!table.length) {
+  if (!state.compareTable.length) {
     const tr = document.createElement("tr");
-    tr.innerHTML = "<td colspan='10' class='note'>暂无对比结果</td>";
+    tr.innerHTML = "<td colspan='14' class='note'>暂无对比结果</td>";
     tbody.appendChild(tr);
     return;
   }
-  table.forEach((item) => {
+  state.compareTable.forEach((item) => {
     const tr = document.createElement("tr");
     tr.className = "profile-row";
+    const isActive = item.profile_id === state.activeProfile;
     if (item.profile_id === state.selectedProfile) tr.classList.add("active");
+    if (isActive) tr.classList.add("current");
+    const badgeRec = item.recommended
+      ? "<span class='badge rec'>推荐</span>"
+      : "<span class='note'>-</span>";
+    const badgeCur = isActive
+      ? "<span class='badge cur'>当前策略</span>"
+      : "<span class='note'>-</span>";
+    const btn = isActive
+      ? "<button class='mini' disabled>当前策略</button>"
+      : "<button class='mini adopt-btn' data-id='" + escapeHtml(item.profile_id) + "'>采用为当前策略</button>";
     tr.innerHTML =
       "<td>" + escapeHtml(item.name) + "</td>" +
       "<td class='note'>" + escapeHtml(item.description || "") + "</td>" +
@@ -890,15 +931,49 @@ function renderCompareTable(table) {
       "<td>" + fmtNum(item.profit_factor) + "</td>" +
       "<td>" + fmtPct(item.max_drawdown) + "</td>" +
       "<td>" + fmtPct(item.total_return) + "</td>" +
-      "<td>" + fmtNum(item.final_equity) + "</td>";
-    tr.addEventListener("click", () => {
+      "<td>" + fmtNum(item.final_equity) + "</td>" +
+      "<td>" + fmtNum(item.score) + "</td>" +
+      "<td>" + badgeRec + "</td>" +
+      "<td>" + badgeCur + "</td>" +
+      "<td>" + btn + "</td>";
+    tr.addEventListener("click", (ev) => {
+      if (ev.target.closest(".adopt-btn")) return;
       state.selectedProfile = item.profile_id;
       const matched = state.compareResults.find((r) => r.profile_id === item.profile_id);
-      renderCompareTable(table);
+      renderCompareTable(state.compareTable);
       if (matched) renderCompareProfile(matched);
     });
+    const adoptBtn = tr.querySelector(".adopt-btn");
+    if (adoptBtn) {
+      adoptBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        adoptProfile(item.profile_id);
+      });
+    }
     tbody.appendChild(tr);
   });
+}
+
+async function adoptProfile(profileId) {
+  const msg = document.getElementById("compare-msg");
+  try {
+    const data = await fetchJSON("/api/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ strategy: { active: profileId } }),
+    });
+    state.activeProfile = profileId;
+    if (data.config) state.config = data.config;
+    const matched = state.profiles.find((p) => p.id === profileId);
+    state.activeProfileName = matched ? matched.name : profileId;
+    document.getElementById("strategy-name").textContent = state.activeProfileName;
+    msg.textContent = "已采用：" + state.activeProfileName;
+    msg.className = "form-msg ok";
+    renderCompareTable(state.compareTable);
+  } catch (err) {
+    msg.textContent = err.message;
+    msg.className = "form-msg err";
+  }
 }
 
 function renderCompareProfile(item) {
@@ -973,6 +1048,11 @@ async function loadReportDetail(date) {
       "<td>" + fmtNum(c.strength !== undefined ? c.strength : c.score) + "</td></tr>";
   });
   html += "</tbody></table>";
+  const strat = report.strategy;
+  if (strat && strat.name) {
+    html += "<div class='meta-line' style='margin-top:8px;'>当前策略：" +
+      escapeHtml(strat.name) + (strat.description ? "（" + escapeHtml(strat.description) + "）" : "") + "</div>";
+  }
   html += "<div class='meta-line' style='margin-top:8px;'>观察名单：" + watch.length + "　异常：" + errors.length + "</div>";
   box.innerHTML = html;
 }
@@ -1219,6 +1299,43 @@ async function saveConfig() {
   }
 }
 
+async function submitPassword() {
+  const msg = document.getElementById("pwd-msg");
+  const oldPwd = document.getElementById("pwd-old").value;
+  const newPwd = document.getElementById("pwd-new").value;
+  const confirmPwd = document.getElementById("pwd-confirm").value;
+  if (!oldPwd || !newPwd) {
+    msg.textContent = "请填写旧密码与新密码";
+    msg.className = "form-msg err";
+    return;
+  }
+  if (newPwd.length < 6) {
+    msg.textContent = "新密码长度不能少于 6 位";
+    msg.className = "form-msg err";
+    return;
+  }
+  if (newPwd !== confirmPwd) {
+    msg.textContent = "两次输入的新密码不一致";
+    msg.className = "form-msg err";
+    return;
+  }
+  try {
+    await fetchJSON("/api/password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ old_password: oldPwd, new_password: newPwd }),
+    });
+    msg.textContent = "密码已更新";
+    msg.className = "form-msg ok";
+    document.getElementById("pwd-old").value = "";
+    document.getElementById("pwd-new").value = "";
+    document.getElementById("pwd-confirm").value = "";
+  } catch (err) {
+    msg.textContent = err.message;
+    msg.className = "form-msg err";
+  }
+}
+
 // --------------------------------------------------------------------------- #
 // 数据导出
 // --------------------------------------------------------------------------- #
@@ -1298,6 +1415,7 @@ document.getElementById("login-submit").addEventListener("click", doLogin);
 document.getElementById("logout-btn").addEventListener("click", doLogout);
 document.getElementById("compare-rerun").addEventListener("click", () => loadCompare(true));
 document.getElementById("config-save").addEventListener("click", saveConfig);
+document.getElementById("pwd-submit").addEventListener("click", submitPassword);
 document.getElementById("export-download").addEventListener("click", doExport);
 
 document.getElementById("tabs").addEventListener("click", (ev) => {
@@ -1315,6 +1433,7 @@ document.getElementById("tabs").addEventListener("click", (ev) => {
 
 async function bootstrapApp() {
   await loadMeta();
+  await loadProfiles();
   await loadCodes();
   await loadPortfolio();
   await loadBacktest();

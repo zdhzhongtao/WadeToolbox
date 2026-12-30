@@ -16,10 +16,15 @@ import hashlib
 import hmac
 import secrets
 import threading
+import time
 from typing import Any, Optional
 
 PBKDF2_ITERATIONS = 260_000
 _ALGO = "sha256"
+
+#: 会话空闲超时（秒）；超过该时长未活动的会话在 :meth:`SessionStore.get` 时被清除。
+#: 测试可在构造实例后覆盖实例属性 ``idle_seconds`` 以缩短阈值，无需第三方时间库。
+SESSION_IDLE_SECONDS: int = 30 * 60
 
 
 def hash_password(password: str, salt: bytes | None = None) -> dict[str, Any]:
@@ -75,25 +80,49 @@ class SessionStore:
     """进程内会话表；线程安全。
 
     会话 id 由 :func:`secrets.token_urlsafe` 生成；会话值为登录用户名。
+    每个会话记录最后活动单调时钟时间；空闲超过 ``idle_seconds`` 后在 ``get`` 时
+    返回 ``None`` 并清除该 sid。
     """
 
-    def __init__(self) -> None:
+    def __init__(self, idle_seconds: Optional[float] = None) -> None:
         self._lock = threading.Lock()
-        self._sessions: dict[str, str] = {}
+        self._sessions: dict[str, tuple[str, float]] = {}
+        self.idle_seconds: float = (
+            idle_seconds if idle_seconds is not None else float(SESSION_IDLE_SECONDS)
+        )
 
     def create(self, user: str) -> str:
-        """签发新会话 id 并绑定用户名。"""
+        """签发新会话 id 并绑定用户名；同时记录初始活动时间。"""
         sid = secrets.token_urlsafe(32)
+        now = time.monotonic()
         with self._lock:
-            self._sessions[sid] = user
+            self._sessions[sid] = (user, now)
         return sid
 
+    def touch(self, sid: str) -> None:
+        """刷新指定会话的最后活动时间；不存在时静默忽略。"""
+        if not sid:
+            return
+        now = time.monotonic()
+        with self._lock:
+            entry = self._sessions.get(sid)
+            if entry is not None:
+                self._sessions[sid] = (entry[0], now)
+
     def get(self, sid: str) -> Optional[str]:
-        """按会话 id 取用户名；不存在返回 ``None``。"""
+        """按会话 id 取用户名；不存在、已过期返回 ``None``（过期会话一并清除）。"""
         if not sid:
             return None
+        now = time.monotonic()
         with self._lock:
-            return self._sessions.get(sid)
+            entry = self._sessions.get(sid)
+            if entry is None:
+                return None
+            user, last_active = entry
+            if now - last_active > self.idle_seconds:
+                self._sessions.pop(sid, None)
+                return None
+            return user
 
     def destroy(self, sid: str) -> None:
         """销毁指定会话；不存在时静默忽略。"""
@@ -104,6 +133,21 @@ class SessionStore:
         """清空全部会话。"""
         with self._lock:
             self._sessions.clear()
+
+
+def change_password(stored: dict[str, Any], old_password: str, new_password: str) -> dict[str, Any]:
+    """校验旧密码并返回新密码的哈希字典。
+
+    :param stored: 当前已存哈希字典（``verify_password`` 校验对象）。
+    :param old_password: 旧明文密码；不通过抛 ``ValueError("旧密码不正确")``。
+    :param new_password: 新明文密码；长度 < 6 抛 :class:`ValueError`。
+    :return: :func:`hash_password(new_password)` 新哈希字典；调用方自行写回配置。
+    """
+    if not verify_password(old_password, stored):
+        raise ValueError("旧密码不正确")
+    if new_password is None or len(str(new_password)) < 6:
+        raise ValueError("新密码长度不能少于 6 位")
+    return hash_password(str(new_password))
 
 
 def ensure_auth(web_cfg: dict[str, Any]) -> dict[str, Any]:

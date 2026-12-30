@@ -191,9 +191,9 @@ config.load_config
 
 已交付标准库 `http.server` 承载的 Web 后台（`src/chanlunascan/web/`），页面与 CLI 共用策略、持仓簿、回测与扫描内核：
 
-- **鉴权**：`auth.py` 口令 PBKDF2 哈希 + 内存会话表；单管理员 Cookie 会话；受保护接口未登录返回 401。无多用户体系、无 HTTPS、无改密流程与会话超时。
+- **鉴权**：`auth.py` 口令 PBKDF2 哈希 + 内存会话表；单管理员 Cookie 会话，30 分钟空闲超时；受保护接口未登录返回 401；`change_password` 校验旧密码后更新哈希。无多用户体系、无 HTTPS、无登录失败锁定。
 - **K 线结构标注**：SVG 蜡烛图 + 量能副图，中枢矩形、笔折线、一 / 二类买卖点箭头与信号明细表。
-- **策略对比**：`strategy/profiles.py` 管理参数集；`backtest/compare.py` 逐 profile 跑离线回测，汇总绩效表、净值曲线与成交表；区分引擎结构候选与策略入选榜单。
+- **策略对比与选优**：`strategy/profiles.py` 管理基线 + 5 套内置参数集；`backtest/compare.py` 逐 profile 跑离线回测，`score_strategy` 计算风险调整综合评分（收益 / 回撤为主，胜率与盈亏因子温和加成；成交笔数不足或缺收益返回 `None` 不参与排名），结果按评分排序、达标首项标注推荐；页面"采用为当前策略"把激活项落盘。`cli.run_scan` 解析激活 profile，将合并后的 screening / engine / backtest 覆盖进配置，报表写入 `strategy` 标识；调度线程、CLI 与手动触发共用该口径。区分引擎结构候选与策略入选榜单。
 - **报表归档**：`report/archive.py` 按日期归档扫描产物，页面历史列表与明细查看。
 - **配置页面**：`config_store.py` 白名单字段更新与落盘；标的池、筛选、引擎、回测、节假日、监听参数可在页面维护。
 - **数据导出**：`export_data.py` 缓存记录 JSON / CSV 导出。
@@ -230,7 +230,8 @@ CLI 扫描命令本身不带定时实体；Web 服务在 `schedule.enabled` 为�
 
 - `base.py`：`Strategy` 协议——`name: str`；`select(results, screening, news_factors=None, news_weight=0.0) -> list[Candidate]`；`rank(candidates, max_results) -> list[Candidate]`。候选类型复用 `screening.scoring.Candidate`。
 - `default.py`：`DefaultStrategy` 包装现有 `collect_candidates` 与 `rank_candidates`；模块级 `REGISTRY` 字典与 `get_strategy(name)`；策略名未注册时回退 `default` 并把说明追加到 `FALLBACK_NOTES`，不抛致命错误。
-- 策略只负责候选收集与排序，不生成委托指令；新增策略在 `REGISTRY` 登记后由配置 `strategy.name` 切换。
+- `profiles.py`：参数集清单（内置基线 + 5 套差异化档）、激活项解析、基线深合并；`resolve_profile` 输出合并后的 screening / engine / backtest 段，供扫描与回测复用。
+- 策略只负责候选收集与排序，不生成委托指令；新增策略在 `REGISTRY` 登记后由配置 `strategy.name` 切换；参数集差异由 `strategy.profiles` 表达，激活项由 `strategy.active` 指定。
 
 ### 10.2 持仓 / 关注簿 `portfolio/book.py`
 

@@ -78,9 +78,9 @@ chanlunascan list-pool
 
 `web` 子命令启动标准库 `http.server` 承载的页面，单文件内联 CSS / 原生 JS / SVG，**无外部 CDN、字体或图表库**，离线可用：
 
-- **登录鉴权**：管理员账号由配置 `web.admin_user`（默认 `admin`）指定；首次启动若 `web.auth` 为空，系统生成随机初始密码并打印在控制台（仅本次显示）；会话以 Cookie 维持，受保护接口未登录返回 401。当前未提供页面改密流程，也无登录失败锁定与会话超时。
+- **登录鉴权**：管理员账号由配置 `web.admin_user`（默认 `admin`）指定；首次启动若 `web.auth` 为空，系统生成随机初始密码并打印在控制台（仅本次显示）；会话以 Cookie 维持，受保护接口未登录返回 401。页面提供修改密码表单（校验旧密码）；会话有 30 分钟空闲超时，超时后需重新登录。仍无登录失败锁定、无多用户体系。
 - **K 线结构标注**：蜡烛图 + 成交量副图；中枢半透明矩形；笔折线；一类 / 二类买点向上箭头、一类 / 二类卖点向下箭头；信号表列出类别、方向、日期、价格、强度与说明。周期可切换日 K（10）/ 周 K（11）/ 月 K（12）。
-- **策略对比**：`strategy.profiles` 定义多个参数集（阈值、类别开关、权重、引擎与回测参数覆盖）；页面并列展示各策略的成交数、胜率、盈亏因子、最大回撤、总收益、期末净值，选中后查看其净值曲线与成交流水。榜单候选由缠论引擎结构信号经策略筛选排序得到，页面区分"引擎结构候选"与"策略入选榜单"。
+- **策略对比与选优**：内置基线 `default` 与 5 套差异化参数集（稳健型、均衡型、进取型、买点优先、低回撤），每套覆盖筛选阈值、类别开关、权重与回测仓位 / 持仓上限；`strategy.profiles` 也可追加自定义参数集。页面并列展示成交数、胜率、盈亏因子、最大回撤、总收益、期末净值与风险调整综合评分；评分达标者标注"推荐"，选中后查看净值曲线与成交流水。点击"采用为当前策略"即把该 profile 设为激活项并落盘；此后每日扫描（调度线程 / CLI / 手动触发）都按激活策略的参数产出报表，报表标注当前策略名称与说明。榜单候选由缠论引擎结构信号经策略筛选排序得到，页面区分"引擎结构候选"与"策略入选榜单"。
 - **报表历史**：每次扫描产物按日期归档到 `report.out_dir/history/<日期>/`；页面列表展示买 / 卖 / 观察 / 异常计数，点击查看当日候选明细。
 - **参数配置页面**：标的池、周期、回看天数、引擎参数、筛选阈值与开关、权重、回测参数、节假日日期、监听地址端口与管理员账号均可在页面修改；白名单内字段写回运行期配置，指定 `--config` 时同步落盘用户 JSON。
 - **数据导出**：按代码与周期导出本地缓存记录为 JSON 或 CSV（列：date, dt, open, high, low, close, volume, amount, turnover, avg_price）。
@@ -221,7 +221,7 @@ ChanlunScanner/
 - `notify.mode`：`file`（默认本地落盘）或 `webhook`（仅占位，需配置 `webhook_url`，默认关闭）。
 - `data.cache_dir`：缓存目录；`data.provider`：`wind_export`（默认）或 `sample`（合成演示）。
 - `tracking.enabled`：是否写入 / 更新台账；`tracking.ledger_file`：台账 JSON 路径（目录自动创建，损坏文件回退空台账）。
-- `strategy.name`：注册表策略实例名（默认 `default`）；`strategy.active`：当前选中的 profile id；`strategy.profiles`：策略参数集列表（每项含 `id`、`name`、`description` 与 `screening` / `engine` / `backtest` 覆盖段），供多策略离线对比。
+- `strategy.name`：注册表策略实例名（默认 `default`）；`strategy.active`：当前选中的 profile id（每日扫描按该 profile 的覆盖参数执行）；`strategy.profiles`：策略参数集列表（每项含 `id`、`name`、`description` 与 `screening` / `engine` / `backtest` 覆盖段）；内置 5 套，可追加自定义。对比按风险调整综合评分排序，成交笔数不足或缺收益的策略不参与排名推荐。
 - `news.enabled`：是否读取新闻背景（默认关闭）；`news.weight`：新闻因子权重（默认 `0.0`，不影响技术评分）；`news.cache_dir`：新闻缓存目录；`news.provider`：`wind_export`。新闻标签只能来自外部导出文件，CLI 内不做 NLP / LLM 打分。
 - `schedule.enabled`：调度开关（默认 `false`）；为真时 Web 服务进程内启动后台线程，在交易日 `report_time` 后触发一次扫描归档；不注册系统 cron / 计划任务，停机期间错过的交易日不补跑。`schedule.trade_days`：交易日口径；`schedule.market_close_time` / `data_ready_time` / `report_time`：收盘、可取数、出报时点（HH:MM）。
 - `web.host` / `web.port`：监听地址与端口（默认 `127.0.0.1` / `8765`）；`web.admin_user`：管理员账号（默认 `admin`）；`web.auth`：口令哈希与盐值（首次启动自动生成，不在页面回显）。

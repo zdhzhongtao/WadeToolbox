@@ -26,6 +26,7 @@ from chanlunascan.report.report import build_report, render_markdown
 from chanlunascan.screening.pool import merge_pool
 from chanlunascan.screening.scoring import collect_candidates, rank_candidates
 from chanlunascan.strategy import get_strategy
+from chanlunascan.strategy.profiles import get_active_profile_id, resolve_profile
 from chanlunascan.tracking.ledger import SignalLedger
 
 
@@ -69,7 +70,17 @@ def run_scan(
     news_provider: Optional[Any] = None,
     tracking_enabled: bool = True,
 ) -> dict[str, Any]:
-    """执行 取数 -> 分析 -> 评分 -> 台账记录/了结 -> 报告 -> 落盘 流水线。"""
+    """执行 取数 -> 分析 -> 评分 -> 台账记录/了结 -> 报告 -> 落盘 流水线。
+
+    扫描前按激活 profile 解析基线覆盖，把 ``screening`` / ``engine`` / ``backtest``
+    三段合并结果写回 config；报表对象标注当前策略标识。未知 profile id 回退 default。
+    """
+    active_id = get_active_profile_id(config)
+    resolved = resolve_profile(config, active_id)
+    config["screening"] = resolved["screening"]
+    config["engine"] = resolved["engine"]
+    config["backtest"] = resolved["backtest"]
+
     pool = merge_pool(config)
     period = str(config["period"])
     today = dt.date.today()
@@ -161,6 +172,11 @@ def run_scan(
         holding_codes=holding_codes,
     )
     report["report_mode"] = report_mode
+    report["strategy"] = {
+        "id": resolved["profile_id"],
+        "name": resolved["name"],
+        "description": resolved["description"],
+    }
 
     markdown = render_markdown(report)
     html_text = render_html(report) if config["report"].get("include_html") else None

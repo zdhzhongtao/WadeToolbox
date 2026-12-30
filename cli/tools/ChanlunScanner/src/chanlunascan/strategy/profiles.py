@@ -20,6 +20,16 @@ _BASELINE_PROFILE: dict[str, Any] = {
     "builtin": True,
 }
 
+#: 内置差异化策略参数集的 id；参数本体存放在 ``DEFAULT_CONFIG["strategy"]["profiles"]``
+#: 与 ``config/default_config.json``（两者必须同步）。``default`` 基线不在此列。
+BUILTIN_PROFILE_IDS: tuple[str, ...] = (
+    "conservative",
+    "balanced",
+    "aggressive",
+    "buy_focus",
+    "low_drawdown",
+)
+
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     out = copy.deepcopy(base)
@@ -32,8 +42,13 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
 
 
 def list_profiles(config: dict[str, Any]) -> list[dict[str, Any]]:
-    """返回内置基线 + 用户配置 profiles 列表；缺失字段补齐默认值。"""
+    """返回内置基线 + 配置 profiles（含内置 5 套）；缺失字段补齐默认值。
+
+    内置参数本体来自 ``config["strategy"]["profiles"]``；重复 id 去重，内置 id 标记
+    ``builtin=True``，用户自定义条目为 ``builtin=False``。
+    """
     profiles: list[dict[str, Any]] = [dict(_BASELINE_PROFILE)]
+    seen: set[str] = {DEFAULT_PROFILE_ID}
     strategy_cfg = config.get("strategy") or {}
     raw_profiles = strategy_cfg.get("profiles") or []
     if not isinstance(raw_profiles, list):
@@ -43,6 +58,9 @@ def list_profiles(config: dict[str, Any]) -> list[dict[str, Any]]:
         if not isinstance(raw, dict):
             continue
         profile_id = str(raw.get("id") or f"profile-{index + 1}")
+        if profile_id in seen:
+            continue
+        seen.add(profile_id)
         name = str(raw.get("name") or profile_id)
         description = str(raw.get("description") or "")
         profiles.append(
@@ -50,7 +68,7 @@ def list_profiles(config: dict[str, Any]) -> list[dict[str, Any]]:
                 "id": profile_id,
                 "name": name,
                 "description": description,
-                "builtin": False,
+                "builtin": profile_id in BUILTIN_PROFILE_IDS,
                 "screening": copy.deepcopy(raw.get("screening") or {}),
                 "engine": copy.deepcopy(raw.get("engine") or {}),
                 "backtest": copy.deepcopy(raw.get("backtest") or {}),

@@ -32,7 +32,12 @@ from chanlunascan.report.backtest_report import render_backtest_markdown
 from chanlunascan.screening.pool import merge_pool
 from chanlunascan.strategy import get_strategy
 from chanlunascan.strategy.profiles import get_active_profile_id, list_profiles
-from chanlunascan.web.auth import SessionStore, ensure_auth, verify_password
+from chanlunascan.web.auth import (
+    SessionStore,
+    change_password,
+    ensure_auth,
+    verify_password,
+)
 from chanlunascan.web.config_store import (
     get_public_config,
     save_user_config,
@@ -349,7 +354,11 @@ def build_handler(
         def _require_auth(self, route: str, method: str) -> bool:
             if self._is_public_route(route, method):
                 return True
-            if self._current_user() is not None:
+            sid = self._session_id()
+            user = self.handler_sessions.get(sid) if sid else None
+            if user is not None:
+                # 确认登录后刷新空闲超时时间戳。
+                self.handler_sessions.touch(sid)
                 return True
             self._send_json(401, {"ok": False, "error": "unauthorized"})
             return False
@@ -446,6 +455,11 @@ def build_handler(
                 if body is not None:
                     self._handle_config_post(body)
                 return
+            if route == "/api/password":
+                body = self._read_body()
+                if body is not None:
+                    self._handle_password(body)
+                return
             if route == "/api/portfolio":
                 body = self._read_body()
                 if body is not None:
@@ -471,6 +485,8 @@ def build_handler(
                 return
 
             sid = self.handler_sessions.create(user)
+            # 登录签发会话后立即记录活动时间，纳入空闲超时管理。
+            self.handler_sessions.touch(sid)
             self._send_json(200, {"ok": True, "user": user}, set_cookie=sid)
 
         def _handle_logout(self) -> None:
@@ -601,6 +617,29 @@ def build_handler(
                 200,
                 {"ok": True, "config": get_public_config(cfg)},
             )
+
+        # ------------------------------------------------------------------ #
+        # API 处理：修改登录密码
+        # ------------------------------------------------------------------ #
+
+        def _handle_password(self, body: dict[str, Any]) -> None:
+            cfg = self.handler_config
+            web_cfg = cfg.get("web", {}) or {}
+            old_password = str(body.get("old_password") or "")
+            new_password = str(body.get("new_password") or "")
+            stored = web_cfg.get("auth") or {}
+
+            try:
+                new_stored = change_password(stored, old_password, new_password)
+            except ValueError as exc:
+                self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+
+            web_cfg["auth"] = new_stored
+            cfg["web"] = web_cfg
+            if self.handler_config_path:
+                save_user_config(cfg, self.handler_config_path)
+            self._send_json(200, {"ok": True})
 
         # ------------------------------------------------------------------ #
         # API 处理：多策略对比

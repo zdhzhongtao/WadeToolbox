@@ -196,6 +196,45 @@ class TestReport(unittest.TestCase):
         self.assertTrue(Path(output["written"]["json"]).exists())
         self.assertIn("html", output["written"])
 
+    def test_run_scan_applies_active_profile_and_marks_report_strategy(self):
+        config = load_config()
+        config["pool"]["codes"] = ["DEMO01"]
+        config["report"]["out_dir"] = str(self.tmp)
+        config["tracking"]["enabled"] = False
+        config["strategy"]["active"] = "conservative"
+
+        def analyzer(records, params):
+            # params 即被 profile 覆盖后的 engine 段；返回桩结果。
+            return FakeResult("DEMO01", [FakeSignal("buy1", "buy", 0.8)])
+
+        output = run_scan(config, provider=SampleProvider(), analyzer=analyzer)
+        report = output["report"]
+
+        # 报表策略标识正确。
+        self.assertEqual(report["strategy"]["id"], "conservative")
+        self.assertEqual(report["strategy"]["name"], "稳健型")
+        self.assertIn("description", report["strategy"])
+
+        # 激活 profile 的 screening 覆盖生效。
+        self.assertEqual(config["screening"]["min_strength"], 0.50)
+        self.assertFalse(config["screening"]["enable_sell1"])
+        self.assertEqual(config["screening"]["max_results"], 15)
+        # backtest 段覆盖生效。
+        self.assertEqual(config["backtest"]["max_position_per_stock"], 0.15)
+        self.assertEqual(config["backtest"]["max_holdings"], 6)
+
+    def test_run_scan_unknown_profile_falls_back_default(self):
+        config = load_config()
+        config["pool"]["codes"] = ["DEMO01"]
+        config["report"]["out_dir"] = str(self.tmp)
+        config["tracking"]["enabled"] = False
+        config["strategy"]["active"] = "no-such-profile"
+
+        output = run_scan(config, provider=SampleProvider(), analyzer=lambda r, p: FakeResult("DEMO01", []))
+        report = output["report"]
+        self.assertEqual(report["strategy"]["id"], "default")
+        self.assertEqual(config["screening"]["min_strength"], load_config()["screening"]["min_strength"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -68,6 +68,45 @@ class TestProfiles(unittest.TestCase):
         )
         self.assertEqual(resolved["engine"], self.cfg["engine"])
 
+    def test_builtin_profiles_present_with_unique_ids(self):
+        profiles = list_profiles(self.cfg)
+        ids = [p["id"] for p in profiles]
+        expected_ids = ["default", "conservative", "balanced", "aggressive", "buy_focus", "low_drawdown"]
+        self.assertEqual(ids, expected_ids)
+        self.assertEqual(len(set(ids)), len(ids))  # id 唯一
+        for profile in profiles:
+            self.assertIn("name", profile)
+            self.assertIn("description", profile)
+            if profile["id"] != "default":
+                self.assertIn("screening", profile)
+                self.assertIn("engine", profile)
+                self.assertIn("backtest", profile)
+
+    def test_builtin_profile_overrides_merged_correctly(self):
+        conservative = resolve_profile(self.cfg, "conservative")
+        self.assertEqual(conservative["screening"]["min_strength"], 0.50)
+        self.assertFalse(conservative["screening"]["enable_sell1"])
+        self.assertFalse(conservative["screening"]["enable_sell2"])
+        self.assertEqual(conservative["backtest"]["max_position_per_stock"], 0.15)
+        self.assertEqual(conservative["backtest"]["max_holdings"], 6)
+        # engine 段留空对象，不覆盖基线引擎参数。
+        self.assertEqual(conservative["engine"], self.cfg["engine"])
+
+        aggressive = resolve_profile(self.cfg, "aggressive")
+        self.assertEqual(aggressive["screening"]["min_strength"], 0.25)
+        self.assertEqual(aggressive["screening"]["max_results"], 30)
+        self.assertEqual(aggressive["backtest"]["max_holdings"], 15)
+
+        low_dd = resolve_profile(self.cfg, "low_drawdown")
+        self.assertEqual(low_dd["backtest"]["max_position_per_stock"], 0.12)
+        self.assertEqual(low_dd["backtest"]["max_holdings"], 5)
+
+    def test_default_profile_not_listed_in_builtin_entries(self):
+        # baseline default 始终在首位；其余内置条目不得把 default 重复写入。
+        profiles = list_profiles(self.cfg)
+        default_entries = [p for p in profiles if p["id"] == "default"]
+        self.assertEqual(len(default_entries), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

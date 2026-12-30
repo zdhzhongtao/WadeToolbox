@@ -43,7 +43,13 @@ class TestWebServer(unittest.TestCase):
         self.config = _make_config(tmp_dir)
         # 预置认证哈希；明文密码供测试登录使用。
         self._auth = ensure_auth(self.config["web"])
-        self.httpd = run_server(self.config, host="127.0.0.1", port=0)
+        self._config_file = str(tmp_dir / "user_config.json")
+        self.httpd = run_server(
+            self.config,
+            host="127.0.0.1",
+            port=0,
+            config_path=self._config_file,
+        )
         self.port = self.httpd.server_address[1]
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.thread.start()
@@ -272,6 +278,58 @@ class TestWebServer(unittest.TestCase):
         self.assertFalse(payload["ok"])
 
     # ------------------------------------------------------------------ #
+    # 修改密码路由（受保护）
+    # ------------------------------------------------------------------ #
+
+    def test_password_route_rejects_anonymous(self) -> None:
+        status, payload = self._post("/api/password", {"old_password": "x", "new_password": "y123456"})
+        self.assertEqual(status, 401)
+        self.assertFalse(payload["ok"])
+
+    def test_password_wrong_old_returns_400(self) -> None:
+        self._login()
+        status, payload = self._post(
+            "/api/password",
+            {"old_password": "wrong-old", "new_password": "newpass-1"},
+        )
+        self.assertEqual(status, 400)
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["error"], "旧密码不正确")
+
+    def test_password_success_updates_stored(self) -> None:
+        self._login()
+        old_plain = self._auth["password"]
+        status, payload = self._post(
+            "/api/password",
+            {"old_password": old_plain, "new_password": "freshpass-9"},
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["ok"])
+        stored = self.config["web"]["auth"]
+        from chanlunascan.web.auth import verify_password
+
+        self.assertTrue(verify_password("freshpass-9", stored))
+        self.assertFalse(verify_password(old_plain, stored))
+
+    # ------------------------------------------------------------------ #
+    # 策略激活闭环：POST /api/config 设置 active profile
+    # ------------------------------------------------------------------ #
+
+    def test_config_post_sets_active_profile(self) -> None:
+        self._login()
+        status, payload = self._post(
+            "/api/config",
+            {"strategy": {"active": "balanced"}},
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["config"]["strategy"]["active"], "balanced")
+
+        status, profiles = self._get("/api/profiles")
+        self.assertEqual(status, 200)
+        self.assertEqual(profiles["active"], "balanced")
+
+    # ------------------------------------------------------------------ #
     # 策略对比
     # ------------------------------------------------------------------ #
 
@@ -293,8 +351,12 @@ class TestWebServer(unittest.TestCase):
         for key in (
             "profile_id", "name", "description", "trade_count", "wins", "losses",
             "win_rate", "profit_factor", "max_drawdown", "total_return", "final_equity",
+            "score", "recommended",
         ):
             self.assertIn(key, row)
+        # results 项同样带 score / recommended。
+        self.assertIn("score", payload["results"][0])
+        self.assertIn("recommended", payload["results"][0])
 
     def test_compare_profile_filter(self) -> None:
         self._login()
@@ -302,6 +364,102 @@ class TestWebServer(unittest.TestCase):
         self.assertEqual(status, 200)
         for item in payload["results"]:
             self.assertEqual(item["profile_id"], "default")
+
+    def test_compare_table_has_score_and_recommended(self) -> None:
+        self._login()
+        status, payload = self._get("/api/compare?run=1")
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["table"])
+        row = payload["table"][0]
+        self.assertIn("score", row)
+        self.assertIn("recommended", row)
+        self.assertIsInstance(row["recommended"], bool)
+        self.assertTrue(payload["results"])
+        result = payload["results"][0]
+        self.assertIn("score", result)
+        self.assertIn("recommended", result)
+
+    # ------------------------------------------------------------------ #
+    # 策略激活闭环：POST /api/config 设置 strategy.active
+    # ------------------------------------------------------------------ #
+
+    def test_config_post_active_profile_closed_loop(self) -> None:
+        self._login()
+        status, profiles = self._get("/api/profiles")
+        self.assertEqual(status, 200)
+        self.assertEqual(profiles["active"], "default")
+        available = [p["id"] for p in profiles["profiles"]]
+        target = "balanced" if "balanced" in available else available[1]
+
+        status, saved = self._post(
+            "/api/config", {"strategy": {"active": target}}
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(saved["ok"])
+        self.assertEqual(saved["config"]["strategy"]["active"], target)
+
+        status, after = self._get("/api/profiles")
+        self.assertEqual(status, 200)
+        self.assertEqual(after["active"], target)
+
+    # ------------------------------------------------------------------ #
+    # 修改密码路由
+    # ------------------------------------------------------------------ #
+
+    def test_password_anonymous_rejected(self) -> None:
+        status, payload = self._post(
+            "/api/password", {"old_password": "x", "new_password": "y123456"}
+        )
+        self.assertEqual(status, 401)
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["error"], "unauthorized")
+
+    def test_password_change_old_invalid_new_login_ok(self) -> None:
+        from chanlunascan.web.auth import verify_password
+
+        self._login()
+        new_password = "rotated-pass-9"
+        status, payload = self._post(
+            "/api/password",
+            {
+                "old_password": self._auth["password"],
+                "new_password": new_password,
+            },
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["ok"])
+
+        # 旧密码登录应失效。
+        status, old_login = self._post(
+            "/api/login",
+            {"user": self._auth["user"], "password": self._auth["password"]},
+        )
+        self.assertEqual(status, 401)
+        self.assertFalse(old_login["ok"])
+
+        # 新密码登录应成功。
+        status, new_login = self._post(
+            "/api/login",
+            {"user": self._auth["user"], "password": new_password},
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(new_login["ok"])
+
+        # 新哈希已落盘，旧明文无法通过校验。
+        import json as _json
+        persisted = _json.loads(Path(self._config_file).read_text(encoding="utf-8"))
+        stored = persisted["web"]["auth"]
+        self.assertTrue(verify_password(new_password, stored))
+        self.assertFalse(verify_password(self._auth["password"], stored))
+
+    def test_password_too_short_returns_400(self) -> None:
+        self._login()
+        status, payload = self._post(
+            "/api/password",
+            {"old_password": self._auth["password"], "new_password": "abc"},
+        )
+        self.assertEqual(status, 400)
+        self.assertFalse(payload["ok"])
 
     # ------------------------------------------------------------------ #
     # 报表历史

@@ -439,6 +439,52 @@ class PaperRecordBundle:
                     "attempt": int(getattr(r, "attempt", 0) or 0),
                 })
 
+        # 期末仍持仓：引擎的 trades 只含已平仓往返，因此未平仓的买入腿不会出现在
+        # 上面的循环里。这里补写其 order/fill/cash_ledger，保证资金流水与权益现金
+        # 口径一致；键确定性，重跑幂等。
+        for p in res.positions_end:
+            code = str(p["code"])
+            shares = int(p["shares"])
+            entry_price = float(p["entry_price"])
+            entry_date = str(p.get("entry_date") or "")
+            notional = shares * entry_price
+            entry_cost = float(p.get("entry_cost", notional))
+            buy_comm = round(max(entry_cost - notional, 0.0), 2)
+            open_key = f"{job}:{code}:open:{entry_date}"
+            open_order_id = _id("ord", open_key)
+            orders.append({
+                "id": open_order_id, "job_id": job, "signal_event_id": None,
+                "wind_code": code, "side": "buy", "order_type": "market_open",
+                "intended_date": entry_date, "submit_date": entry_date,
+                "fill_date": entry_date, "status": "filled",
+                "reject_reason": None,
+                "requested_shares": shares, "filled_shares": shares,
+                "limit_price": None, "avg_fill_price": entry_price,
+                "fees": buy_comm,
+                "idempotency_key": open_key,
+                "created_at": ts, "updated_at": ts,
+            })
+            fills.append({
+                "id": _id("fill", open_key), "order_id": open_order_id,
+                "job_id": job, "wind_code": code, "fill_date": entry_date,
+                "fill_price": entry_price, "shares": shares,
+                "gross_amount": round(notional, 2), "commission": buy_comm,
+                "stamp_tax": 0.0,
+                "slippage_cost": round(notional * slip / (1.0 + slip), 2),
+                "net_amount": round(-entry_cost, 2),
+                "liquidity_status": p.get("liquidity_status"),
+                "created_at": ts,
+            })
+            ledger.append({
+                "id": _id("cash", open_key), "job_id": job,
+                "trade_date": entry_date, "change_type": "buy",
+                "amount": round(-entry_cost, 2),
+                "balance_after": None,
+                "ref_order_id": open_order_id,
+                "note": "未平仓买入成交（含佣金；滑点成本为近似估算）",
+                "created_at": ts,
+            })
+
         # 期末持仓（引擎口径：未平仓，按最后可得收盘盯市）
         positions: list[dict] = []
         for p in res.positions_end:

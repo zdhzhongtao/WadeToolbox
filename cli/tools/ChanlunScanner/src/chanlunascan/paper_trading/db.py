@@ -1,0 +1,101 @@
+"""模拟盘运行时数据库：路径解析、幂等迁移与连接。
+
+安全边界：
+
+* 运行时库与只读行情库（``market_archive.sqlite``）严格分离；本模块只对
+  ``PAPER_TRADING_DB`` 指定的模拟盘库执行 DDL/DML，绝不打开或写行情库。
+* 默认放在仓库外的 ``~/.local/share/wadetoolbox/paper-trading/paper.db``；
+  仓库内联调用可用 ``.runtime/paper.db``（已被 .gitignore 忽略）。
+* 迁移脚本 ``schema/migrations/paper_trading_schema.sql`` 全部使用
+  ``CREATE TABLE/INDEX/TRIGGER/VIEW IF NOT EXISTS``，可重复执行；
+  ``schema_migrations`` 记录已应用版本。
+"""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Optional
+
+SCHEMA_VERSION = 1
+
+
+def _resolve_schema_file() -> Path:
+    """定位工程根下 ``schema/migrations/paper_trading_schema.sql``。
+
+    开发布局：``<root>/src/chanlunascan/paper_trading/db.py``（root = parents[3]）；
+    同时向上查找以兼容打包/安装后的目录结构。
+    """
+    here = Path(__file__).resolve()
+    candidates = []
+    if len(here.parents) > 3:
+        candidates.append(here.parents[3])
+    candidates.extend(here.parents)
+    for base in candidates:
+        candidate = base / "schema" / "migrations" / "paper_trading_schema.sql"
+        if candidate.exists():
+            return candidate
+    return (here.parents[3] if len(here.parents) > 3 else here.parent) / \
+        "schema" / "migrations" / "paper_trading_schema.sql"
+
+
+SCHEMA_FILE = _resolve_schema_file()
+
+# 明确禁止作为模拟盘运行时库的文件名（防止误把只读行情库当可写库）。
+FORBIDDEN_DB_NAMES = {
+    "market_archive.sqlite",
+    "market_archive.sqlite-wal",
+    "market_archive.sqlite-shm",
+}
+
+
+def default_db_path() -> Path:
+    """返回默认运行时库路径（仓库外用户目录）。"""
+    home = Path(os.environ.get("HOME", str(Path.home())))
+    return home / ".local" / "share" / "wadetoolbox" / "paper-trading" / "paper.db"
+
+
+def resolve_db_path(explicit: Optional[str | Path] = None) -> Path:
+    """优先级：显式参数 > ``PAPER_TRADING_DB`` > 仓库外默认路径。"""
+    raw = explicit or os.environ.get("PAPER_TRADING_DB")
+    path = Path(raw) if raw else default_db_path()
+    if path.name in FORBIDDEN_DB_NAMES:
+        raise ValueError(
+            f"拒绝把只读行情库作为模拟盘运行时库：{path}。"
+            "请使用独立的 paper-trading.db 路径；行情库只能以 mode=ro 读取。"
+        )
+    return path
+
+
+def connect(db_path: str | Path, *, migrate: bool = True) -> sqlite3.Connection:
+    """打开（必要时创建）模拟盘库并执行幂等迁移。"""
+    path = Path(db_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(str(path), timeout=30)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys = ON")
+    if migrate:
+        migrate_schema(con)
+    return con
+
+
+def migrate_schema(con: sqlite3.Connection) -> None:
+    """幂等执行 paper schema，并登记迁移版本。"""
+    if not SCHEMA_FILE.exists():
+        raise FileNotFoundError(f"paper schema 缺失：{SCHEMA_FILE}")
+    sql = SCHEMA_FILE.read_text(encoding="utf-8")
+    con.executescript(sql)
+    con.execute(
+        "INSERT INTO schema_migrations(version, applied_at, description) "
+        "VALUES (?, ?, ?) ON CONFLICT(version) DO NOTHING",
+        (SCHEMA_VERSION, datetime.now(timezone.utc).isoformat(timespec="seconds"),
+         "paper_trading_schema initial import"),
+    )
+    con.commit()
+
+
+def is_market_archive_path(path: str | Path) -> bool:
+    """供清理保护复用：判断目标是否指向只读行情库。"""
+    return Path(path).name in FORBIDDEN_DB_NAMES

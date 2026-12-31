@@ -444,6 +444,8 @@ def run_portfolio(
             "code": code, "shares": p.shares, "entry_date": p.entry_date,
             "entry_price": p.entry_price, "last_date": last_date,
             "bars_held": p.bars_held, "unrealized": None,
+            "entry_fee": round(float(p.entry_fee), 2),
+            "entry_cost": round(float(p.entry_cost), 2),
         })
 
     eq = pd.DataFrame(equity_rows)

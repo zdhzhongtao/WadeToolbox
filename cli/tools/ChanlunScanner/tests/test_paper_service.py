@@ -1,0 +1,218 @@
+"""模拟盘服务：建任务、成交、费用、T+1、拒单、账本、幂等、清理保护。
+
+全部使用合成数据与临时 SQLite，不依赖 2.33GB 行情库、不联网。
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+import _path  # noqa: F401
+
+from chanlunascan.paper_trading import db as db_mod
+from chanlunascan.paper_trading.service import PaperService
+from chanlunascan.paper_trading.synthetic import (
+    generate_synthetic_panel,
+    ma_cross_events,
+)
+
+
+class PaperServiceTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.db = Path(self._tmp.name) / "paper.db"
+        self.reports = Path(self._tmp.name) / "reports"
+        self.svc = PaperService(self.db, report_dir=self.reports)
+        self.df = generate_synthetic_panel(n_codes=3, n_days=120,
+                                           start_date="2024-01-02")
+        self.events = ma_cross_events(self.df)
+
+    def tearDown(self) -> None:
+        self.svc.close()
+        self._tmp.cleanup()
+
+    def _create(self, **overrides) -> str:
+        job = self.svc.create_job(
+            name="unit-demo",
+            universe=["600000", "600001", "600002"],
+            initial_cash=1_000_000,
+            start_date="2024-01-02",
+            end_date="2024-12-31",
+            **overrides,
+        )
+        return job["id"]
+
+    def _run(self, job_id: str, **kw):
+        return self.svc.start_job(
+            job_id, df=self.df, events=self.events,
+            start="2024-01-02", end="2024-12-31", **kw)
+
+    def test_create_and_persist_fills_fees_t1(self):
+        jid = self._create()
+        result = self._run(jid)
+        self.assertEqual(result["status"], "completed")
+        self.assertGreater(result["counts"]["fills"], 0)
+
+        con = sqlite3.connect(self.db)
+        con.row_factory = sqlite3.Row
+        orders = con.execute("SELECT * FROM orders").fetchall()
+        fills = con.execute("SELECT * FROM fills").fetchall()
+        self.assertGreaterEqual(len(fills), 2)
+        # 整数手
+        for f in fills:
+            self.assertEqual(f["shares"] % 100, 0)
+        # 卖出有印花税；所有成交佣金为正
+        sell_fee = [f for f in fills if f["stamp_tax"] > 0]
+        self.assertTrue(sell_fee, "应至少有一笔卖出印花税")
+        self.assertTrue(all(f["commission"] > 0 for f in fills))
+        # T+1：每笔买入成交日都严格晚于该代码此前最近的入场信号日。
+        ev = self.events[self.events["side"] == "entry"]
+        # fills 表无 side 列，用 orders 关联判断买入。
+        buy_dates_by_code: dict[str, list[str]] = {}
+        for r in con.execute(
+                "SELECT o.wind_code c, f.fill_date d FROM fills f "
+                "JOIN orders o ON o.id=f.order_id WHERE o.side='buy'"):
+            buy_dates_by_code.setdefault(r["c"], []).append(r["d"])
+        for code, dates in buy_dates_by_code.items():
+            sig_dates = ev[ev["code"] == code]["date"].astype(str).tolist()
+            for fd in dates:
+                prior = [sd for sd in sig_dates if sd < fd]
+                self.assertTrue(prior, f"{code} 买入 {fd} 缺少更早的入场信号（T+1 违规）")
+                self.assertGreater(fd, max(prior))
+        # 权益快照覆盖整个窗口
+        n_eq = con.execute("SELECT COUNT(*) FROM equity_snapshots").fetchone()[0]
+        self.assertEqual(n_eq, len(self.df["trade_date"].unique()))
+        # 现金流水连续性 + 余额回填
+        ledger = con.execute(
+            "SELECT amount,balance_after FROM cash_ledger "
+            "ORDER BY trade_date,id").fetchall()
+        self.assertTrue(all(r["balance_after"] is not None for r in ledger))
+        prev = 1_000_000.0
+        for r in ledger:
+            self.assertAlmostEqual(prev + r["amount"], r["balance_after"], places=1)
+            prev = r["balance_after"]
+        eq_cash = con.execute(
+            "SELECT cash FROM equity_snapshots ORDER BY trade_date DESC LIMIT 1"
+        ).fetchone()[0]
+        self.assertAlmostEqual(prev, eq_cash, delta=1.0)  # 四舍五入近似
+        con.close()
+
+    def test_idempotent_rerun_no_duplicate(self):
+        jid = self._create()
+        first = self._run(jid)
+        n_orders_1 = first["counts"]["orders"]
+        self.assertGreater(n_orders_1, 0)
+        second = self.svc.resume_job(
+            jid, df=self.df, events=self.events,
+            start="2024-01-02", end="2024-12-31")
+        self.assertEqual(second["counts"]["orders"], 0)
+        self.assertEqual(second["counts"]["fills"], 0)
+        self.assertEqual(second["counts"]["equity"], 0)
+
+        con = sqlite3.connect(self.db)
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM orders").fetchone()[0],
+                         n_orders_1)
+        # 幂等键唯一约束存在且未被破坏
+        self.assertEqual(
+            con.execute("SELECT COUNT(DISTINCT idempotency_key) FROM orders").fetchone()[0],
+            n_orders_1)
+        con.close()
+
+    def test_liquidity_rejection(self):
+        jid = self._create(liquidity={
+            "amount_window": 20, "min_amount": 1e12,
+            "max_turnover": 30.0, "use_volume_proxy": True,
+            "require_liquidity": True})
+        result = self._run(jid)
+        self.assertGreater(result["rejects"], 0)
+        con = sqlite3.connect(self.db)
+        rejected = con.execute(
+            "SELECT COUNT(*) FROM orders WHERE status='rejected'").fetchone()[0]
+        fills = con.execute("SELECT COUNT(*) FROM fills").fetchone()[0]
+        self.assertGreater(rejected, 0)
+        self.assertEqual(fills, 0)
+        con.close()
+
+    def test_pause_stop_lifecycle(self):
+        jid = self._create()
+        self._run(jid)
+        # completed 不能 pause/stop
+        with self.assertRaises(ValueError):
+            self.svc.pause_job(jid)
+        with self.assertRaises(ValueError):
+            self.svc.stop_job(jid)
+        # 模拟运行中：running -> paused -> stopped
+        con = sqlite3.connect(self.db)
+        con.execute("UPDATE paper_jobs SET status='running' WHERE id=?", (jid,))
+        con.commit()
+        con.close()
+        self.assertEqual(self.svc.pause_job(jid)["status"], "paused")
+        self.assertEqual(self.svc.stop_job(jid)["status"], "stopped")
+        # stop 后可 resume（窗口幂等重算）
+        self.svc.resume_job(
+            jid, df=self.df, events=self.events,
+            start="2024-01-02", end="2024-12-31")
+        self.assertEqual(self.svc.get_job(jid)["status"], "completed")
+
+    def test_cleanup_preview_soft_hard_and_audit(self):
+        jid = self._create()
+        self._run(jid)
+        preview = self.svc.preview_cleanup(jid)
+        self.assertIn("orders", preview["child_counts"])
+        self.assertGreater(preview["child_counts"]["orders"], 0)
+
+        # 错误确认文本必须被拒
+        with self.assertRaises(ValueError):
+            self.svc.hard_delete_job(jid, "NOT-THE-NAME")
+        # 软删除后列表默认隐藏
+        self.svc.soft_delete_job(jid)
+        self.assertEqual([j["id"] for j in self.svc.list_jobs()], [])
+        # 软删后 get_job 默认过滤，抛 KeyError
+        with self.assertRaises(KeyError):
+            self.svc.get_job(jid)
+        # 恢复后硬删
+        con = sqlite3.connect(self.db)
+        con.execute("UPDATE paper_jobs SET deleted_at=NULL WHERE id=?", (jid,))
+        con.commit()
+        con.close()
+        name = self.svc.get_job(jid)["name"]
+        out = self.svc.hard_delete_job(jid, name)
+        self.assertEqual(out["mode"], "hard")
+        self.assertTrue(out["job_runs_retained"])
+        con = sqlite3.connect(self.db)
+        self.assertEqual(con.execute(
+            "SELECT COUNT(*) FROM paper_jobs WHERE id=?", (jid,)).fetchone()[0], 0)
+        # job_runs 保留并置空 job_id（系统审计）
+        self.assertGreaterEqual(con.execute(
+            "SELECT COUNT(*) FROM job_runs WHERE job_id IS NULL").fetchone()[0], 1)
+        audit = con.execute(
+            "SELECT scope,confirm_text FROM cleanup_audit WHERE job_id=?",
+            (jid,)).fetchall()
+        self.assertTrue(any(r[0] == "job_hard_delete" for r in audit))
+        con.close()
+
+    def test_report_files_and_metrics(self):
+        jid = self._create()
+        self._run(jid)
+        out = self.svc.build_report([jid])
+        for key in ("summary_csv", "equity_csv", "markdown", "html"):
+            p = Path(out["paths"][key])
+            self.assertTrue(p.exists())
+        m = out["metrics"][0]
+        for key in ("total_return", "max_drawdown", "sharpe", "fees",
+                    "rejects", "win_rate", "fills"):
+            self.assertIn(key, m)
+        self.assertIn("不自动下单", out["disclaimer"])
+
+    def test_forbidden_market_db_name(self):
+        with self.assertRaises(ValueError):
+            db_mod.resolve_db_path("/data/market_archive.sqlite")
+        self.assertTrue(db_mod.is_market_archive_path(
+            "/x/market_archive.sqlite-wal"))
+
+
+if __name__ == "__main__":
+    unittest.main()

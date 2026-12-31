@@ -193,6 +193,7 @@
       <button data-tab="reports">报表历史</button>
       <button data-tab="config">参数配置</button>
       <button data-tab="export">数据导出</button>
+      <button data-tab="paper">模拟盘</button>
     </nav>
 
     <!-- K 线图表 -->
@@ -300,6 +301,40 @@
         <thead><tr><th>日期</th><th>开盘</th><th>最高</th><th>最低</th><th>收盘</th><th>成交量</th></tr></thead>
         <tbody></tbody>
       </table>
+    </section>
+
+    <!-- 模拟盘（历史/仿真研究） -->
+    <section class="panel tab-pane" id="pane-paper">
+      <div class="row"><strong>本地历史 / 仿真模拟盘</strong>
+        <span class="meta-line" style="margin-left:auto;">仅历史回测与仿真研究，不自动下单、不承诺收益；历史表现不代表未来。</span>
+      </div>
+      <div class="meta-line" style="background:#fef3c7;border:1px solid #fcd34d;color:#92400e;padding:8px 10px;border-radius:8px;margin:8px 0;">
+        免责声明：本模块结果为基于本地历史/合成数据的研究演算，不构成任何投资建议；不连接券商、不自动下单、不保证盈利。
+      </div>
+
+      <div class="row" style="flex-wrap:wrap;gap:8px;align-items:flex-end;">
+        <div class="field"><label>任务名</label><input id="paper-name" placeholder="如 demo-001"></div>
+        <div class="field"><label>股票池（逗号分隔）</label><input id="paper-codes" value="600000,600001,600002"></div>
+        <div class="field"><label>初始资金</label><input id="paper-cash" type="number" value="1000000"></div>
+        <div class="field"><label>开始</label><input id="paper-start" value="2024-01-02"></div>
+        <div class="field"><label>结束</label><input id="paper-end" value="2024-12-31"></div>
+        <button id="paper-create">创建任务</button>
+      </div>
+      <div id="paper-msg" class="form-msg"></div>
+
+      <div class="row" style="margin-top:12px;"><strong>任务列表</strong>
+        <button id="paper-refresh" class="secondary" style="margin-left:auto;">刷新</button>
+        <button id="paper-report-all" class="secondary">生成对比报表</button>
+      </div>
+      <table id="paper-jobs-table">
+        <thead><tr>
+          <th>名称</th><th>状态</th><th>股票池</th><th>资金</th><th>期末权益</th>
+          <th>区间</th><th>成交</th><th>拒单</th><th>操作</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+
+      <div id="paper-detail" style="margin-top:16px;"></div>
     </section>
   </main>
 </div>
@@ -1429,6 +1464,7 @@ document.getElementById("tabs").addEventListener("click", (ev) => {
   if (btn.dataset.tab === "compare") loadCompare(false);
   if (btn.dataset.tab === "reports") loadReports();
   if (btn.dataset.tab === "config") loadConfigForm();
+  if (btn.dataset.tab === "paper") loadPaperJobs();
 });
 
 async function bootstrapApp() {
@@ -1438,6 +1474,198 @@ async function bootstrapApp() {
   await loadPortfolio();
   await loadBacktest();
 }
+
+// --------------------------------------------------------------------------- #
+// 模拟盘（历史/仿真研究；不自动下单、不承诺收益）
+// --------------------------------------------------------------------------- #
+
+const paperState = { jobs: [], selected: null };
+
+function paperMsg(text, isError) {
+  const el = document.getElementById("paper-msg");
+  if (!el) return;
+  el.textContent = text || "";
+  el.style.color = isError ? "#b91c1c" : "#166534";
+}
+
+async function paperApi(path, options) {
+  return fetchJSON("/api/paper" + path, options);
+}
+
+function paperPost(path, body) {
+  return paperApi(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body || {}),
+  });
+}
+
+async function loadPaperJobs() {
+  try {
+    const data = await paperApi("/jobs");
+    paperState.jobs = data.data || [];
+    const tbody = document.querySelector("#paper-jobs-table tbody");
+    tbody.innerHTML = "";
+    paperState.jobs.forEach((j) => {
+      const tr = document.createElement("tr");
+      const counts = j.counts || {};
+      tr.innerHTML =
+        "<td>" + escapeHtml(j.name) + "</td>" +
+        "<td>" + escapeHtml(j.status) + "</td>" +
+        "<td>" + escapeHtml((j.universe || []).join(", ")) + "</td>" +
+        "<td>" + fmtNum(j.initial_cash, 0) + "</td>" +
+        "<td>" + (counts.equity ? "见详情" : "-") + "</td>" +
+        "<td>" + escapeHtml(j.last_trade_date || "-") + "</td>" +
+        "<td>" + (counts.fills || 0) + "</td>" +
+        "<td>" + (counts.orders ? "-" : 0) + "</td>" +
+        "<td>" +
+        "<button class='secondary' data-act='detail'>详情</button> " +
+        "<button class='secondary' data-act='run'>运行</button> " +
+        "<button class='secondary' data-act='resume'>续跑</button> " +
+        "<button class='secondary' data-act='pause'>暂停</button> " +
+        "<button class='secondary' data-act='stop'>停止</button>" +
+        "</td>";
+      tr.querySelector("[data-act='detail']").onclick = () => openPaperDetail(j.id);
+      tr.querySelector("[data-act='run']").onclick = () => paperRun(j.id, "run");
+      tr.querySelector("[data-act='resume']").onclick = () => paperRun(j.id, "resume");
+      tr.querySelector("[data-act='pause']").onclick = () => paperSimple(j.id, "pause");
+      tr.querySelector("[data-act='stop']").onclick = () => paperSimple(j.id, "stop");
+      tbody.appendChild(tr);
+    });
+  } catch (e) {
+    paperMsg("加载任务失败：" + e.message, true);
+  }
+}
+
+async function createPaperJob() {
+  const body = {
+    name: document.getElementById("paper-name").value.trim(),
+    codes: document.getElementById("paper-codes").value,
+    initial_cash: Number(document.getElementById("paper-cash").value),
+    start_date: document.getElementById("paper-start").value,
+    end_date: document.getElementById("paper-end").value,
+  };
+  if (!body.name) { paperMsg("请填写任务名", true); return; }
+  try {
+    await paperPost("/jobs", body);
+    paperMsg("任务已创建（合成数据演示）");
+    document.getElementById("paper-name").value = "";
+    loadPaperJobs();
+  } catch (e) { paperMsg("创建失败：" + e.message, true); }
+}
+
+async function paperRun(id, action) {
+  try {
+    paperMsg("正在运行（合成行情，T+1/费用/滑点/涨跌停/流动性/整数手口径）…");
+    const r = await paperPost("/jobs/" + encodeURIComponent(id) + "/" + action, { days: 120 });
+    const d = r.data || {};
+    paperMsg("完成：" + (d.status || "") + " 成交腿=" + ((d.counts || {}).fills || 0) +
+             " 拒单=" + ((d.rejects) || 0));
+    loadPaperJobs();
+    openPaperDetail(id);
+  } catch (e) { paperMsg("运行失败：" + e.message, true); }
+}
+
+async function paperSimple(id, action) {
+  try {
+    await paperPost("/jobs/" + encodeURIComponent(id) + "/" + action, {});
+    paperMsg("已执行：" + action);
+    loadPaperJobs();
+  } catch (e) { paperMsg(action + " 失败：" + e.message, true); }
+}
+
+function paperTable(headers, rows) {
+  let html = "<table><thead><tr>" + headers.map((h) => "<th>" + h + "</th>").join("") + "</tr></thead><tbody>";
+  rows.slice(0, 200).forEach((r) => {
+    html += "<tr>" + r.map((c) => "<td>" + escapeHtml(c === null || c === undefined ? "" : String(c)) + "</td>").join("") + "</tr>";
+  });
+  return html + "</tbody></table>";
+}
+
+async function openPaperDetail(id) {
+  paperState.selected = id;
+  const box = document.getElementById("paper-detail");
+  box.innerHTML = "<div class='meta-line'>加载详情…</div>";
+  try {
+    const r = await paperApi("/jobs/" + encodeURIComponent(id));
+    const j = r.data || {};
+    const eq = (j.equity || []).slice(-1)[0] || {};
+    const metrics = await paperApi("/jobs/" + encodeURIComponent(id) + "/report").catch(() => null);
+    let m = {};
+    if (metrics && metrics.data && metrics.data.metrics && metrics.data.metrics[0]) m = metrics.data.metrics[0];
+    box.innerHTML =
+      "<div class='row'><strong>" + escapeHtml(j.name) + " · " + escapeHtml(j.status) + "</strong>" +
+      "<span class='meta-line' style='margin-left:auto;'>区间 " + escapeHtml(j.last_trade_date || "-") + "</span></div>" +
+      "<div class='cards'>" +
+      paperCard("期末权益", fmtNum(eq.equity, 2)) +
+      paperCard("总收益", fmtPct(m.total_return)) +
+      paperCard("最大回撤", fmtPct(m.max_drawdown)) +
+      paperCard("夏普", m.sharpe === undefined ? "-" : m.sharpe) +
+      paperCard("成交", m.fills || 0) +
+      paperCard("胜率(FIFO)", fmtPct(m.win_rate)) +
+      paperCard("费用", fmtNum(m.fees, 2)) +
+      paperCard("拒单", m.rejects || 0) +
+      "</div>" +
+      "<div class='meta-line' style='margin:8px 0;'>订单（最近 200）</div>" +
+      paperTable(["代码", "方向", "状态", "意图日", "成交日", "数量", "成交价", "费用", "拒因"],
+        (j.orders || []).map((o) => [o.wind_code, o.side, o.status, o.intended_date, o.fill_date,
+          o.filled_shares, o.avg_fill_price, o.fees, o.reject_reason])) +
+      "<div class='meta-line' style='margin:12px 0 8px;'>成交（最近 200）</div>" +
+      paperTable(["代码", "成交日", "价", "数量", "佣金", "印花税", "滑点成本", "净额"],
+        (j.fills || []).map((f) => [f.wind_code, f.fill_date, f.fill_price, f.shares,
+          f.commission, f.stamp_tax, f.slippage_cost, f.net_amount])) +
+      "<div class='meta-line' style='margin:12px 0 8px;'>持仓</div>" +
+      paperTable(["代码", "数量", "可卖(T+1)", "均价", "成本", "首次买入", "更新日"],
+        (j.positions || []).map((p) => [p.wind_code, p.shares, p.available_shares,
+          p.avg_cost, p.cost_amount, p.first_entry_date, p.last_update_date])) +
+      "<div class='meta-line' style='margin:12px 0 8px;'>净值（尾部 20）</div>" +
+      paperTable(["日期", "现金", "市值", "权益", "回撤", "持仓数"],
+        (j.equity || []).slice(-20).map((e) => [e.trade_date, e.cash, e.market_value,
+          e.equity, e.drawdown, e.position_count])) +
+      "<div class='row' style='margin-top:12px;'>" +
+      "<button class='secondary' id='paper-soft'>软删除（归档隐藏）</button> " +
+      "<button id='paper-hard' style='background:#b91c1c;color:#fff;'>物理删除（需输入任务名确认）</button> " +
+      "<button class='secondary' id='paper-report'>生成对比报表</button>" +
+      "</div>";
+    document.getElementById("paper-soft").onclick = () => paperSimple(id, "soft-delete").then(loadPaperJobs);
+    document.getElementById("paper-hard").onclick = async () => {
+      const confirmText = window.prompt("物理删除将清除该任务全部派生记录（保留运行审计）。请输入任务名「" + j.name + "」确认：");
+      if (confirmText === null) return;
+      try {
+        await paperPost("/jobs/" + encodeURIComponent(id) + "/hard-delete", { confirm_text: confirmText });
+        paperMsg("已物理删除");
+        box.innerHTML = "";
+        loadPaperJobs();
+      } catch (e) { paperMsg("删除被拒绝：" + e.message, true); }
+    };
+    document.getElementById("paper-report").onclick = async () => {
+      try {
+        const r = await paperPost("/report", { job_ids: [id] });
+        const p = (r.data && r.data.paths) || {};
+        paperMsg("报表已生成：" + (p.html || p.markdown || ""));
+      } catch (e) { paperMsg("报表失败：" + e.message, true); }
+    };
+  } catch (e) {
+    box.innerHTML = "<div class='form-msg' style='color:#b91c1c;'>详情加载失败：" + escapeHtml(e.message) + "</div>";
+  }
+}
+
+function paperCard(label, value) {
+  return "<div class='card'><div class='meta-line'>" + escapeHtml(label) + "</div><strong>" +
+         escapeHtml(String(value)) + "</strong></div>";
+}
+
+async function paperReportAll() {
+  try {
+    const r = await paperPost("/report", {});
+    const p = (r.data && r.data.paths) || {};
+    paperMsg("对比报表：" + (p.html || p.markdown || ""));
+  } catch (e) { paperMsg("报表失败：" + e.message, true); }
+}
+
+document.getElementById("paper-create").addEventListener("click", createPaperJob);
+document.getElementById("paper-refresh").addEventListener("click", loadPaperJobs);
+document.getElementById("paper-report-all").addEventListener("click", paperReportAll);
 
 checkSession();
 </script>

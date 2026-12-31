@@ -1,0 +1,281 @@
+"""模拟盘命令行：创建/查询/运行/暂停/停止/续跑/清理/报表/流式冒烟。
+
+示例：
+    python -m chanlunascan.paper_trading create --name demo --codes 600000,000001 \
+        --cash 1000000 --start 2024-01-02 --end 2024-06-30
+    python -m chanlunascan.paper_trading run --job <id>
+    python -m chanlunascan.paper_trading report --job <id>
+    python -m chanlunascan.paper_trading stream --synthetic --limit-codes 60
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any, Optional
+
+from . import db as db_mod
+from .service import PaperService
+from .synthetic import generate_synthetic_panel, ma_cross_events, normalize_code
+from .streaming import (InMemoryReader, SqliteKlineReader, StreamConfig,
+                        StreamRunner)
+
+
+def _print(obj: Any) -> None:
+    print(json.dumps(obj, ensure_ascii=False, indent=2, default=str))
+
+
+def _svc(args: argparse.Namespace) -> PaperService:
+    return PaperService(args.db, report_dir=args.report_dir)
+
+
+def _split_codes(value: str) -> list[str]:
+    return [normalize_code(c) for c in value.split(",") if c.strip()]
+
+
+def _load_synthetic(args: argparse.Namespace):
+    codes = _split_codes(args.codes) if getattr(args, "codes", None) else None
+    df = generate_synthetic_panel(
+        n_codes=3, n_days=args.days, start_date=args.start or "2024-01-02",
+        codes=codes)
+    events = ma_cross_events(df)
+    return df, events
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="paper-trading",
+                                description="本地历史/仿真模拟盘（不自动下单、不承诺收益）")
+    p.add_argument("--db", default=None, help="运行时 SQLite 路径（默认仓库外 ~/.local/share/...）")
+    p.add_argument("--report-dir", default=None, help="报表输出目录")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    c = sub.add_parser("create", help="创建模拟盘任务")
+    c.add_argument("--name", required=True)
+    c.add_argument("--codes", required=True, help="逗号分隔股票池")
+    c.add_argument("--cash", type=float, default=1_000_000)
+    c.add_argument("--max-positions", type=int, default=20)
+    c.add_argument("--target-weight", type=float, default=0.05)
+    c.add_argument("--lot-size", type=int, default=100)
+    c.add_argument("--start", default=None)
+    c.add_argument("--end", default=None)
+    c.add_argument("--description", default="")
+    c.set_defaults(func=cmd_create)
+
+    sub.add_parser("list", help="列出任务").set_defaults(func=cmd_list)
+
+    g = sub.add_parser("show", help="任务详情（订单/成交/持仓/净值/运行）")
+    g.add_argument("--job", required=True)
+    g.set_defaults(func=cmd_show)
+
+    r = sub.add_parser("run", help="运行/重跑窗口（默认合成数据；幂等去重）")
+    r.add_argument("--job", required=True)
+    r.add_argument("--start", default=None)
+    r.add_argument("--end", default=None)
+    r.add_argument("--days", type=int, default=120)
+    r.add_argument("--codes", default=None, help="覆盖股票池（逗号分隔）")
+    r.add_argument("--real-sqlite", default=None,
+                   help="可选：只读行情 SQLite（mode=ro）；本轮引擎默认仍用合成数据")
+    r.set_defaults(func=cmd_run)
+
+    for name, func, helptext in [
+        ("pause", cmd_pause, "暂停任务"),
+        ("stop", cmd_stop, "停止任务"),
+        ("resume", cmd_resume, "续跑（窗口 checkpoint + 幂等重算）"),
+    ]:
+        sp = sub.add_parser(name, help=helptext)
+        sp.add_argument("--job", required=True)
+        sp.add_argument("--days", type=int, default=120)
+        sp.add_argument("--start", default=None)
+        sp.add_argument("--end", default=None)
+        sp.set_defaults(func=func)
+
+    cp = sub.add_parser("cleanup-preview", help="清理预览（不执行删除）")
+    cp.add_argument("--job", required=True)
+    cp.set_defaults(func=cmd_cleanup_preview)
+
+    cs = sub.add_parser("cleanup-soft", help="软删除（置 deleted_at，数据保留）")
+    cs.add_argument("--job", required=True)
+    cs.set_defaults(func=cmd_cleanup_soft)
+
+    ch = sub.add_parser("cleanup-hard", help="物理删除（需 --confirm-delete 精确任务名）")
+    ch.add_argument("--job", required=True)
+    ch.add_argument("--confirm-delete", default=None,
+                    help="必须精确等于任务名，或大写 DELETE")
+    ch.set_defaults(func=cmd_cleanup_hard)
+
+    rep = sub.add_parser("report", help="生成对比报表 CSV/MD/HTML")
+    rep.add_argument("--job", action="append", default=None, help="可重复指定多个任务")
+    rep.set_defaults(func=cmd_report)
+
+    st = sub.add_parser("stream", help="流式批处理冒烟/离线运行")
+    st.add_argument("--synthetic", action="store_true", help="使用合成行情（不连真实库）")
+    st.add_argument("--sqlite", default=None, help="只读行情库路径（mode=ro）")
+    st.add_argument("--period", default="10",
+                    help="K线周期：10=日K（默认）；11/12=分钟（当前库为 0 行）")
+    st.add_argument("--adjustment", default="0",
+                    help="复权口径：0=Wind 前复权（默认），2=新浪不复权（amount 缺失走代理），空串=不过滤")
+    st.add_argument("--limit-codes", type=int, default=60)
+    st.add_argument("--start", default=None)
+    st.add_argument("--end", default=None)
+    st.add_argument("--days", type=int, default=120)
+    st.add_argument("--workers", type=int, default=1)
+    st.add_argument("--page-size", type=int, default=2000)
+    st.add_argument("--out-dir", default=".runtime/streaming")
+    st.add_argument("--job-id", default="stream-smoke")
+    st.add_argument("--crash-after", type=int, default=None,
+                    help="模拟崩溃：处理 N 个代码后落 checkpoint 退出")
+    st.add_argument("--force", action="store_true", help="忽略 checkpoint/已有结果")
+    st.set_defaults(func=cmd_stream)
+
+    return p
+
+
+def cmd_create(args):
+    svc = _svc(args)
+    try:
+        job = svc.create_job(
+            args.name, universe=_split_codes(args.codes),
+            description=args.description, initial_cash=args.cash,
+            max_positions=args.max_positions, target_weight=args.target_weight,
+            lot_size=args.lot_size, start_date=args.start, end_date=args.end)
+        _print({"ok": True, "job": job})
+    finally:
+        svc.close()
+
+
+def cmd_list(args):
+    svc = _svc(args)
+    try:
+        _print(svc.list_jobs())
+    finally:
+        svc.close()
+
+
+def cmd_show(args):
+    svc = _svc(args)
+    try:
+        _print(svc.job_detail(args.job))
+    finally:
+        svc.close()
+
+
+def _run_args(args, resume: bool):
+    svc = _svc(args)
+    try:
+        df, events = _load_synthetic(args)
+        kwargs = dict(df=df, events=events, start=args.start, end=args.end)
+        if resume:
+            result = svc.resume_job(args.job, **kwargs)
+        else:
+            result = svc.start_job(args.job, **kwargs)
+        _print(result)
+    finally:
+        svc.close()
+
+
+def cmd_run(args):
+    return _run_args(args, resume=False)
+
+
+def cmd_resume(args):
+    return _run_args(args, resume=True)
+
+
+def cmd_pause(args):
+    svc = _svc(args)
+    try:
+        _print(svc.pause_job(args.job))
+    finally:
+        svc.close()
+
+
+def cmd_stop(args):
+    svc = _svc(args)
+    try:
+        _print(svc.stop_job(args.job))
+    finally:
+        svc.close()
+
+
+def cmd_cleanup_preview(args):
+    svc = _svc(args)
+    try:
+        _print(svc.preview_cleanup(args.job))
+    finally:
+        svc.close()
+
+
+def cmd_cleanup_soft(args):
+    svc = _svc(args)
+    try:
+        _print(svc.soft_delete_job(args.job))
+    finally:
+        svc.close()
+
+
+def cmd_cleanup_hard(args):
+    if not args.confirm_delete:
+        print("拒绝执行：物理删除必须提供 --confirm-delete（精确任务名或 DELETE）。",
+              file=sys.stderr)
+        return 2
+    svc = _svc(args)
+    try:
+        _print(svc.hard_delete_job(args.job, args.confirm_delete))
+    finally:
+        svc.close()
+
+
+def cmd_report(args):
+    svc = _svc(args)
+    try:
+        _print(svc.build_report(args.job))
+    finally:
+        svc.close()
+
+
+def cmd_stream(args):
+    if not args.synthetic and not args.sqlite:
+        print("必须指定 --synthetic 或 --sqlite（只读）。", file=sys.stderr)
+        return 2
+    if args.sqlite:
+        if db_mod.is_market_archive_path(args.sqlite):
+            print("提示：以只读 mode=ro 打开行情库，不会写入/删除。")
+        adj = args.adjustment if args.adjustment != "" else None
+        reader = SqliteKlineReader(args.sqlite, period=args.period,
+                                   adjustment_type=adj)
+    else:
+        panel = generate_synthetic_panel(
+            n_codes=max(args.limit_codes or 3, 3), n_days=args.days,
+            start_date=args.start or "2024-01-02")
+        reader = InMemoryReader(panel)
+    cfg = StreamConfig(
+        job_id=args.job_id, start=args.start, end=args.end,
+        date_page_size=args.page_size, max_workers=args.workers,
+        out_dir=args.out_dir, force=args.force)
+    runner = StreamRunner(reader, cfg)
+    try:
+        stats = runner.run(limit_codes=args.limit_codes, crash_after=args.crash_after)
+        _print(stats)
+        return 0
+    except SystemExit as e:
+        print(str(e))
+        _print(runner.stats)
+        return 3
+    finally:
+        runner.close()
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return int(args.func(args) or 0)
+    except (KeyError, ValueError, PermissionError, FileNotFoundError) as exc:
+        print(f"错误：{exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

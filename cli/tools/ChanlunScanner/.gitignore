@@ -43,3 +43,15 @@ src/chanlunascan/strategy_lab/**/*.csv
 # 本地绝对路径配置默认不覆盖示例：保留仓库内 config.json 作为模板，
 # 个人覆盖文件命名为 config.local.json。
 src/chanlunascan/strategy_lab/config.local.json
+
+# ===== 模拟盘 / 流式批处理运行时（第二阶段）=====
+# 运行时 SQLite、WAL/SHM、流式结果与报表默认落在仓库外或 .runtime/；
+# 这里仅忽略工程内的本地运行产物，不影响 schema/*.sql 与已跟踪清单 CSV。
+.runtime/
+data/paper_trading/
+**/paper.db
+**/paper.db-wal
+**/paper.db-shm
+**/paper.db-journal
+src/chanlunascan/paper_trading/**/results/
+src/chanlunascan/paper_trading/**/reports/

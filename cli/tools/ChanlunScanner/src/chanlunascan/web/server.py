@@ -461,6 +461,11 @@ def build_handler(
                 self._handle_export(code, period, fmt)
                 return
 
+            # 模拟盘（历史/仿真研究）API；未命中 /api/paper 时返回 False。
+            from chanlunascan.paper_trading.api import dispatch_paper
+            if dispatch_paper(self, "GET", route, query, None):
+                return
+
             self._send_json(404, {"ok": False, "error": f"未知路径：{route}"})
 
         # ------------------------------------------------------------------ #
@@ -497,6 +502,15 @@ def build_handler(
                 if body is not None:
                     self._handle_portfolio_post(body)
                 return
+
+            # 模拟盘（历史/仿真研究）写操作；仅对 /api/paper 读取 JSON body。
+            if route.startswith("/api/paper/"):
+                body = self._read_body()
+                if body is None:
+                    return
+                from chanlunascan.paper_trading.api import dispatch_paper
+                if dispatch_paper(self, "POST", route, {}, body):
+                    return
 
             self._send_json(404, {"ok": False, "error": f"未知路径：{route}"})
 

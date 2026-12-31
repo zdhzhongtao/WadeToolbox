@@ -9,6 +9,7 @@ cli/                  WadeCliHub 框架目录
 ├─ tools/              各独立 Python CLI 工具（自带 src/、tests/、pyproject.toml、web_manifest.json）
 │  ├─ AiCliConsole/
 │  ├─ DeskDrop/
+│  ├─ DupScan/
 │  ├─ VaultJanitor/
 │  └─ WorkIndex/
 ├─ wadehub.cmd         启动入口

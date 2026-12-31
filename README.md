@@ -5,7 +5,7 @@ Wade 个人本地效率工具箱（统一单 Git 仓库管理，按技术栈分�
 ## 目录架构
 
 - `desktop/<Tool>/`：.NET 10 + WPF 本地桌面工具（11 个），统一挂入 `WadeToolbox.slnx` 与 `build-to-desktop.ps1`
-- `cli/`：Python 3.13 零第三方依赖 CLI 统一框架（本地回环 Web 控制台）；其 `tools/<Tool>/` 为各独立命令行工具（4 个，后续新 CLI 工具均落此处，每个工具目录自带 `web_manifest.json`）
+- `cli/`：Python 3.13 零第三方依赖 CLI 统一框架（本地回环 Web 控制台）；其 `tools/<Tool>/` 为各独立命令行工具（5 个，后续新 CLI 工具均落此处，每个工具目录自带 `web_manifest.json`）
 - `web/`：Vite + TypeScript 纯前端站点集合（每个站点一个独立目录，自带 `package.json` / 构建脚本 / `README.md`；当前 2 个：`web/toolbox/`、`web/knowviz/`）
 
 > **独立维护原则**：每个工具目录完全自包含（自带源码、单测、`README.md` 与运行入口）。后续优化单个工具时，**直接进入对应工具子目录即可独立开发、运行与测试**，无需操作整个仓库。
@@ -37,6 +37,7 @@ Wade 个人本地效率工具箱（统一单 Git 仓库管理，按技术栈分�
 | Obsidian 笔记库管家 | [cli/tools/VaultJanitor](cli/tools/VaultJanitor/README.md) | `vault-janitor.cmd` | PersonalNote 只读体检、离线报告、可回滚修复与收件箱归档入库 |
 | 工作目录全局检索 | [cli/tools/WorkIndex](cli/tools/WorkIndex/README.md) | `wi.cmd` | C:\1A.Work 与 PersonalNote SQLite FTS5 全文秒搜，直达 MdViewer / Obsidian |
 | 局域网扫码快传 | [cli/tools/DeskDrop](cli/tools/DeskDrop/README.md) | `deskdrop.cmd` | 零依赖纯 Python QR 扫码双向无损快传，支持 Android APK 直装热更、流式 ZIP 与内存剪贴板 |
+| 重复文件扫描 | [cli/tools/DupScan](cli/tools/DupScan/README.md) | `dupscan.cmd` | 只读按大小分组 + SHA-256 哈希盘点重复文件，输出分组与可节省空间，生成离线 HTML 报告 |
 
 ### 3. 纯前端站点（`web/<site>/` · Vite + TS）
 
@@ -73,6 +74,7 @@ python -m unittest discover -s cli/tools/AiCliConsole/tests -v
 python -m unittest discover -s cli/tools/VaultJanitor/tests -v
 python -m unittest discover -s cli/tools/WorkIndex/tests -v
 python -m unittest discover -s cli/tools/DeskDrop/tests -v
+python -m unittest discover -s cli/tools/DupScan/tests -v
 
 # MdViewer 前端页测 & Web 工具箱校验
 npm test --prefix desktop/MdViewer/PageTests

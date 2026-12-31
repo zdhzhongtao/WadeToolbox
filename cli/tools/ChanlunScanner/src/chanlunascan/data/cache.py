@@ -33,8 +33,14 @@ def record_date(rec: Record) -> str:
 
 
 def _safe_name(code: str, period: str) -> str:
+    # 导出脚本统一把代码中的 "." / "/" 转成 "_"，这里必须与落盘命名保持一致。
     raw = f"{code}_{period}"
-    return re.sub(r"[^A-Za-z0-9_.-]+", "_", raw)
+    return re.sub(r"[^A-Za-z0-9_-]+", "_", raw)
+
+
+def _legacy_path(cache_dir: Path, code: str, period: str) -> Path:
+    """兼容旧版本保留交易所点号的缓存文件名，例如 ``000001.SZ_10.json``。"""
+    return cache_dir / f"{code}_{period}.json"
 
 
 class CacheStore:
@@ -51,7 +57,11 @@ class CacheStore:
         """读取缓存记录；读不到或损坏时返回空列表。"""
         path = self._path(code, period)
         if not path.exists():
-            return []
+            legacy = _legacy_path(self.cache_dir, code, period)
+            if legacy != path and legacy.exists():
+                path = legacy
+            else:
+                return []
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError, UnicodeDecodeError):
@@ -93,10 +103,16 @@ class CacheStore:
         """列出缓存目录下属于指定周期的全部代码（文件名解析，供 report 命令使用）。"""
         if not self.cache_dir.exists():
             return []
-        suffix = f"_{period}.json"
+        suffix = f"_{period}"
         codes: list[str] = []
         for path in sorted(self.cache_dir.glob("*.json")):
             stem = path.stem
-            if stem.endswith(suffix):
-                codes.append(stem[: -len(suffix)])
+            if not stem.endswith(suffix):
+                continue
+            raw_code = stem[: -len(suffix)]
+            # 新命名为 ``000001_SZ``，旧命名为 ``000001.SZ``；对外统一返回带点号代码。
+            match = re.fullmatch(r"(\d{4,6})_([A-Za-z]{1,5})", raw_code)
+            if match:
+                raw_code = f"{match.group(1)}.{match.group(2).upper()}"
+            codes.append(raw_code)
         return codes

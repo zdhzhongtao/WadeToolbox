@@ -173,6 +173,9 @@ def _dedup_candidates(candidates: list[Candidate]) -> list[Candidate]:
     return list(best.values())
 
 
+dedupe_candidates = _dedup_candidates
+
+
 TREND_CN: dict[str, str] = {"up": "上行", "down": "下行", "neutral": "震荡", "unknown": "未知"}
 
 
@@ -222,11 +225,49 @@ def resolve_verdicts(candidates: list[Candidate]) -> list[Candidate]:
     return candidates
 
 
+def latest_trading_dates(available_dates: Iterable[str], limit: int) -> list[str]:
+    """取数据中最近的 N 个交易日；按字符串日期排序（YYYY-MM-DD 可直接比较）。"""
+    count = int(limit)
+    if count <= 0:
+        return []
+    dates = sorted({str(date) for date in available_dates if date})
+    return dates[-count:]
+
+
+def filter_recent_candidates(
+    candidates: Iterable[Candidate],
+    available_dates: Iterable[str],
+    lookback_trading_days: int = 3,
+) -> list[Candidate]:
+    """只保留最近 N 个交易日出现的信号。
+
+    日线数据可能因停牌、节假日产生自然日缺口，因此时效口径使用实际出现的交易日，
+    而不是 ``today - N 个自然日``。缺少信号日期的历史记录不进入每日日报。
+    """
+    count = int(lookback_trading_days)
+    items = list(candidates)
+    if count <= 0:
+        return items
+
+    dates = latest_trading_dates(available_dates, count)
+    if not dates:
+        dates = latest_trading_dates(
+            (candidate.signal_dt for candidate in items if candidate.signal_dt),
+            count,
+        )
+    if not dates:
+        return []
+
+    cutoff = dates[0]
+    return [candidate for candidate in items if candidate.signal_dt and candidate.signal_dt >= cutoff]
+
+
 def collect_candidates(
     results: Iterable[Any],
     screening: dict[str, Any],
     news_factors: Optional[dict[str, float]] = None,
     news_weight: float = 0.0,
+    dedupe: bool = True,
 ) -> list[Candidate]:
     """收集全部通过过滤的候选（未截断），按评分降序、强度次之排序。"""
     candidates: list[Candidate] = []
@@ -238,8 +279,9 @@ def collect_candidates(
             if candidate:
                 candidates.append(candidate)
     apply_news_factors(candidates, news_factors or {}, news_weight)
-    candidates = _dedup_candidates(candidates)
-    resolve_verdicts(candidates)
+    if dedupe:
+        candidates = _dedup_candidates(candidates)
+        resolve_verdicts(candidates)
     candidates.sort(key=lambda c: (-c.score, -c.strength, c.code, c.signal_kind))
     return candidates
 

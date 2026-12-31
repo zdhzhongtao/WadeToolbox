@@ -1,0 +1,18 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+.scratch/
+
+# 大型本地数据归档只保留脚本、清单和说明，数据库/缓存/导出/报告不入库。
+data_archive/db/
+data_archive/cache/
+data_archive/exports/
+data_archive/logs/
+data_archive/archive/
+data_archive/runtime/
+data_archive/reports/
+data_archive/*.sqlite
+data_archive/*.sqlite-*
+data_archive/*.tar.gz
+data_archive/*.zip

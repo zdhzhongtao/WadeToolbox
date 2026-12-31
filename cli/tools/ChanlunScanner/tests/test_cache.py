@@ -64,6 +64,26 @@ class TestCache(unittest.TestCase):
         self.assertEqual(payload["source"], "wind_export")
         self.assertIn("bars", payload)
 
+    def test_underscore_code_name_matches_export_script(self):
+        bars = [_bar("2026-12-30", 10.0)]
+        path = self.store.cache_dir / "000001_SZ_10.json"
+        path.write_text(json.dumps({"code": "000001.SZ", "bars": bars}), encoding="utf-8")
+        loaded = self.store.load("000001.SZ", "10")
+        self.assertEqual([bar["date"] for bar in loaded], ["2026-12-30"])
+
+    def test_legacy_dotted_code_name_fallback(self):
+        bars = [_bar("2026-12-30", 10.0)]
+        legacy = self.store.cache_dir / "000001.SZ_10.json"
+        legacy.write_text(json.dumps({"code": "000001.SZ", "bars": bars}), encoding="utf-8")
+        loaded = self.store.load("000001.SZ", "10")
+        self.assertEqual([bar["date"] for bar in loaded], ["2026-12-30"])
+
+    def test_cached_codes_normalize_underscore_names(self):
+        (self.store.cache_dir / "000001_SZ_10.json").write_text(
+            json.dumps({"code": "000001.SZ", "bars": []}), encoding="utf-8"
+        )
+        self.assertEqual(self.store.cached_codes("10"), ["000001.SZ"])
+
 
 if __name__ == "__main__":
     unittest.main()

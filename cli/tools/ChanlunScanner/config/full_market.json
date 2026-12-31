@@ -1,0 +1,30 @@
+{
+  "_note": "全市场离线扫描配置。相对路径按本配置文件所在目录解析；先运行 data_archive/scripts/export_cache_for_scanner.py 生成 data_archive/cache。结果仅为技术分析候选，不构成投资建议。",
+  "pool": {
+    "codes": [],
+    "external_list_file": "../data_archive/list/pool_full_market.txt"
+  },
+  "data": {
+    "provider": "wind_export",
+    "cache_dir": "../data_archive/cache"
+  },
+  "report": {
+    "out_dir": "../data_archive/reports",
+    "include_html": true
+  },
+  "tracking": {
+    "enabled": true,
+    "ledger_file": "../data_archive/runtime/signals.json"
+  },
+  "screening": {
+    "max_results": 50,
+    "recent_signal_trading_days": 3
+  },
+  "schedule": {
+    "enabled": false,
+    "report_time": "16:00",
+    "market_close_time": "15:00",
+    "data_ready_time": "15:30",
+    "trade_days": "mon-fri"
+  }
+}

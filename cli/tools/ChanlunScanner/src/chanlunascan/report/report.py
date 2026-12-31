@@ -193,6 +193,13 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- 周期：{window.get('period', '-')}　数据窗口：{window.get('begin_date', '-')} ~ "
         f"{window.get('end_date', '-')}　历史天数：{window.get('history_days', '-')}"
     )
+    if window.get("available_data_end_date"):
+        parts.append(f"- 最新 K 线日期：{window['available_data_end_date']}")
+    if window.get("signal_cutoff_date"):
+        parts.append(
+            f"- 信号时效：仅列 {window.get('signal_cutoff_date')} 起最近 "
+            f"{window.get('recent_signal_trading_days', 3)} 个交易日的新候选；台账仍保留全量历史信号。"
+        )
     parts.append("- 说明：以下均为技术分析候选信号，不构成投资建议。")
     parts.append("")
 

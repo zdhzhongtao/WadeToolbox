@@ -26,6 +26,7 @@ from urllib.parse import parse_qs, urlparse
 
 from chanlunascan.backtest.compare import compare_table, run_compare
 from chanlunascan.backtest.engine import run_backtest
+from chanlunascan.cli import _linked_analyzer
 from chanlunascan.portfolio.book import PortfolioBook
 from chanlunascan.report.archive import archive_report, list_reports, load_report
 from chanlunascan.report.backtest_report import render_backtest_markdown
@@ -213,6 +214,37 @@ def _run_and_save_backtest(config: dict[str, Any]) -> dict[str, Any]:
     )
     md_path.write_text(render_backtest_markdown(result), encoding="utf-8")
     return result.to_dict()
+
+
+def _build_benchmark_payload(config: dict[str, Any], results: list[dict[str, Any]]) -> dict[str, Any]:
+    """读取基准缓存行情，归一化净值曲线并汇总对照；基准无数据时返回空结构，不报错。"""
+    bt_cfg = config.get("backtest", {}) or {}
+    code = bt_cfg.get("benchmark_code")
+    payload: dict[str, Any] = {"code": code, "summary": None, "curve": []}
+    if not code:
+        return payload
+    try:
+        from chanlunascan.report import benchmark as benchmark_mod
+
+        provider = _provider(config)
+        period = str(config.get("period", "10"))
+        begin = bt_cfg.get("begin_date")
+        end = bt_cfg.get("end_date")
+        records = provider.fetch_records(code, period, begin, end)
+        if not records:
+            return payload
+        initial_cash = bt_cfg.get("initial_cash", 1_000_000.0)
+        curve = benchmark_mod.benchmark_equity(records, initial_cash)
+        strategy_curve: list[dict[str, Any]] = []
+        if results:
+            strategy_curve = results[0].get("equity_curve") or []
+        aligned = benchmark_mod.align_equity(strategy_curve, curve)
+        payload["summary"] = benchmark_mod.benchmark_summary(aligned, initial_cash)
+        payload["curve"] = curve
+    except Exception:
+        payload["summary"] = None
+        payload["curve"] = []
+    return payload
 
 
 def _compare_cache_path(config: dict[str, Any]) -> Path:
@@ -680,7 +712,8 @@ def build_handler(
 
                 book = _portfolio_book(cfg)
                 try:
-                    results = run_compare(records_by_code, cfg, book=book)
+                    analyzer = _linked_analyzer(cfg, None)
+                    results = run_compare(records_by_code, cfg, book=book, analyzer=analyzer)
                     _save_compare_cache(cache_path, results)
                 except Exception as exc:  # 顶层异常兜底；单项异常已由 compare 模块记 errors
                     self._send_json(
@@ -696,9 +729,10 @@ def build_handler(
             if profile:
                 filtered = [item for item in results if item.get("profile_id") == profile]
 
+            benchmark_payload = _build_benchmark_payload(cfg, filtered)
             self._send_json(
                 200,
-                {"table": compare_table(filtered), "results": filtered},
+                {"table": compare_table(filtered), "results": filtered, "benchmark": benchmark_payload},
             )
 
         # ------------------------------------------------------------------ #

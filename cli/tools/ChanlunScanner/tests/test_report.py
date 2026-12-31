@@ -92,12 +92,14 @@ class TestReport(unittest.TestCase):
 
     def test_report_columns_show_signal_date_and_price(self):
         candidates = [_candidate("A", "buy1", "buy", 0.9, 0.95, dt="2026-12-28", price=12.34)]
-        report = build_report(candidates, [], [], WINDOW)
+        window = dict(WINDOW, signal_cutoff_date="2026-12-28", recent_signal_trading_days=3)
+        report = build_report(candidates, [], [], window)
         markdown = render_markdown(report)
         self.assertIn("信号日", markdown)
         self.assertIn("信号价", markdown)
         self.assertIn("2026-12-28", markdown)
         self.assertIn("12.34", markdown)
+        self.assertIn("最近 3 个交易日", markdown)
         html = render_html(report)
         self.assertIn("信号日", html)
         self.assertIn("12.34", html)

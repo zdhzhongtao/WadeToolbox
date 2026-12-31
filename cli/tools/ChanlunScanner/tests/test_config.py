@@ -41,6 +41,7 @@ class TestConfig(unittest.TestCase):
         cfg = load_config()
         screening = cfg["screening"]
         self.assertEqual(screening["min_strength"], 0.35)
+        self.assertEqual(screening["recent_signal_trading_days"], 3)
         self.assertEqual(screening["max_results"], 20)
         self.assertTrue(screening["enable_buy1"])
         self.assertTrue(screening["enable_buy2"])
@@ -75,6 +76,25 @@ class TestConfig(unittest.TestCase):
         # 未覆盖的嵌套键保留默认值
         self.assertEqual(cfg["engine"]["stroke_min_merged_bars"], DEFAULT_CONFIG["engine"]["stroke_min_merged_bars"])
         self.assertTrue(cfg["screening"]["enable_buy1"])
+
+    def test_multitimeframe_default_keys_present(self):
+        cfg = load_config()
+        screening = cfg["screening"]
+        self.assertFalse(screening["multitimeframe_enabled"])
+        self.assertEqual(screening["higher_period"], "11")
+        self.assertEqual(cfg["backtest"]["benchmark_code"], "000300.SH")
+
+    def test_multitimeframe_keys_overridable_by_deep_merge(self):
+        tmp = Path(self._tmp_dir) / "user_config.json"
+        payload = {
+            "screening": {"multitimeframe_enabled": True, "higher_period": "12"},
+            "backtest": {"benchmark_code": "600519.SH"},
+        }
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        cfg = load_config(str(tmp))
+        self.assertTrue(cfg["screening"]["multitimeframe_enabled"])
+        self.assertEqual(cfg["screening"]["higher_period"], "12")
+        self.assertEqual(cfg["backtest"]["benchmark_code"], "600519.SH")
 
     def test_placeholder_resolved_non_windows(self):
         cfg = load_config()

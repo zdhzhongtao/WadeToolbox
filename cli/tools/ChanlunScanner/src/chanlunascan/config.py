@@ -52,6 +52,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "enable_sell1": True,
         "enable_sell2": True,
         "weights": {"buy1": 1.0, "sell1": 1.0, "buy2": 0.8, "sell2": 0.8},
+        "recent_signal_trading_days": 3,
+        "multitimeframe_enabled": False,
+        "higher_period": "11",
     },
     "report": {"out_dir": "%LOCALAPPDATA%/ChanlunScanner/reports", "include_html": True},
     "notify": {"mode": "file", "webhook_url": None},
@@ -141,7 +144,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "max_position_per_stock": 0.2,
         "max_holdings": 10,
         "fill_rule": "next_open",
-        "benchmark_code": None,
+        "benchmark_code": "000300.SH",
         "starting_holding": [],
     },
     "holidays": {"dates": [], "workdays": []},
@@ -231,6 +234,29 @@ def resolve_paths(obj: Any) -> Any:
     return obj
 
 
+_CONFIG_RELATIVE_KEYS = (
+    ("pool", "external_list_file"),
+    ("data", "cache_dir"),
+    ("data", "sqlite_path"),
+    ("report", "out_dir"),
+    ("tracking", "ledger_file"),
+    ("portfolio", "state_file"),
+    ("news", "cache_dir"),
+)
+
+
+def resolve_config_relative_paths(cfg: dict[str, Any], base_dir: Path) -> dict[str, Any]:
+    """用户配置中的相对路径按配置文件所在目录解析，避免受 CLI 启动目录影响。"""
+    for section, key in _CONFIG_RELATIVE_KEYS:
+        block = cfg.get(section)
+        if not isinstance(block, dict):
+            continue
+        value = block.get(key)
+        if isinstance(value, str) and value and not Path(value).is_absolute():
+            block[key] = str((base_dir / value).resolve())
+    return cfg
+
+
 def validate_config(cfg: dict[str, Any]) -> None:
     """校验必需键；缺失时抛出 :class:`ValueError`。"""
     missing = [key for key in REQUIRED_KEYS if key not in cfg]
@@ -293,4 +319,6 @@ def load_config(path: str | None = None) -> dict[str, Any]:
 
     validate_config(cfg)
     cfg = resolve_paths(cfg)
+    if path:
+        cfg = resolve_config_relative_paths(cfg, Path(path).expanduser().parent.resolve())
     return cfg

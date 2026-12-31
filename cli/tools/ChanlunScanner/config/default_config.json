@@ -35,7 +35,10 @@
       "sell1": 1.0,
       "buy2": 0.8,
       "sell2": 0.8
-    }
+    },
+    "recent_signal_trading_days": 3,
+    "multitimeframe_enabled": false,
+    "higher_period": "11"
   },
   "report": {
     "out_dir": "%LOCALAPPDATA%/ChanlunScanner/reports",
@@ -137,7 +140,7 @@
     "max_position_per_stock": 0.2,
     "max_holdings": 10,
     "fill_rule": "next_open",
-    "benchmark_code": null,
+    "benchmark_code": "000300.SH",
     "starting_holding": []
   },
   "holidays": {

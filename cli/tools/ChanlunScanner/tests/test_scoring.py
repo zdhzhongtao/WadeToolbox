@@ -3,7 +3,9 @@ import _path  # noqa: F401
 import unittest
 
 from chanlunascan.screening.scoring import (
+    Candidate,
     collect_candidates,
+    filter_recent_candidates,
     kind_enabled,
     rank_candidates,
     score_signal,
@@ -142,6 +144,22 @@ class TestScoring(unittest.TestCase):
         ]
         candidates = collect_candidates([FakeResult("A", signals)], SCREENING)
         self.assertEqual({c.signal_kind for c in candidates}, {"buy1", "buy2"})
+
+    def test_filter_recent_uses_actual_trading_dates(self):
+        candidates = [
+            Candidate("A", "A", "buy1", "buy", 0.9, 0.9, "", signal_dt="2026-12-25"),
+            Candidate("B", "B", "buy1", "buy", 0.9, 0.9, "", signal_dt="2026-12-29"),
+            Candidate("C", "C", "buy2", "buy", 0.9, 0.9, "", signal_dt="2026-12-30"),
+        ]
+        dates = ["2026-12-28", "2026-12-29", "2026-12-30"]
+        recent = filter_recent_candidates(candidates, dates, 3)
+        self.assertEqual({c.code for c in recent}, {"B", "C"})
+
+    def test_filter_recent_disabled_keeps_history(self):
+        candidates = [
+            Candidate("A", "A", "buy1", "buy", 0.9, 0.9, "", signal_dt="2026-12-01")
+        ]
+        self.assertEqual(filter_recent_candidates(candidates, ["2026-12-30"], 0), candidates)
 
     def test_verdict_buy_in_uptrend(self):
         result = FakeResult("A", [FakeSignal("buy1", "buy", 0.9, dt="2026-12-28")], trend_state="uptrend")

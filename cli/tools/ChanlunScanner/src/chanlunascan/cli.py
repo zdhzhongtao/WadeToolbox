@@ -24,7 +24,14 @@ from chanlunascan.report.backtest_report import render_backtest_markdown
 from chanlunascan.report.html_report import render_html
 from chanlunascan.report.report import build_report, render_markdown
 from chanlunascan.screening.pool import merge_pool
-from chanlunascan.screening.scoring import collect_candidates, rank_candidates
+from chanlunascan.screening.scoring import (
+    collect_candidates,
+    dedupe_candidates,
+    filter_recent_candidates,
+    latest_trading_dates,
+    rank_candidates,
+    resolve_verdicts,
+)
 from chanlunascan.strategy import get_strategy
 from chanlunascan.strategy.profiles import get_active_profile_id, resolve_profile
 from chanlunascan.tracking.ledger import SignalLedger
@@ -42,6 +49,21 @@ def _default_engine_analyzer(records: list[dict[str, Any]], params: dict[str, An
 
     bars = from_records(records)
     return analyze(bars, params)
+
+
+def _linked_analyzer(
+    config: dict[str, Any],
+    analyzer: Optional[Callable[[list[dict[str, Any]], dict[str, Any]], Any]],
+) -> Callable[[list[dict[str, Any]], dict[str, Any]], Any]:
+    """按 screening 配置构造级别联立 analyzer；显式传入的 analyzer 优先，不覆盖。"""
+    if analyzer is not None:
+        return analyzer
+    from chanlunascan.chanlun.multitimeframe import make_linked_analyzer
+
+    screening = config.get("screening", {}) or {}
+    enabled = bool(screening.get("multitimeframe_enabled", False))
+    higher_period = str(screening.get("higher_period") or "11")
+    return make_linked_analyzer(enabled, higher_period, base_analyzer=_default_engine_analyzer)
 
 
 def _default_provider(config: dict[str, Any]):
@@ -88,15 +110,20 @@ def run_scan(
     end_date = today.isoformat()
 
     provider = provider or _default_provider(config)
-    analyzer = analyzer or _default_engine_analyzer
+    analyzer = _linked_analyzer(config, analyzer)
 
     results: list[Any] = []
     errors: list[dict[str, Any]] = []
+    available_dates: set[str] = set()
     for code in pool:
         records = provider.fetch_records(code, period, begin_date, end_date)
         if not records:
             errors.append({"code": code, "error": "缓存中无行情记录（数据缺口）"})
             continue
+        for bar in records:
+            bar_date = str(bar.get("date") or bar.get("dt") or "")
+            if bar_date:
+                available_dates.add(bar_date)
         try:
             result = analyzer(records, config["engine"])
             if not getattr(result, "code", ""):
@@ -124,12 +151,24 @@ def run_scan(
                 news_items.append(enriched)
 
     screening = config["screening"]
-    candidates = collect_candidates(
+    raw_candidates = collect_candidates(
         results,
         screening,
         news_factors=factor_map,
         news_weight=news_weight,
+        dedupe=False,
     )
+    # 台账保留全量去重信号，便于历史跟踪与了结；日报只展示最近 N 个交易日的新信号。
+    all_candidates = dedupe_candidates(raw_candidates)
+    resolve_verdicts(all_candidates)
+
+    lookback_days = int(screening.get("recent_signal_trading_days", 3))
+    recent_dates = latest_trading_dates(available_dates, lookback_days)
+    signal_cutoff = recent_dates[0] if recent_dates else None
+    candidates = filter_recent_candidates(raw_candidates, available_dates, lookback_days)
+    candidates = dedupe_candidates(candidates)
+    resolve_verdicts(candidates)
+
     top = rank_candidates(candidates, screening["max_results"])
     watchlist = candidates[len(top) :]
 
@@ -137,8 +176,8 @@ def run_scan(
     ledger_data: dict[str, Any] = {"open": [], "closed": [], "summary": None}
     if tracking_cfg.get("enabled", True) and tracking_enabled:
         ledger = SignalLedger(tracking_cfg["ledger_file"], enabled=True)
-        ledger.record_candidates(candidates, period)
-        ledger.close_records(candidates)
+        ledger.record_candidates(all_candidates, period)
+        ledger.close_records(all_candidates)
         ledger_data = {
             "open": ledger.list_records("open"),
             "closed": ledger.list_records("closed"),
@@ -150,6 +189,9 @@ def run_scan(
         "begin_date": begin_date,
         "end_date": end_date,
         "history_days": config["history_days"],
+        "available_data_end_date": max(available_dates) if available_dates else None,
+        "recent_signal_trading_days": lookback_days,
+        "signal_cutoff_date": signal_cutoff,
     }
     news_payload = {"factor_by_code": factor_map, "items": news_items}
     portfolio_cfg = config.get("portfolio", {}) or {}

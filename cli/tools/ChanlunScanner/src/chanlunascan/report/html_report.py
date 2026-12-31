@@ -194,6 +194,8 @@ def render_html(report: dict[str, Any]) -> str:
 <main>
   <h1>缠论买卖点扫描日报（{_esc(report['report_date'])}）</h1>
   <p class="meta">周期：{_esc(window.get('period', '-'))}　数据窗口：{_esc(window.get('begin_date', '-'))} ~ {_esc(window.get('end_date', '-'))}　历史天数：{_esc(window.get('history_days', '-'))}<br>
+  {f"最新 K 线日期：{_esc(window.get('available_data_end_date'))}<br>" if window.get('available_data_end_date') else ""}
+  {f"信号时效：仅列 {_esc(window.get('signal_cutoff_date'))} 起最近 {_esc(str(window.get('recent_signal_trading_days', 3)))} 个交易日的新候选；台账仍保留全量历史信号。<br>" if window.get('signal_cutoff_date') else ""}
   生成时间：{_esc(report['generated_at'])}<br>
   <span class="notice">以下均为技术分析候选信号，不构成投资建议。</span></p>
 

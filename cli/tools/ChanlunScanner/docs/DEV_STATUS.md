@@ -2,7 +2,118 @@
 
 > 一页对齐当前功能、架构边界、开源借鉴和计划。已完成细节看 Git；开发完成后更新状态，不另堆方案文档。
 
-更新：2026-12-31
+更新：2026-12-31（当日命令行复核；审计时 HEAD=`b0dba4b`，分支 `feature/chanlun-scanner` 与远端同步、工作树干净；全量测试 `418 passed in 45.48s`）
+
+> 本文档是状态主文档。§0 是对照用户总体目标的逐项盘点（含真实库表/行数/任务记录）；§1 之后是模块级口径、设计与开源借鉴。**状态只按命令证据更新：代码写完、测试通过不等于生产数据已通或策略已盈利。**
+
+## 0. 总体目标对齐盘点（2026-12-31 命令核验）
+
+目标原文拆解为 9 项：①每日买卖点与重大信号；②模拟盘+最优策略测试（缠论为主、含主流策略）；③每日基础数据更新+历史数据；④性能优化到可全量跑完；⑤管理后台（看数据/改策略/K线指标/重跑/对比/汇总报告）；⑥找不到全局最优时按数据推荐个股适配策略；⑦最小 K 线（目标 5m）入库、夜间本地聚合其他周期以省 API/时间；⑧Job/配置/策略/基础数据/日志/执行结果全部入库且表数据可导出迁移；⑨更新主文档。
+
+状态分级：**已完成 / 部分完成 / 未开始 / 受阻（外部依赖）**。整体主观完成度约 **60%**：数据底座、模拟盘账本骨架、全市场流式性能与后台主链路已成型；**每日增量自动取数、5m 分钟数据、主流策略接入生产模拟盘、个股适配推荐、日志/配置全入库与一键迁移包**是当前主要缺口。完成度为基于证据的分级判断，不是精确度量。
+
+### 0.1 九项目标总表
+
+| # | 目标 | 状态 | 命令/产物证据（2026-12-31） | 主要缺口 |
+| --- | --- | --- | --- | --- |
+| 1 | 每日买点/卖点、重大信号 | **部分完成** | 外部平台 cron `19385708672770`（`30 17 * * 1-5`）最近 2026-12-31 17:31:45 成功；夜间冒烟 exit=0、185.57s，`daily_buy=962/daily_sell=0/daily_watch=24/errors=0`；日报 `reports/nightly/2026-12-31/{nightly_*.json,csv,html,report.md}`；台账幂等、多级别优先级过滤与失效标记已实现（见 §2、README §2.3.1） | 5m/分钟信号为空；“重大信号”无独立分级与外发渠道（webhook 仅本地配置后启用，当前未配置、未真实推送；无 IM/附件上传）；信号均为技术候选，不构成买卖建议 |
+| 2 | 模拟盘跑策略、测最优（缠论+主流） | **部分完成** | 业务库 15 张表（schema v3）；全市场流式任务 `job_e02ea59e` 完成 2022-06-08~2026-12-30：期末权益 314,485.31、总收益 **-68.55%**、最大回撤 -71.09%、胜率 29.76%、成交 5,722/拒单 57,446、费用 71,484.21（`.scratch/perf/fullmarket/reports/paper_compare_latest.md`）；逐日状态机含 T+1、卖出冻结、部分成交、最低佣金/印花税/滑点、涨跌停与停牌等待原因、signal 外键、崩溃 resume；`GET /api/paper/strategy-leaderboard` 按策略版本聚合 | 生产建任务实际固定单一策略 `strat_strict_lab` v1（`strategies` 表仅 1 行）；EMA/SMA/MACD/唐奇安/RSI/缩量回踩 5 个主流策略只在 `strategy_lab/bt/strategies` 研究注册表与 `run_all.py` 批处理中，**未接入逐日引擎/建任务 API/页面**；参数网格与样本外选优仅研究脚本；当前全市场样例为负收益，**没有可宣称的“最优策略”**；涨跌停/停牌/公司行动为近似模型 |
+| 3 | 每日拉最新基础数据+历史 | **部分完成，增量自动取数受阻** | 只读行情库 `market_archive.sqlite` 2.33GiB：`kline_agg` **10,586,065 行/5,596 代码**，区间 2022-06-08~2026-12-30；`stock_master` 5,584 行；`ingest_batch` 27 个批次；质量报告 `data_quality.json`：`status=partial`，最新日 K=2026-12-30（滞后 1 个工作日），12 只滞后代码、1,306 只短历史代理；Wind 口径 5,178,915 行/4,823 只，新浪不复权 5,407,150 行/5,584 只；成交额/换手率/均价约 517 万行（约 49%，主要为 Wind 前复权口径，新浪口径为 NULL） | 仓库内 CLI **不联网、不直连 Wind**；`nightly.fetch_command` 默认空（无头环境不调用 MCP），每日增量靠代理侧 Wind MCP 导出+`ingest_wind_export.py`/`wind_fetch_helper.py` 入库；Wind 配额 `pending=771/failed=25`；`adjustment_meta=0`、`corporate_event=0`、`ingest_error=0`；`stock_master` 的 board/list_date/industry/is_st/trade_status 仅 3 行有值；退市/停牌/抓取失败不可区分，无复权因子与分红送转 |
+| 4 | 性能优化、全量跑完 | **基本完成（有实测）** | 日行情按日期块流式读取、keyset 分页、checkpoint/watermark/resume、批量提交；50~500 只矩阵 0.27~5.33s（`.scratch/perf/panel_baseline_matrix_streamwip.md`）；4,823 只全市场流式约 **315.75s、峰值 RSS≈268.66MB**（`.scratch/perf/FINAL_STATUS_20261231.md`）；2026-12-31 夜间全流程冒烟 185.57s、RSS≈920.2MB；418 个测试通过 | 夜间全流程峰值 RSS 偏高（≈0.92GB），逐日回放与全市场扫描仍有优化空间；未引入 Numba/Polars/DuckDB（按 profiling 再决定）；全市场真实模拟盘仅跑过 1 个长区间样例，未做参数矩阵全量对比 |
+| 5 | 管理后台：看数据/改策略/K线指标/重跑/对比/汇总报告 | **部分完成** | `web` 子命令单文件离线后台（`static/index.html` 约 2,593 行，无外部 CDN）：登录鉴权、K线+成交量+MACD+中枢+笔+一二类买卖点；旧扫描后台 5 套缠论参数 profile、白名单配置落盘、报表历史、JSON/CSV 导出；模拟盘 API（`paper_trading/api.py`）支持建任务、运行/续跑/重置/暂停/停止、通用记录表分页、净值/成交/资金/持仓、K线信号关联、对比报表、strategy-leaderboard、清理预览/软删/硬删审计；`job_events` 任务时间线已落库 | 策略逻辑/参数版本**不能在页面新建或在线编辑**（建任务时 `strategy_name` 仅展示，后端固定 strict-lab v1；参数版本不可变，新增版本目前只能走代码/脚本）；无 SSE/WS，进度靠轮询；无真实浏览器 E2E 冒烟（仅 HTTP 级测试 + 内联 JS `node --check`）；单管理员口令、无 HTTPS/多用户；跨“策略逻辑”对比（缠论 vs EMA…）需先完成目标②的接入 |
+| 6 | 无全局最优时按数据推荐个股适配策略 | **未开始（仅有全局比较雏形）** | `strategy_leaderboard` 按不可变策略版本聚合（要求 ≥20 个交易日且有成交，按 Sharpe 排序）；研究脚本 `strategy_lab/merge_report.py::best_strategy_oos` 做样本外全局选优 | 没有“个股特征 × 策略历史表现”的匹配模型/规则，无 per-code 推荐 API/页面；样本不足、费用、回撤、容量与数据缺口未参与个股级降级；当前只有 1 个生产策略版本，无法横向推荐 |
+| 7 | 最小 K 线（5m）入库，夜间本地聚合 15/30/60m、周/月 | **链路完成，数据受阻** | 分钟聚合 `aggregate-minutes`：5m→15/30/60m，按交易时段分桶、缺槽不补造、幂等写 `kline_min`（有测试）；周/月聚合 `aggregate-higher`：日K→周/月 JSON/CSV 与独立库 `kline_agg_higher`（不写主库 period=11/12，有测试）；nightly 自动接线聚合与质量统计；`minute_kline` 旧表 0 行、分钟库 `kline_min` 0 行，质量报告 `minute.status=unavailable` | Wind 5m（period=3）额度/导入未恢复；活跃主库 `kline_agg` 只有 `period='10'`，**周/月 line 未实际批量生成**（Web 切周/月在 SQLite 口径下会空，需先 `aggregate-higher --output-db` 或用旧 JSON 缓存）；分钟级多级别信号尚无真实数据验证 |
+| 8 | Job/配置/策略/基础数据/日志/结果入库，且可导出迁移 | **大部分完成（日志与配置入库、全表导出待补）** | 行情库 10 张表（`kline_agg/stock_master/ingest_batch/ingest_error/archive_manifest/data_source_snapshot/adjustment_meta/corporate_event/snapshot_indicator/minute_kline`）；业务库 15 张表（见 §0.2）；`export_archive.py` 产出整库 SQLite+**每表 CSV**+SHA256 清单+tar.gz；`ops/backup.py` 在线备份+manifest+保留策略（显式 `--prune` 才清理）；模拟盘报表 CSV（summary/trades/cash_ledger/equity/positions）与 HTTP records 分页 JSON；schema 幂等迁移 v1→v3 | 模拟盘库**没有一键全表 CSV/JSON dump**（迁移目前靠整库文件/备份 + 5 类报表 CSV）；全局配置仍是 JSON 文件（`config/*.json`、Web 白名单落盘），无配置表；**应用运行日志仍是文件**（`.scratch/nightly-runs/`、测试日志等），`job_events` 只记录任务时间线，不等于全量日志表；2.33GB 真实库备份/恢复未演练；无容器/服务化部署文档 |
+| 9 | 定时实际触发 + 结果推送 | **部分完成** | 平台定时任务 2 个均 Active：`19385708672770` 工作日 17:30 扫描（2026-12-31 17:31:45 成功，下次 2027-01-01 17:30）；`19416119074306` 一次性任务 2027-01-01 08:30 Wind 配额恢复探测；nightly 有 flock 互斥/心跳/僵尸接管/同日幂等/manifest；`notify/webhook.py` 有限重试+退避+指纹幂等；Web 进程内 scheduler 默认关闭 | 仓库不注册系统 cron/计划任务，触发依赖云电脑/平台在线；webhook 未配置、无附件与 IM 渠道，失败告警不外发；进程停机错过的交易日不补跑（内部 scheduler 口径） |
+
+### 0.2 数据库与表结构（2026-12-31 实测）
+
+**行情只读库**：`/home/user/.doubao/agent_mode/workspace/data/market/data-archive/db/market_archive.sqlite`（2,333,855,744 字节；与运行配置中的 `/home/user/Doubao/chats/38457040031163906/work/data-archive/db/market_archive.sqlite` 为同一 inode 的绑定挂载）。`PRAGMA quick_check=ok`。
+
+| 表 | 行数 | 用途/备注 |
+| --- |---: | --- |
+| `kline_agg` | 10,586,065 | 日K主表（当前仅 `period='10'`）；同代码同日多来源（`wind_mcp` 前复权 `adjustment_type='0'` / `sina_public` 不复权 `'2'`），读取按来源/`fetched_at` 去重；amount/turnover_rate/avg_price 主要在 Wind 口径 |
+| `stock_master` | 5,584 | 代码/名称/交易所；board/list_date/industry/is_st/trade_status 仅 3 行非空，元数据回填是已知缺口 |
+| `ingest_batch` | 27 | 入库批次（wave-1~18 等），含 success/failed 计数 |
+| `data_source_snapshot` | 2 | 数据源覆盖说明 |
+| `archive_manifest` | 1 | 归档清单（SHA256/记录数） |
+| `minute_kline` | 0 | 旧分钟表（空）；新分钟链路使用独立 `kline_min` |
+| `corporate_event` / `adjustment_meta` / `snapshot_indicator` / `ingest_error` | 0 | 公司事件、复权因子、指标快照、入库错误明细均未积累 |
+
+**模拟盘业务库**：路径由 `PAPER_TRADING_DB` 或配置 `paper_trading.db_path` 决定；仓库内全市场证据库为 `.scratch/perf/fullmarket/paper_fullmarket.sqlite`（约 371MB，14 表；当前代码 `schema/migrations/paper_trading_schema.sql` v3 另含 `job_events`，全新库共 **15 表**）：
+
+| 表 | 证据行数（全市场任务库） | 用途 |
+| --- |---: | --- |
+| `paper_jobs` | 1 | 模拟任务主表（宇宙/区间/初始资金/状态/水位） |
+| `job_universe` | 4,823 | 任务股票池 |
+| `job_parameters` | 5 | 费用/流动性/风控/日期/行情源等参数 JSON |
+| `job_runs` | 1 | 运行记录（耗时/RSS/吞吐/错误；性能字段由 annotate 补写） |
+| `job_events` | （旧库未建，新库有） | 任务操作/阶段时间线 |
+| `strategies` / `strategy_versions` | 1 / 1 | 策略元数据与**不可变参数版本**（当前仅 strict-lab v1） |
+| `signal_events` | 574,131 | 缠论/策略信号（含方向、类别、确认与可执行说明、外键） |
+| `orders` | 63,168（含等待/冻结字段） | 挂单/拒单/等待原因、`frozen_shares` |
+| `fills` / `cash_ledger` | 5,722 / 5,722 | 成交与资金流水 |
+| `positions` | 1,124 | 持仓（含可卖/冻结） |
+| `equity_snapshots` | 1,110 | 每日权益水位（断点续跑依据） |
+| `cleanup_audit` | 0 | 清理审计（软删/硬删/备份） |
+| `schema_migrations` | 1（旧库） | 迁移版本；代码内已幂等演进到 v3（逐日状态机） |
+
+**分钟库**：`.scratch/nightly/minute.sqlite` 仅 `kline_min` 表、**0 行**。周/月派生库 `kline_agg_higher` 由 `aggregate-higher --output-db` 显式生成，当前未在真实数据上批量落地。
+
+### 0.3 每日运行链路（2026-12-31 实际形态）
+
+```text
+[代理侧 Wind MCP 导出/入库]  ← 仓库内不联网；fetch_command 默认空；配额恢复探测任务 2027-01-01 08:30
+        │（ingest_wind_export.py / wind_fetch_helper.py / ingest_pipeline.py 幂等入库）
+        ▼
+只读行情库 market_archive.sqlite（日K；5m 空）
+        │  平台 cron 工作日 17:30 触发 nightly（config/.scratch/nightly/full_config.json）
+        ▼
+freshness/coverage 质量报告（data-quality；partial：滞后/分钟空/Wind pending）
+        ▼
+日K全市场扫描 → 台账幂等写入 → 多级别联立（分钟空时仅日级，不造数）
+        ▼
+5m→15/30/60m 聚合（无数据则 skip）；周/月需另跑 aggregate-higher
+        ▼
+nightly_YYYY-MM-DD.{json,csv,html} + report.md/html + artifacts_manifest.json
+        ▼
+notification_manifest.json；webhook 仅在配置后重试推送（当前未配置）
+```
+
+注意：**“每天自动拉到最新日K”尚未在仓库内闭环**——17:30 的 cron 只负责扫描与报告，数据抓取依赖代理侧执行与 Wind 额度；质量报告能发现滞后但不能自动补抓。
+
+### 0.4 策略与模拟盘现状
+
+- **缠论主链路**：分型/包含合并/笔/线段/中枢/背驰/MACD/一二类买卖点；多级别优先级 日>60m>30m>15m>5m，反向趋势信号标记 `filtered`，失效条件为收盘越过信号 K 线极值；研究侧采用因果确认日（滚动前缀重算，避免未来函数），几何确认日另行保留（`strategy_lab/bt/chanlun.py`、`tests/test_chanlun_confirm.py`）。
+- **主流策略（研究框架）**：`ema`（可切 SMA）、`macd`、`donchian`（移动止盈/超时）、`rsi`（超卖回升+固定止盈止损）、`pullback`（缩量回踩均线），指标含 EMA/SMA/RSI/MACD/唐奇安/ATR（`strategy_lab/bt/strategies/__init__.py`）。它们由 `strategy_lab/run_all.py` 批量驱动并产出 `strategy_metrics.csv` 等；**尚未注册进生产 `PaperService`/Web 建任务流程**。
+- **成交口径（可审计近似，非真实成交）**：T 日信号、T+1 开盘近似成交；买佣金 0.025%、卖佣金 0.025%+印花税 0.05%、双边滑点 0.05%、最低佣金 5 元（可配置/置 0）；T+1 可卖、卖出冻结、部分成交释放；涨跌停近似阈值（主板 9.8%、创业/科创 19.8%、北交 29.8%、ST 4.9%，容差 0.1pct，未建模历史规则变更）；近 20 日成交额/换手率流动性代理；无行情/涨停买/跌停卖写等待原因与拒单统计。
+- **性能与结果证据**：全市场流式 4,823 只、2022-06-08~2026-12-30 跑完（315.75s/RSS≈268.66MB），但权益 -68.55%、胜率 29.76%、拒单 57,446 远大于成交 5,722；该结果只说明**当前参数与近似成交口径下没有正期望证据**，不能外推为“缠论无效”或“最优策略已找到”。样本外/参数网格结论由研究脚本产出，其 artifacts 位于外部工作目录（`work/backtest/artifacts/...`），本 Git 仓库未携带，需要时应把结论与 CSV 固化进仓库或业务库。
+- **个股适配推荐**：未实现。现有 `strategy_leaderboard` 是“任务/策略版本”维度的全局排名，不是“某只股票该用哪个策略”。
+
+### 0.5 管理后台现状（`web` 子命令）
+
+- 旧扫描后台：K线/成交量/MACD/中枢/笔/买卖点箭头与信号表；日/周/月切换（依赖对应 period 数据）；5 套缠论参数 profile 与自定义 profile、“采用为当前策略”落盘；白名单配置写回（指定 `--config` 时同步用户 JSON）；报表按日归档与历史列表；JSON/CSV 数据导出；持仓/关注簿维护；进程内交易日调度线程（默认关闭）。
+- 模拟盘后台（`/api/paper/*`）：任务创建（宇宙模式、初始资金、仓位/持仓上限/手数、费用、流动性、日期区间、风控参数）、后台运行/续跑/重置/暂停/停止、`job_events` 时间线、通用记录表分页与过滤、净值曲线、K线+信号+成交关联、静态归档报表、多任务对比报表、策略排行榜、清理预览/软删/硬删（需精确任务名确认）与 `cleanup_audit`。
+- 明确缺口：页面不能新增/编辑策略逻辑与策略版本（参数版本不可变，新策略接入需开发）；无 SSE/WebSocket（轮询）；前端未经真实浏览器端到端验证；无多用户/HTTPS；跨策略逻辑对比与个股推荐未做。
+
+### 0.6 部署迁移、备份与导出
+
+- **行情库迁移**：`data_archive/scripts/export_archive.py` 产出 `archive/<时间戳>/`：整库 SQLite、`csv/<表>.csv` 分表导出、`manifest.json`（记录数/SHA256）、可选 tar.gz；`ops/backup.py`（`backup` CLI）用 SQLite online backup 只读备份并写 sidecar manifest，`--keep` 仅在显式 `--prune` 时清理。
+- **业务库迁移**：`schema/migrations/paper_trading_schema.sql` 可全新建库（schema_migrations 版本表），`paper_trading/db.py::migrate_schema` 幂等执行并补 v2/v3 ALTER；报表导出 5 类 CSV（summary/trades/cash_ledger/equity/positions）；HTTP `records` 支持按表分页 JSON 复制。**尚缺**：业务库一键全表 CSV/JSONL 导出与打包（当前整库文件复制即可迁移，表级复制需自行用 `.dump`/API）。
+- **配置与日志**：配置为 JSON 文件（`config/default_config.json`、`config/full_market.json`、`config/nightly.example.json` 与 Web 落盘的用户配置），无配置入库表；运行日志为文件（`.scratch/nightly-runs/`、`.scratch/test-runs/`、各报告目录），任务级事件在 `job_events`。
+- **未演练项**：2.33GB 真实行情库的备份/恢复与异地保留；无 systemd/容器/开机自启部署文档（外部平台 cron 依赖云电脑）。
+
+### 0.7 建议下一步批次（按依赖顺序）
+
+1. **P0 数据闭环（最高优先）**：Wind 额度恢复后导入 5m 并验证 `minute_scan.status=ok` 与 15/30/60m 聚合；把每日增量抓取编排进 nightly（`fetch_command` 或独立代理定时任务 + 幂等入库/失败隔离）；回填 `stock_master`（板块/上市日/ST/行业）与停复牌、退市、分红送转/复权因子；区分“停牌/退市/抓取失败”。
+2. **P1 策略优选与推荐**：把 5 个主流策略注册进生产策略表与建任务/对比 API，支持同口径多策略+多参数对比；排名强制样本量/费用/回撤/容量/数据缺口降级；先做**规则版个股适配**（趋势/波动/流动性/数据长度→候选策略），再谈模型；把参数网格与样本外 CSV 结论固化入库。
+3. **P2 成交真实性**：精确涨跌停/停牌/退市与公司行动、幸存者偏差、封单与冲击成本；先小宇宙真实库核对权益/账本，再扩全市场。
+4. **P3 后台与可观测**：策略版本在线管理（新建版本而非覆盖）、SSE/进度推送、浏览器 E2E、`app_logs` 日志表、可选配置表、业务库全表 CSV/JSONL 导出与一键迁移包。
+5. **P4 运维**：真实备份+恢复演练、失败告警外发（webhook/IM/附件）、部署文档与调度看门狗、重启后僵尸 run 自动接管的线上验证。
+
+合规红线不变：不接券商、不自动下单、不承诺收益；所有信号与模拟结果均为技术研究候选。
+
+---
 
 ## 1. 系统形态
 
@@ -20,6 +131,8 @@
 当前是**单机 PC 研究后台**：Python 3.11 + SQLite + 标准库 HTTP；行情库只读，模拟盘业务库独立。先不引入 Go/Bun/React/Redis/K8s，除非真实并发、部署或前端复杂度证明需要。
 
 ## 2. 功能地图
+
+> 2026-12-31 逐项目标对齐、真实库表行数与证据路径见 **§0**；下表保留模块级能力口径，若两者冲突以 §0 与代码/数据库实测为准。
 
 | 模块 | 已具备 | 主要缺口 / 下一步 |
 | --- | --- | --- |

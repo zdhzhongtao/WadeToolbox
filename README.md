@@ -2,6 +2,8 @@
 
 Wade 个人本地效率工具箱（统一单 Git 仓库管理，按技术栈分区、各工具独立目录）：零配置、默认不联网、MIT License。
 
+> **ChanlunScanner 当前进度（2026-12-31 命令核验）**：对照“每日买卖点/模拟盘选优/每日数据/性能/管理后台/个股策略推荐/5m 与聚合/入库导出/定时推送”九项目标，整体约 **60%**：日K 10,586,065 行（5,596 只，2022-06-08~2026-12-30）、模拟盘逐日状态机与 15 张业务表、4,823 只全市场流式回放（约 316s）、Web 后台与外部 cron 17:30 实跑均已落地并通过 418 个测试；主要缺口为 Wind 5m 分钟数据与每日增量自动抓取、主流策略接入生产模拟盘、个股适配推荐、日志/配置全入库与业务库全表导出、精确停牌/退市/公司事件。完整九项矩阵、表结构、每日链路、部署迁移与下一步批次见 [`cli/tools/ChanlunScanner/docs/DEV_STATUS.md`](cli/tools/ChanlunScanner/docs/DEV_STATUS.md) §0；历史批次报告见 `docs/strategy-backtest/DELIVERY_STATUS_20261231.md`。
+
 ## 目录架构
 
 - `desktop/<Tool>/`：.NET 10 + WPF 本地桌面工具（11 个），统一挂入 `WadeToolbox.slnx` 与 `build-to-desktop.ps1`

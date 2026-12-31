@@ -13,13 +13,14 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 def _resolve_schema_file() -> Path:
@@ -152,12 +153,112 @@ def _apply_v3_daily_state_machine(con: sqlite3.Connection) -> None:
             con.execute(f"ALTER TABLE signal_events ADD COLUMN {name} {decl}")
 
 
+def _apply_v4_strategy_fit_logs(con: sqlite3.Connection) -> None:
+    """v4 新表由完整 schema 幂等创建；旧库补齐策略参数指纹列。"""
+    version_cols = _column_names(con, "strategy_versions")
+    if "fingerprint" not in version_cols:
+        con.execute("ALTER TABLE strategy_versions ADD COLUMN fingerprint TEXT")
+    con.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_strategy_versions_fingerprint "
+        "ON strategy_versions(strategy_id, fingerprint) "
+        "WHERE fingerprint IS NOT NULL"
+    )
+    con.execute(
+        """
+        CREATE TABLE IF NOT EXISTS stock_strategy_fit (
+            id                      TEXT PRIMARY KEY,
+            snapshot_date           TEXT NOT NULL,
+            wind_code               TEXT NOT NULL,
+            strategy_name           TEXT NOT NULL,
+            strategy_version_id     TEXT,
+            score                   REAL NOT NULL DEFAULT 0,
+            tier                    TEXT NOT NULL DEFAULT 'insufficient_data',
+            confidence              REAL NOT NULL DEFAULT 0,
+            reasons_json            TEXT,
+            features_json           TEXT,
+            data_status             TEXT NOT NULL DEFAULT 'unknown',
+            created_at              TEXT NOT NULL,
+            UNIQUE (snapshot_date, wind_code, strategy_name),
+            FOREIGN KEY (strategy_version_id)
+                REFERENCES strategy_versions(id) ON DELETE SET NULL
+        )
+        """
+    )
+    con.execute(
+        "CREATE INDEX IF NOT EXISTS idx_stock_fit_date_code "
+        "ON stock_strategy_fit(snapshot_date, wind_code)"
+    )
+    con.execute(
+        "CREATE INDEX IF NOT EXISTS idx_stock_fit_strategy_score "
+        "ON stock_strategy_fit(strategy_name, score DESC)"
+    )
+    con.execute(
+        """
+        CREATE TABLE IF NOT EXISTS app_logs (
+            id              TEXT PRIMARY KEY,
+            created_at      TEXT NOT NULL,
+            level           TEXT NOT NULL DEFAULT 'INFO',
+            component       TEXT NOT NULL DEFAULT 'paper',
+            event_type      TEXT,
+            job_id          TEXT,
+            run_id          TEXT,
+            message         TEXT NOT NULL,
+            details_json    TEXT,
+            FOREIGN KEY (job_id) REFERENCES paper_jobs(id) ON DELETE CASCADE,
+            FOREIGN KEY (run_id) REFERENCES job_runs(id) ON DELETE SET NULL
+        )
+        """
+    )
+    con.execute(
+        "CREATE INDEX IF NOT EXISTS idx_app_logs_time ON app_logs(created_at DESC)"
+    )
+    con.execute(
+        "CREATE INDEX IF NOT EXISTS idx_app_logs_job ON app_logs(job_id, created_at)"
+    )
+    con.execute(
+        "CREATE INDEX IF NOT EXISTS idx_app_logs_level ON app_logs(level, created_at)"
+    )
+
+
+def _seed_builtin_strategies(con: sqlite3.Connection) -> None:
+    """幂等写入内置策略目录；不覆盖用户的启用状态与自定义名称。"""
+    from .strategies import STRATEGY_CATALOG
+
+    ts = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    for key, entry in STRATEGY_CATALOG.items():
+        strategy_id = f"strat_{entry['canonical_id']}"
+        con.execute(
+            """
+            INSERT INTO strategies(
+                id,name,title,description,strategy_type,param_schema,
+                default_params,enabled,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?,1,?,?)
+            ON CONFLICT(id) DO UPDATE SET
+                title=COALESCE(strategies.title, excluded.title),
+                description=CASE WHEN strategies.description IS NULL
+                                 OR strategies.description=''
+                                 THEN excluded.description
+                                 ELSE strategies.description END,
+                strategy_type=excluded.strategy_type,
+                param_schema=excluded.param_schema,
+                default_params=excluded.default_params,
+                updated_at=excluded.updated_at
+            """,
+            (strategy_id, key, entry["title"], entry.get("description", ""),
+             entry["strategy_type"],
+             json.dumps(entry.get("params_schema") or {}, ensure_ascii=False),
+             json.dumps(entry.get("default_params") or {}, ensure_ascii=False),
+             ts, ts),
+        )
+
+
 def migrate_schema(con: sqlite3.Connection) -> None:
     """幂等执行 paper schema，并登记迁移版本。"""
     if not SCHEMA_FILE.exists():
         raise FileNotFoundError(f"paper schema 缺失：{SCHEMA_FILE}")
     sql = SCHEMA_FILE.read_text(encoding="utf-8")
     con.executescript(sql)
+    _seed_builtin_strategies(con)
     applied = con.execute(
         "SELECT COALESCE(MAX(version), 0) FROM schema_migrations"
     ).fetchone()[0]
@@ -165,11 +266,13 @@ def migrate_schema(con: sqlite3.Connection) -> None:
         _apply_v2_performance_events(con)
     if applied < 3:
         _apply_v3_daily_state_machine(con)
+    if applied < 4:
+        _apply_v4_strategy_fit_logs(con)
     con.execute(
         "INSERT INTO schema_migrations(version, applied_at, description) "
         "VALUES (?, ?, ?) ON CONFLICT(version) DO NOTHING",
         (SCHEMA_VERSION, datetime.now(timezone.utc).isoformat(timespec="seconds"),
-         "paper_trading_schema v3: daily state machine freeze/wait/exec_note"),
+         "paper_trading_schema v4: stock strategy fit and application logs"),
     )
     con.commit()
 

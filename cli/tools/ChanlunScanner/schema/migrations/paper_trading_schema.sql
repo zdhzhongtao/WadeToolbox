@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS strategy_versions (
     cost_config_json  TEXT,                        -- 佣金/印花税/滑点/最低佣金
     risk_config_json  TEXT,                        -- 止损/止盈/移动止盈/超时
     engine_code_version TEXT,                      -- 引擎代码版本/git 描述（不依赖 git 也可填 hash）
+    fingerprint         TEXT,                      -- 策略/费用/风险参数指纹；同指纹复用不可变版本
     data_universe_snapshot_json TEXT,              -- 宇宙口径快照（可选，见 job_universe）
     sample_start      TEXT,                        -- 研究/回测样本起点（可空）
     sample_end        TEXT,
@@ -63,6 +64,9 @@ CREATE TABLE IF NOT EXISTS strategy_versions (
     FOREIGN KEY (strategy_id) REFERENCES strategies(id) ON DELETE RESTRICT
 );
 CREATE INDEX IF NOT EXISTS idx_strategy_versions_strategy ON strategy_versions(strategy_id, version);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_strategy_versions_fingerprint
+    ON strategy_versions(strategy_id, fingerprint)
+    WHERE fingerprint IS NOT NULL;
 
 -- -----------------------------------------------------------------------------
 -- 2. 模拟任务（单股/多股）与宇宙快照
@@ -396,6 +400,48 @@ CREATE TRIGGER IF NOT EXISTS trg_orders_updated
     AFTER UPDATE ON orders BEGIN
     UPDATE orders SET updated_at = datetime('now') WHERE id = NEW.id;
 END;
+
+-- -----------------------------------------------------------------------------
+-- 10. 个股-策略适配评分与通用应用日志（v4）
+--     评分是离线规则研究结果；不代表收益预测、成交保证或自动交易建议。
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS stock_strategy_fit (
+    id                      TEXT PRIMARY KEY,
+    snapshot_date           TEXT NOT NULL,
+    wind_code               TEXT NOT NULL,
+    strategy_name           TEXT NOT NULL,
+    strategy_version_id     TEXT,
+    score                   REAL NOT NULL DEFAULT 0,
+    tier                    TEXT NOT NULL DEFAULT 'insufficient_data',
+    confidence              REAL NOT NULL DEFAULT 0,
+    reasons_json            TEXT,
+    features_json           TEXT,
+    data_status             TEXT NOT NULL DEFAULT 'unknown',
+    created_at              TEXT NOT NULL,
+    UNIQUE (snapshot_date, wind_code, strategy_name),
+    FOREIGN KEY (strategy_version_id) REFERENCES strategy_versions(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_stock_fit_date_code
+    ON stock_strategy_fit(snapshot_date, wind_code);
+CREATE INDEX IF NOT EXISTS idx_stock_fit_strategy_score
+    ON stock_strategy_fit(strategy_name, score DESC);
+
+CREATE TABLE IF NOT EXISTS app_logs (
+    id              TEXT PRIMARY KEY,
+    created_at      TEXT NOT NULL,
+    level           TEXT NOT NULL DEFAULT 'INFO',
+    component       TEXT NOT NULL DEFAULT 'paper',
+    event_type      TEXT,
+    job_id          TEXT,
+    run_id          TEXT,
+    message         TEXT NOT NULL,
+    details_json    TEXT,
+    FOREIGN KEY (job_id) REFERENCES paper_jobs(id) ON DELETE CASCADE,
+    FOREIGN KEY (run_id) REFERENCES job_runs(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_app_logs_time ON app_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_app_logs_job ON app_logs(job_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_app_logs_level ON app_logs(level, created_at);
 
 -- =============================================================================
 -- 清理执行顺序（应用层单事务实现，本文件仅为规范）：

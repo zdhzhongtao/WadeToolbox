@@ -19,7 +19,7 @@ from urllib.parse import parse_qs
 from . import db as db_mod
 from .market import SqliteDayStream, market_meta
 from .service import PaperService
-from .synthetic import generate_synthetic_panel, ma_cross_events, normalize_code
+from .synthetic import generate_synthetic_panel, normalize_code
 
 _RUN_THREADS: dict[str, threading.Thread] = {}
 _RUN_STATUS: dict[str, dict[str, Any]] = {}
@@ -48,8 +48,8 @@ def _synthetic_inputs(body: dict[str, Any], job: dict[str, Any]):
     end = body.get("end") or job.get("end_date")
     df = generate_synthetic_panel(n_codes=len(codes), n_days=days,
                                  start_date=start or "2024-01-02", codes=codes)
-    events = ma_cross_events(df)
-    return df, events, start, end
+    # 事件留空，由服务层按任务不可变策略版本生成；避免 API 层固定覆盖用户选择。
+    return df, None, start, end
 
 
 def _split(route: str) -> list[str]:
@@ -76,6 +76,22 @@ def dispatch_paper(handler: Any, method: str, route: str,
             if route == "/api/paper/strategy-leaderboard":
                 return _ok(handler, svc.strategy_leaderboard(
                     int(query.get("limit", ["20"])[0])))
+            if route == "/api/paper/strategies":
+                include_disabled = query.get("include_disabled", ["1"])[0] not in {"0", "false"}
+                return _ok(handler, svc.list_strategies(include_disabled=include_disabled))
+            if route == "/api/paper/strategy-fit":
+                return _ok(handler, svc.list_fit_scores(
+                    snapshot_date=query.get("date", [None])[0],
+                    code=query.get("code", [None])[0],
+                    strategy=query.get("strategy", [None])[0],
+                    limit=int(query.get("limit", ["100"])[0]),
+                ))
+            if route == "/api/paper/logs":
+                return _ok(handler, svc.list_app_logs(
+                    limit=int(query.get("limit", ["100"])[0]),
+                    level=query.get("level", [None])[0],
+                    job_id=query.get("job_id", [None])[0],
+                ))
             if route == "/api/paper/audit":
                 return _ok(handler, svc.list_audit(
                     int(query.get("limit", ["50"])[0])))
@@ -125,6 +141,32 @@ def dispatch_paper(handler: Any, method: str, route: str,
             body = body or {}
             if route == "/api/paper/jobs":
                 return _create(handler, svc, body)
+            if route == "/api/paper/strategy-fit/score":
+                config = getattr(handler, "handler_config", {}) or {}
+                result = svc.score_stock_fit(
+                    codes=body.get("codes") or body.get("universe"),
+                    snapshot_date=body.get("snapshot_date") or body.get("date"),
+                    limit_codes=int(body.get("limit_codes") or 100),
+                    lookback=int(body.get("lookback") or 180),
+                    market_db=_market_db(config),
+                    persist=bool(body.get("persist", True)),
+                )
+                return _ok(handler, result)
+            if len(parts) >= 4 and parts[2] == "strategies":
+                strategy_id = parts[3]
+                if len(parts) == 5 and parts[4] == "enabled":
+                    return _ok(handler, svc.set_strategy_enabled(
+                        strategy_id, bool(body.get("enabled", True))))
+                if len(parts) == 5 and parts[4] == "versions":
+                    params = body.get("params") or body.get("strategy_params") or {}
+                    if isinstance(params, str):
+                        params = json.loads(params)
+                    risk = body.get("risk_config") or body.get("risk")
+                    if isinstance(risk, str):
+                        risk = json.loads(risk)
+                    return _ok(handler, svc.create_strategy_version(
+                        strategy_id, params, risk_config=risk,
+                        note=str(body.get("note") or "")))
             if len(parts) >= 4 and parts[2] == "jobs":
                 job_id = parts[3]
                 action = parts[4] if len(parts) >= 5 else None
@@ -189,6 +231,12 @@ def _create(handler: Any, svc: PaperService, body: dict[str, Any]) -> bool:
     universe_mode = str(body.get("universe_mode") or ("all_active" if not codes else "manual"))
     if not codes and universe_mode != "all_active":
         raise ValueError("请填写股票池，或选择全部活跃代码")
+    strategy_params = body.get("strategy_params")
+    if isinstance(strategy_params, str):
+        strategy_params = json.loads(strategy_params)
+    risk_config = body.get("risk_config") or body.get("risk")
+    if isinstance(risk_config, str):
+        risk_config = json.loads(risk_config)
     job = svc.create_job(
         name=str(body.get("name") or ""),
         universe=codes,
@@ -201,7 +249,9 @@ def _create(handler: Any, svc: PaperService, body: dict[str, Any]) -> bool:
         exit_max_wait_days=int(body.get("exit_max_wait_days") or 15),
         costs=_costs_from_body(body),
         start_date=body.get("start_date"), end_date=body.get("end_date"),
-        strategy_name=str(body.get("strategy_name") or "strict-lab"),
+        strategy_name=str(body.get("strategy_name") or body.get("strategy") or "strict-lab"),
+        strategy_params=strategy_params,
+        risk_config=risk_config,
         benchmark_code=body.get("benchmark_code") or None,
         universe_mode=universe_mode,
     )

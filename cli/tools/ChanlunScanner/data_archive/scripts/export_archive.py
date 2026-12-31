@@ -25,11 +25,25 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_DB = BASE_DIR / "db" / "market_archive.sqlite"
 ARCHIVE_ROOT = BASE_DIR / "archive"
 
-TABLES = [
-    "stock_master", "kline_agg", "minute_kline", "adjustment_meta",
+KNOWN_TABLES = [
+    "stock_master", "kline_agg", "minute_kline", "kline_min", "adjustment_meta",
     "snapshot_indicator", "corporate_event", "ingest_batch", "ingest_error",
-    "data_source_snapshot", "archive_manifest",
+    "data_source_snapshot", "archive_manifest", "schema_migrations",
 ]
+
+
+def resolve_tables(conn: sqlite3.Connection) -> list[str]:
+    """导出已知表，并自动纳入后续新增的普通业务表（排除 SQLite 内部表）。"""
+    existing = {
+        row[0] for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' "
+            "AND name NOT LIKE 'sqlite_%'")
+    }
+    ordered = [t for t in KNOWN_TABLES if t in existing]
+    for name in sorted(existing):
+        if name not in ordered:
+            ordered.append(name)
+    return ordered
 
 
 def sha256_file(path: Path) -> str:
@@ -64,8 +78,9 @@ def main() -> None:
 
     record_counts: dict[str, int] = {}
     files: list[dict[str, str]] = []
+    tables = resolve_tables(src)
 
-    for table in TABLES:
+    for table in tables:
         rows = src.execute(f"SELECT * FROM {table}").fetchall()
         cols = [d[0] for d in src.execute(f"SELECT * FROM {table} LIMIT 1").description]
         csv_path = csv_dir / f"{table}.csv"

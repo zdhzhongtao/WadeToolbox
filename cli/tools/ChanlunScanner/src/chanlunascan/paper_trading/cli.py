@@ -19,7 +19,7 @@ from typing import Any, Optional
 from . import db as db_mod
 from .market import SqliteDayStream, load_daily_panel, market_meta
 from .service import PaperService
-from .synthetic import generate_synthetic_panel, ma_cross_events, normalize_code
+from .synthetic import generate_synthetic_panel, normalize_code
 from .streaming import (InMemoryReader, SqliteKlineReader, StreamConfig,
                         StreamRunner)
 
@@ -41,8 +41,8 @@ def _load_synthetic(args: argparse.Namespace):
     df = generate_synthetic_panel(
         n_codes=3, n_days=args.days, start_date=args.start or "2024-01-02",
         codes=codes)
-    events = ma_cross_events(df)
-    return df, events
+    # 由服务层按任务策略版本生成信号，避免 CLI 固定成均线交叉。
+    return df, None
 
 
 def _load_run_data(args: argparse.Namespace):
@@ -87,6 +87,12 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--lot-size", type=int, default=100)
     c.add_argument("--start", default=None)
     c.add_argument("--end", default=None)
+    c.add_argument("--strategy", default="strict-lab",
+                   help="strict-lab/ema/macd/donchian/rsi/pullback；自定义名称需配合参数")
+    c.add_argument("--strategy-params", default=None,
+                   help="策略参数 JSON，例如 '{\"fast\":12,\"slow\":26}'")
+    c.add_argument("--risk-params", default=None,
+                   help="风险参数 JSON（仅写入版本快照；逐日引擎风险覆盖仍在完善）")
     c.add_argument("--description", default="")
     c.set_defaults(func=cmd_create)
 
@@ -182,17 +188,40 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--force", action="store_true", help="忽略 checkpoint/已有结果")
     st.set_defaults(func=cmd_stream)
 
+    strategies = sub.add_parser("strategies", help="列出策略目录与最新不可变版本")
+    strategies.add_argument("--include-disabled", action="store_true", default=True)
+    strategies.set_defaults(func=cmd_strategies)
+
+    fit = sub.add_parser("fit-score", help="离线计算个股-策略适配评分（不联网拉数）")
+    fit.add_argument("--codes", default=None, help="逗号分隔代码；默认取行情库前 N 只")
+    fit.add_argument("--date", default=None, help="评分快照日（默认最新可用日）")
+    fit.add_argument("--limit-codes", type=int, default=100)
+    fit.add_argument("--lookback", type=int, default=180)
+    fit.add_argument("--market-db", default=None, help="只读行情 SQLite 路径")
+    fit.add_argument("--no-persist", action="store_true", help="只输出，不写业务库")
+    fit.set_defaults(func=cmd_fit_score)
+
+    export = sub.add_parser("export-db", help="导出业务库 CSV/JSONL/SQL dump")
+    export.add_argument("--out-dir", default=None)
+    export.add_argument("--formats", default="csv,jsonl,sql",
+                        help="逗号分隔：csv,jsonl,sql")
+    export.set_defaults(func=cmd_export_db)
+
     return p
 
 
 def cmd_create(args):
     svc = _svc(args)
     try:
+        strategy_params = json.loads(args.strategy_params) if args.strategy_params else None
+        risk_params = json.loads(args.risk_params) if args.risk_params else None
         job = svc.create_job(
             args.name, universe=_split_codes(args.codes),
             description=args.description, initial_cash=args.cash,
             max_positions=args.max_positions, target_weight=args.target_weight,
-            lot_size=args.lot_size, start_date=args.start, end_date=args.end)
+            lot_size=args.lot_size, start_date=args.start, end_date=args.end,
+            strategy_name=args.strategy, strategy_params=strategy_params,
+            risk_config=risk_params)
         _print({"ok": True, "job": job})
     finally:
         svc.close()
@@ -340,6 +369,48 @@ def cmd_stream(args):
         return 3
     finally:
         runner.close()
+
+
+def cmd_strategies(args):
+    svc = _svc(args)
+    try:
+        _print(svc.list_strategies(include_disabled=bool(args.include_disabled)))
+    finally:
+        svc.close()
+
+
+def cmd_fit_score(args):
+    svc = _svc(args)
+    try:
+        codes = _split_codes(args.codes) if args.codes else None
+        result = svc.score_stock_fit(
+            codes=codes,
+            snapshot_date=args.date,
+            limit_codes=args.limit_codes,
+            lookback=args.lookback,
+            market_db=args.market_db,
+            persist=not args.no_persist,
+        )
+        # CLI 只打印 Top 推荐与汇总，避免全量 JSON 过大。
+        _print({
+            "snapshot_date": result["snapshot_date"],
+            "codes": result["codes"],
+            "rows": result["rows"],
+            "recommendations": result["recommendations"][:20],
+            "catalog": result["catalog"],
+        })
+    finally:
+        svc.close()
+
+
+def cmd_export_db(args):
+    svc = _svc(args)
+    try:
+        formats = tuple(x.strip() for x in args.formats.split(",") if x.strip())
+        manifest = svc.export_database(args.out_dir, formats=formats)
+        _print(manifest)
+    finally:
+        svc.close()
 
 
 def main(argv: Optional[list[str]] = None) -> int:

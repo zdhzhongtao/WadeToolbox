@@ -41,8 +41,20 @@ from .market import (
     DataFrameDayStream,
     resolve_market_db,
 )
+from .fit import catalog_summary as fit_catalog_summary
+from .fit import score_panel
 from .reports import build_reports, job_metrics, metrics_json
 from .signals import IncrementalMaCrossSignals
+from .strategies import (
+    STRATEGY_CATALOG,
+    RollingStrategySignals,
+    canonical_strategy_name,
+    catalog_entry,
+    generate_strategy_events,
+    normalize_params,
+    params_fingerprint,
+    strategy_version_id,
+)
 from .synthetic import ma_cross_events, normalize_code
 
 _NS = uuid.UUID("1b5c7a9e-3f2d-4a6b-8c1e-9d0f2a4b6c8d")
@@ -661,6 +673,419 @@ class PaperService:
         }
 
     # ------------------------------------------------------------------ #
+    # 策略目录、不可变版本、适配评分与应用日志
+    # ------------------------------------------------------------------ #
+
+    def _strategy_fingerprint(
+        self,
+        canonical: str,
+        strategy_params: dict[str, Any],
+        costs: dict[str, Any],
+        liquidity: dict[str, Any],
+        risk: dict[str, Any],
+    ) -> str:
+        return params_fingerprint({
+            "strategy": canonical,
+            "strategy_params": strategy_params,
+            "costs": costs,
+            "liquidity": liquidity,
+            "risk": risk,
+        })
+
+    def _create_strategy_version(
+        self,
+        strategy_id: str,
+        params_snapshot: dict[str, Any],
+        *,
+        risk_config: Optional[dict[str, Any]] = None,
+        costs: Optional[dict[str, Any]] = None,
+        liquidity: Optional[dict[str, Any]] = None,
+        fingerprint: Optional[str] = None,
+        note: Optional[str] = None,
+        engine_code_version: Optional[str] = None,
+        ts: Optional[str] = None,
+    ) -> str:
+        """新增不可变策略版本；同参数指纹复用已有版本。"""
+        ts = ts or _now()
+        canonical = str(params_snapshot.get("strategy") or strategy_id)
+        strategy_params = params_snapshot.get("strategy_params") or {}
+        costs = costs or params_snapshot.get("costs") or {}
+        liquidity = liquidity or params_snapshot.get("liquidity") or {}
+        risk = risk_config if risk_config is not None else params_snapshot.get("risk") or {}
+        fp = fingerprint or self._strategy_fingerprint(
+            canonical, strategy_params, costs, liquidity, risk)
+
+        existing = self.con.execute(
+            "SELECT id FROM strategy_versions "
+            "WHERE strategy_id=? AND fingerprint=? ORDER BY version DESC LIMIT 1",
+            (strategy_id, fp),
+        ).fetchone()
+        if existing:
+            return str(existing["id"])
+
+        row = self.con.execute(
+            "SELECT COALESCE(MAX(version),0) AS v FROM strategy_versions WHERE strategy_id=?",
+            (strategy_id,),
+        ).fetchone()
+        version = int(row["v"]) + 1
+        version_id = strategy_version_id(strategy_id, version)
+        self.con.execute(
+            """
+            INSERT INTO strategy_versions(
+                id,strategy_id,version,params_json,cost_config_json,
+                risk_config_json,engine_code_version,fingerprint,note,created_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(id) DO NOTHING
+            """,
+            (version_id, strategy_id, version,
+             json.dumps(params_snapshot, ensure_ascii=False),
+             json.dumps(costs, ensure_ascii=False),
+             json.dumps(risk, ensure_ascii=False),
+             engine_code_version, fp, note, ts),
+        )
+        return version_id
+
+    def list_strategies(self, *, include_disabled: bool = True) -> list[dict[str, Any]]:
+        sql = """
+            SELECT s.*, sv.version AS latest_version, sv.id AS latest_version_id,
+                   sv.params_json AS latest_params_json, sv.fingerprint AS latest_fingerprint
+            FROM strategies s
+            LEFT JOIN strategy_versions sv ON sv.id = (
+                SELECT id FROM strategy_versions
+                WHERE strategy_id=s.id ORDER BY version DESC LIMIT 1
+            )
+            WHERE s.deleted_at IS NULL
+        """
+        if not include_disabled:
+            sql += " AND s.enabled=1"
+        sql += " ORDER BY s.created_at"
+        rows = self.con.execute(sql).fetchall()
+        result = []
+        for r in rows:
+            item = dict(r)
+            for key in ("param_schema", "default_params", "latest_params_json"):
+                raw = item.get(key)
+                item[key.replace("_json", "") if key.endswith("_json") else key] = (
+                    json.loads(raw) if raw else None)
+            result.append(item)
+        return result
+
+    def set_strategy_enabled(self, strategy_id: str, enabled: bool) -> dict[str, Any]:
+        row = self.con.execute(
+            "SELECT * FROM strategies WHERE id=? AND deleted_at IS NULL",
+            (strategy_id,),
+        ).fetchone()
+        if row is None:
+            raise KeyError(f"策略不存在：{strategy_id}")
+        with self.con:
+            self.con.execute(
+                "UPDATE strategies SET enabled=?, updated_at=? WHERE id=?",
+                (1 if enabled else 0, _now(), strategy_id),
+            )
+        return self.list_strategies(include_disabled=True)
+
+    def create_strategy_version(
+        self,
+        strategy_name: str,
+        params: dict[str, Any],
+        *,
+        risk_config: Optional[dict[str, Any]] = None,
+        note: str = "",
+    ) -> dict[str, Any]:
+        canonical = canonical_strategy_name(strategy_name)
+        entry = catalog_entry(canonical)
+        strategy_id = f"strat_{entry['canonical_id']}"
+        clean_params = normalize_params(canonical, params)
+        risk = {**DEFAULT_RISK, **(risk_config or {})}
+        ts = _now()
+        with self.con:
+            self.con.execute(
+                """
+                INSERT INTO strategies(id,name,title,description,strategy_type,
+                    param_schema,default_params,enabled,created_at,updated_at)
+                VALUES(?,?,?,?,?,?,?,1,?,?)
+                ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at
+                """,
+                (strategy_id, entry["title"], entry["title"],
+                 entry.get("description") or "", entry.get("strategy_type", "custom"),
+                 json.dumps(entry.get("params_schema") or {}, ensure_ascii=False),
+                 json.dumps(clean_params, ensure_ascii=False), ts, ts),
+            )
+            snapshot = {
+                "strategy": canonical,
+                "strategy_name": entry["title"],
+                "strategy_params": clean_params,
+                "costs": DEFAULT_COSTS,
+                "liquidity": DEFAULT_LIQUIDITY,
+                "risk": risk,
+            }
+            version_id = self._create_strategy_version(
+                strategy_id, snapshot, risk_config=risk, note=note, ts=ts)
+        versions = self.con.execute(
+            "SELECT * FROM strategy_versions WHERE id=?", (version_id,)).fetchone()
+        return dict(versions)
+
+    def add_app_log(
+        self,
+        level: str = "INFO",
+        component: str = "paper",
+        message: str = "",
+        *,
+        event_type: Optional[str] = None,
+        job_id: Optional[str] = None,
+        run_id: Optional[str] = None,
+        details: Optional[dict[str, Any]] = None,
+    ) -> str:
+        ts = _now()
+        log_id = _uid("log", f"{ts}:{uuid.uuid4().hex}")
+        with self.con:
+            self.con.execute(
+                """
+                INSERT INTO app_logs(id,created_at,level,component,event_type,
+                    job_id,run_id,message,details_json)
+                VALUES(?,?,?,?,?,?,?,?,?)
+                """,
+                (log_id, ts, str(level).upper(), component, event_type,
+                 job_id, run_id, str(message)[:4000],
+                 json.dumps(details or {}, ensure_ascii=False) if details is not None else None),
+            )
+        return log_id
+
+    def list_app_logs(
+        self,
+        *,
+        limit: int = 100,
+        level: Optional[str] = None,
+        job_id: Optional[str] = None,
+    ) -> list[dict[str, Any]]:
+        where, params = [], []
+        if level:
+            where.append("level=?")
+            params.append(str(level).upper())
+        if job_id:
+            where.append("job_id=?")
+            params.append(job_id)
+        sql = "SELECT * FROM app_logs"
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY created_at DESC,id DESC LIMIT ?"
+        params.append(min(500, max(1, int(limit))))
+        rows = self.con.execute(sql, params).fetchall()
+        result = []
+        for r in rows:
+            item = dict(r)
+            item["details"] = json.loads(item.pop("details_json") or "null")
+            result.append(item)
+        return result
+
+    def score_stock_fit(
+        self,
+        *,
+        codes: Optional[list[str]] = None,
+        snapshot_date: Optional[str] = None,
+        limit_codes: int = 100,
+        lookback: int = 180,
+        market_db: Optional[str | Path] = None,
+        persist: bool = True,
+    ) -> dict[str, Any]:
+        """读取本地只读日K并生成个股-策略适配评分；不联网、不补造行情。"""
+        from .fit import score_panel
+
+        db_path = resolve_market_db(market_db)
+        con = sqlite3.connect(f"file:{Path(db_path).resolve()}?mode=ro", uri=True, timeout=30)
+        con.row_factory = sqlite3.Row
+        try:
+            if not codes:
+                rows = con.execute(
+                    """
+                    SELECT DISTINCT wind_code FROM kline_agg
+                    WHERE period=? AND adjustment_type=?
+                    ORDER BY wind_code LIMIT ?
+                    """,
+                    (DAILY_PERIOD, WIND_ADJUSTMENT, max(1, int(limit_codes))),
+                ).fetchall()
+                codes = [str(r["wind_code"]) for r in rows]
+            else:
+                codes = [normalize_code(c) for c in codes if str(c).strip()]
+            frames = []
+            for code in codes[: max(1, int(limit_codes))]:
+                rows = con.execute(
+                    """
+                    SELECT trade_date,open,high,low,close,volume,amount,
+                           turnover_rate,avg_price,source,adjustment_type
+                    FROM kline_agg
+                    WHERE period=? AND adjustment_type=? AND wind_code=?
+                      AND trade_date <= COALESCE(?, '9999-12-31')
+                    ORDER BY trade_date DESC LIMIT ?
+                    """,
+                    (DAILY_PERIOD, WIND_ADJUSTMENT, code, snapshot_date, int(lookback)),
+                ).fetchall()
+                if rows:
+                    frames.append(pd.DataFrame([dict(r) for r in rows]))
+            df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+        finally:
+            con.close()
+
+        scores = score_panel(df, snapshot_date=snapshot_date)
+        # list_strategies 的 name 可能是中文标题；用 canonical id 映射最新版本。
+        canonical_versions: dict[str, str] = {}
+        for item in self.list_strategies():
+            raw_id = str(item.get("id") or "")
+            canonical = raw_id[len("strat_"):] if raw_id.startswith("strat_") else str(
+                item.get("name") or item.get("title"))
+            canonical = canonical_strategy_name(canonical)
+            if item.get("latest_version_id"):
+                canonical_versions[canonical] = item["latest_version_id"]
+
+        ts = _now()
+        if persist and scores:
+            with self.con:
+                for row in scores:
+                    sid = _uid(
+                        "fit",
+                        f"{row['snapshot_date']}:{row['wind_code']}:{row['strategy_name']}",
+                    )
+                    self.con.execute(
+                        """
+                        INSERT INTO stock_strategy_fit(
+                            id,snapshot_date,wind_code,strategy_name,
+                            strategy_version_id,score,tier,confidence,
+                            reasons_json,features_json,data_status,created_at)
+                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+                        ON CONFLICT(snapshot_date,wind_code,strategy_name) DO UPDATE SET
+                            score=excluded.score,tier=excluded.tier,
+                            confidence=excluded.confidence,reasons_json=excluded.reasons_json,
+                            features_json=excluded.features_json,
+                            data_status=excluded.data_status,created_at=excluded.created_at
+                        """,
+                        (sid, row["snapshot_date"], row["wind_code"], row["strategy_name"],
+                         canonical_versions.get(row["strategy_name"]),
+                         float(row["score"]), row["tier"], float(row["confidence"]),
+                         json.dumps(row["reasons"], ensure_ascii=False),
+                         json.dumps(row["features"], ensure_ascii=False),
+                         row["features"].get("data_status", "unknown"), ts),
+                    )
+        top: dict[str, list[dict[str, Any]]] = {}
+        for row in scores:
+            top.setdefault(row["wind_code"], []).append(row)
+        recommendations = []
+        for code, items in top.items():
+            best = max(items, key=lambda x: x["score"])
+            recommendations.append({
+                "wind_code": code,
+                "strategy_name": best["strategy_name"],
+                "score": best["score"],
+                "tier": best["tier"],
+                "reasons": best["reasons"],
+            })
+        recommendations.sort(key=lambda x: x["score"], reverse=True)
+        return {
+            "snapshot_date": snapshot_date or (
+                scores[0]["snapshot_date"] if scores else None),
+            "codes": len(codes),
+            "rows": len(scores),
+            "scores": scores,
+            "recommendations": recommendations[:50],
+            "catalog": fit_catalog_summary(),
+        }
+
+    def list_fit_scores(
+        self,
+        *,
+        snapshot_date: Optional[str] = None,
+        code: Optional[str] = None,
+        strategy: Optional[str] = None,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        where, params = [], []
+        if snapshot_date:
+            where.append("snapshot_date=?")
+            params.append(snapshot_date)
+        if code:
+            where.append("wind_code=?")
+            params.append(normalize_code(code))
+        if strategy:
+            where.append("strategy_name=?")
+            params.append(canonical_strategy_name(strategy))
+        sql = """
+            SELECT * FROM stock_strategy_fit
+        """
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY snapshot_date DESC,score DESC,wind_code LIMIT ?"
+        params.append(min(500, max(1, int(limit))))
+        rows = self.con.execute(sql, params).fetchall()
+        items = []
+        for r in rows:
+            item = dict(r)
+            item["reasons"] = json.loads(item.pop("reasons_json") or "[]")
+            item["features"] = json.loads(item.pop("features_json") or "{}")
+            items.append(item)
+        dates = [r["snapshot_date"] for r in self.con.execute(
+            "SELECT DISTINCT snapshot_date FROM stock_strategy_fit ORDER BY snapshot_date DESC LIMIT 10"
+        ).fetchall()]
+        return {"items": items, "total": len(items), "dates": dates}
+
+    def export_database(
+        self,
+        out_dir: Optional[str | Path] = None,
+        *,
+        formats: tuple[str, ...] = ("csv", "jsonl", "sql"),
+    ) -> dict[str, Any]:
+        """导出全部业务表为 CSV/JSONL，并可选生成 SQLite SQL dump。
+
+        导出的是当前运行时业务库的一致性只读快照；不访问行情库。
+        """
+        import csv
+        import hashlib
+        import json as json_mod
+
+        timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        base = Path(out_dir) if out_dir else (
+            Path(self.report_dir) / "exports" / timestamp)
+        base.mkdir(parents=True, exist_ok=True)
+        formats = {f.lower() for f in formats}
+        tables = [
+            r[0] for r in self.con.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' "
+                "AND name NOT LIKE 'sqlite_%' ORDER BY name"
+            ).fetchall()
+        ]
+        manifest: dict[str, Any] = {
+            "exported_at": _now(), "database": str(self.db_path),
+            "schema_version": db_mod.SCHEMA_VERSION,
+            "tables": {}, "files": [],
+        }
+        for table in tables:
+            rows = [dict(r) for r in self.con.execute(
+                f'SELECT * FROM "{table}"').fetchall()]
+            manifest["tables"][table] = {"rows": len(rows)}
+            if "csv" in formats:
+                path = base / f"{table}.csv"
+                with path.open("w", newline="", encoding="utf-8") as f:
+                    writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()) if rows else [])
+                    writer.writeheader()
+                    writer.writerows(rows)
+                manifest["files"].append(str(path))
+            if "jsonl" in formats:
+                path = base / f"{table}.jsonl"
+                with path.open("w", encoding="utf-8") as f:
+                    for row in rows:
+                        f.write(json_mod.dumps(row, ensure_ascii=False, default=str) + "\n")
+                manifest["files"].append(str(path))
+        if "sql" in formats:
+            sql_path = base / "paper_trading_dump.sql"
+            with sql_path.open("w", encoding="utf-8") as f:
+                for line in self.con.iterdump():
+                    f.write(line + "\n")
+            manifest["files"].append(str(sql_path))
+        manifest_path = base / "manifest.json"
+        manifest_path.write_text(
+            json_mod.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        manifest["manifest"] = str(manifest_path)
+        return manifest
+
+    # ------------------------------------------------------------------ #
     # 创建任务
     # ------------------------------------------------------------------ #
 
@@ -682,6 +1107,8 @@ class PaperService:
         start_date: Optional[str] = None,
         end_date: Optional[str] = None,
         strategy_name: str = "strict-lab",
+        strategy_params: Optional[dict[str, Any]] = None,
+        risk_config: Optional[dict[str, Any]] = None,
         benchmark_code: Optional[str] = None,
         universe_mode: str = "multi",
     ) -> dict[str, Any]:
@@ -691,19 +1118,40 @@ class PaperService:
             raise ValueError("股票池不能为空；若要全市场请选择“全部活跃代码”")
         costs = {**DEFAULT_COSTS, **(costs or {})}
         liquidity = {**DEFAULT_LIQUIDITY, **(liquidity or {})}
-        risk = {**DEFAULT_RISK, **(risk or {})}
+        risk = {**DEFAULT_RISK, **(risk_config or risk or {})}
+        canonical = canonical_strategy_name(strategy_name)
+        strategy_params = normalize_params(canonical, strategy_params)
+        entry = catalog_entry(canonical)
+        strategy_id = f"strat_{entry['canonical_id']}"
+        strategy_title = entry["title"] if canonical in STRATEGY_CATALOG else str(
+            strategy_name or entry["title"])
         ts = _now()
         job_id = _uid("job", f"{name}:{ts}:{uuid.uuid4().hex}")
-        version_id = _uid("ver", f"{STRATEGY_ID}:{STRATEGY_VERSION}")
 
         with self.con:
             self.con.execute(
-                "INSERT INTO strategies(id,name,description,created_at,updated_at) "
-                "VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name",
-                (STRATEGY_ID, strategy_name, "严格事件驱动策略实验引擎", ts, ts),
+                """
+                INSERT INTO strategies(id,name,title,description,strategy_type,
+                    param_schema,default_params,enabled,created_at,updated_at)
+                VALUES(?,?,?,?,?,?,?,1,?,?)
+                ON CONFLICT(id) DO UPDATE SET
+                    title=COALESCE(strategies.title, excluded.title),
+                    description=COALESCE(NULLIF(excluded.description,''),
+                                         strategies.description),
+                    strategy_type=excluded.strategy_type,
+                    param_schema=excluded.param_schema,
+                    default_params=excluded.default_params,
+                    updated_at=excluded.updated_at
+                """,
+                (strategy_id, strategy_title, strategy_title,
+                 entry.get("description") or "", entry.get("strategy_type", "custom"),
+                 json.dumps(entry.get("params_schema") or {}, ensure_ascii=False),
+                 json.dumps(strategy_params, ensure_ascii=False), ts, ts),
             )
             params_snapshot = {
-                "strategy": strategy_name,
+                "strategy": canonical,
+                "strategy_name": strategy_title,
+                "strategy_params": strategy_params,
                 "costs": costs, "liquidity": liquidity, "risk": risk,
                 "portfolio": {
                     "initial_cash": initial_cash, "max_positions": max_positions,
@@ -713,11 +1161,12 @@ class PaperService:
                 },
                 "date_range": {"start": start_date, "end": end_date},
             }
-            self.con.execute(
-                "INSERT INTO strategy_versions(id,strategy_id,version,params_json,created_at) "
-                "VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET params_json=excluded.params_json",
-                (version_id, STRATEGY_ID, STRATEGY_VERSION,
-                 json.dumps(params_snapshot, ensure_ascii=False), ts),
+            version_id = self._create_strategy_version(
+                strategy_id,
+                params_snapshot,
+                risk_config=risk,
+                note=f"create_job:{name.strip()}",
+                ts=ts,
             )
             self.con.execute(
                 "INSERT INTO paper_jobs(id,name,description,strategy_version_id,"
@@ -740,6 +1189,9 @@ class PaperService:
                     (uid, job_id, code, ts),
                 )
             for key, value in [
+                ("strategy", canonical),
+                ("strategy_name", strategy_title),
+                ("strategy_params", strategy_params),
                 ("costs", costs), ("liquidity", liquidity), ("risk", risk),
                 ("date_range", {"start": start_date, "end": end_date}),
             ]:
@@ -895,6 +1347,12 @@ class PaperService:
             costs = params.get("costs", DEFAULT_COSTS)
             liquidity = params.get("liquidity", DEFAULT_LIQUIDITY)
             risk = params.get("risk", DEFAULT_RISK)
+            strategy_name = canonical_strategy_name(params.get("strategy", "strict-lab"))
+            strategy_params = params.get("strategy_params") or {}
+            if not isinstance(strategy_params, dict):
+                strategy_params = {}
+            if events is None or events.empty:
+                events = generate_strategy_events(df, strategy_name, strategy_params)
             req = BacktestRequest(
                 events=events, df=df, master=master, start=start, end=end,
                 initial_cash=float(job["initial_cash"]),
@@ -904,7 +1362,7 @@ class PaperService:
                 entry_valid_days=int(job["entry_valid_days"]),
                 exit_max_wait_days=int(job["exit_max_wait_days"]),
                 costs=costs, liquidity=liquidity, risk=risk,
-                strategy_name="strict-lab", scenario="paper", job_id=job_id,
+                strategy_name=strategy_name, scenario="paper", job_id=job_id,
             )
             result = run_backtest(req)
             bundle = result.paper
@@ -969,16 +1427,25 @@ class PaperService:
             ]
         return out
 
-    def _persist_signal_events(self, job_id: str, version_id: str,
-                               events: pd.DataFrame, ts: str) -> int:
+    def _persist_signal_events(
+        self, job_id: str, version_id: str, events: pd.DataFrame, ts: str,
+        *, signal_source: str = "ma_cross_close_approx",
+        exec_note: Optional[str] = None,
+    ) -> int:
         count = 0
         if events is None or events.empty:
             return count
+        default_note = (
+            "收盘研究信号（合成/代理口径）；次日开盘按 T+1 撮合，"
+            "无权威确认与公司行动主数据，成交约束为近似口径")
         for ev in events.itertuples(index=False):
             kind = str(ev.side).lower()
             direction = "sell" if kind in ("exit", "sell") else "buy"
             sid = str(getattr(ev, "signal_event_id", None)
                       or self._signal_id(job_id, ev.code, ev.date, kind))
+            confirm_mode = str(
+                getattr(ev, "confirm_mode", None) or signal_source)
+            note = str(getattr(ev, "exec_note", None) or exec_note or default_note)
             cur = self.con.execute(
                 "INSERT OR IGNORE INTO signal_events(id,job_id,"
                 "strategy_version_id,wind_code,kind,direction,signal_date,"
@@ -990,9 +1457,7 @@ class PaperService:
                  float(getattr(ev, "signal_price", 0.0) or 0.0),
                  float(getattr(ev, "strength", 0.0) or 0.0),
                  str(getattr(ev, "reason", "") or ""), ts,
-                 "ma_cross_close_approx",
-                 "收盘均线金叉/死叉信号（合成/代理口径）；次日开盘按 T+1 撮合，"
-                 "无权威确认与公司行动主数据，成交约束为近似口径"))
+                 confirm_mode, note))
             count += cur.rowcount
         return count
 
@@ -1181,6 +1646,47 @@ class PaperService:
         )
 
         try:
+            # 先解析任务参数与不可变策略版本，供流式/非流式两条路径生成信号。
+            start, end, params = self._resolve_range(job, start, end)
+            version_row = self.con.execute(
+                """
+                SELECT sv.params_json, sv.risk_config_json, s.id AS strategy_id,
+                       s.name AS strategy_name
+                FROM strategy_versions sv
+                JOIN strategies s ON s.id=sv.strategy_id
+                WHERE sv.id=?
+                """,
+                (job["strategy_version_id"],),
+            ).fetchone()
+            version_config = {}
+            if version_row and version_row["params_json"]:
+                version_config = json.loads(version_row["params_json"])
+            strategy_name = canonical_strategy_name(
+                params.get("strategy")
+                or version_config.get("strategy")
+                or (version_row["strategy_name"] if version_row else "strict-lab"))
+            strategy_params = (
+                params.get("strategy_params")
+                or version_config.get("strategy_params")
+                or {}
+            )
+            if not isinstance(strategy_params, dict):
+                strategy_params = {}
+            risk = params.get("risk") or {}
+            if not risk and version_row and version_row["risk_config_json"]:
+                risk = json.loads(version_row["risk_config_json"])
+            signal_source = (
+                "ma_cross_close_approx" if strategy_name == "strict-lab"
+                else f"{strategy_name}_research_close_approx"
+            )
+            signal_note = (
+                "收盘均线金叉/死叉信号（合成/代理口径）；次日开盘按 T+1 撮合，"
+                "无权威确认与公司行动主数据，成交约束为近似口径"
+                if strategy_name == "strict-lab"
+                else f"{strategy_name} 研究策略收盘信号；次日开盘按 T+1 近似撮合，"
+                     "未含权威确认、公司行动、封单与真实冲击成本"
+            )
+
             streaming = stream_source is not None
             if streaming:
                 start, end, params = self._resolve_range(job, start, end)
@@ -1197,7 +1703,8 @@ class PaperService:
                 if df is None or df.empty:
                     raise ValueError("daily 引擎需要非空行情 DataFrame")
                 if events is None or events.empty:
-                    events = ma_cross_events(df)
+                    events = generate_strategy_events(
+                        df, strategy_name, strategy_params)
                 events = self._attach_signal_ids(job_id, events)
                 coverage = self._coverage_from_df(df)
 
@@ -1272,7 +1779,13 @@ class PaperService:
             if streaming:
                 if hasattr(stream_source, "prepare"):
                     stream_source.prepare()
-                signal_generator = IncrementalMaCrossSignals()
+                if strategy_name == "strict-lab":
+                    signal_generator = IncrementalMaCrossSignals(
+                        fast=int(strategy_params.get("fast", 5)),
+                        slow=int(strategy_params.get("slow", 10)))
+                else:
+                    signal_generator = RollingStrategySignals(
+                        strategy_name, strategy_params)
                 if resume and watermark:
                     warmup = getattr(stream_source, "warmup_days", None)
                     if callable(warmup):
@@ -1285,7 +1798,8 @@ class PaperService:
                 code_count = int(getattr(stream_source, "code_count", 0) or 0)
             else:
                 initial_signals = self._persist_signal_events(
-                    job_id, version_id, events, ts)
+                    job_id, version_id, events, ts,
+                    signal_source=signal_source, exec_note=signal_note)
                 code_count = int(df["wind_code"].nunique())
 
             totals = {"orders": 0, "fills": 0, "cash_ledger": 0,
@@ -1307,7 +1821,8 @@ class PaperService:
                         ev_today = signal_generator.update(stream_day.df, date)
                         ev_today = self._attach_signal_ids(job_id, ev_today)
                         totals["signals"] += self._persist_signal_events(
-                            job_id, version_id, ev_today, ts)
+                            job_id, version_id, ev_today, ts,
+                            signal_source=signal_source, exec_note=signal_note)
                     else:
                         ev_today = pd.DataFrame(columns=[
                             "code", "date", "side", "strength", "reason",

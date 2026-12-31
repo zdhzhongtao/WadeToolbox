@@ -42,6 +42,6 @@
 
 ## 3. 参考文档位置
 
-- 架构与数据流：`docs/ARCHITECTURE.md`
+- 当前开发口径：`docs/DEV_STATUS.md`
 - 风险与能力边界：`docs/RISK_AND_LIMITS.md`
 - 缠论规则口径：`docs/CHANLUN_RULES.md`

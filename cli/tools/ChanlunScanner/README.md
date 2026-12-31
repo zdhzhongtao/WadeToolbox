@@ -175,7 +175,7 @@ ChanlunScanner/
 │   └── chanlun/                    # 缠论引擎包（结构计算 + 信号识别）
 ├── tests/                          # unittest；流水线测试 + tests/chanlun 引擎测试
 └── docs/
-    ├── ARCHITECTURE.md             # 分层架构、数据流、扩展点
+    ├── DEV_STATUS.md               # 当前开发口径、已完成项与下一步
     ├── CHANLUN_RULES.md            # 缠论规则口径、参数表与流派差异说明
     ├── OPEN_SOURCE_REFERENCES.md   # 开源调研对照与借鉴取舍说明
     └── RISK_AND_LIMITS.md          # 风险与边界说明
@@ -260,7 +260,7 @@ ChanlunScanner/
 - Windows：任务计划程序，定时调用 `chanlunascan.cmd scan`。
 - Linux / macOS：cron 条目，定时调用 `chanlunascan.sh scan`。
 
-推送通道当前为本地文件（`notify.mode = file`）；webhook / 消息通道需确认 `webhook_url` 后再启用。调度方案说明见 `docs/ARCHITECTURE.md`；风险边界见 `docs/RISK_AND_LIMITS.md`。
+推送通道当前为本地文件（`notify.mode = file`）；webhook / 消息通道需确认 `webhook_url` 后再启用。当前开发进度与下一步见 `docs/DEV_STATUS.md`；风险边界见 `docs/RISK_AND_LIMITS.md`。
 
 ## 8. 测试
 

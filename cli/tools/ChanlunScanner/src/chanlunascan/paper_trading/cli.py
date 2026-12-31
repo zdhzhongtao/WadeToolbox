@@ -92,7 +92,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--strategy-params", default=None,
                    help="策略参数 JSON，例如 '{\"fast\":12,\"slow\":26}'")
     c.add_argument("--risk-params", default=None,
-                   help="风险参数 JSON（仅写入版本快照；逐日引擎风险覆盖仍在完善）")
+                   help="风险参数 JSON：stop_loss/take_profit/trailing_pct/max_hold_bars")
     c.add_argument("--description", default="")
     c.set_defaults(func=cmd_create)
 
@@ -197,6 +197,7 @@ def build_parser() -> argparse.ArgumentParser:
     fit.add_argument("--date", default=None, help="评分快照日（默认最新可用日）")
     fit.add_argument("--limit-codes", type=int, default=100)
     fit.add_argument("--lookback", type=int, default=180)
+    fit.add_argument("--strategy", default=None, help="只计算指定策略（ID 或 canonical 名）")
     fit.add_argument("--market-db", default=None, help="只读行情 SQLite 路径")
     fit.add_argument("--no-persist", action="store_true", help="只输出，不写业务库")
     fit.set_defaults(func=cmd_fit_score)
@@ -390,6 +391,7 @@ def cmd_fit_score(args):
             lookback=args.lookback,
             market_db=args.market_db,
             persist=not args.no_persist,
+            strategy_name=args.strategy,
         )
         # CLI 只打印 Top 推荐与汇总，避免全量 JSON 过大。
         _print({

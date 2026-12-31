@@ -120,6 +120,8 @@ class PositionState:
     realized_pnl: float = 0.0
     first_entry_date: Optional[str] = None
     last_price: Optional[float] = None
+    highest_price: Optional[float] = None
+    bars_held: int = 0
 
 
 @dataclass
@@ -162,6 +164,7 @@ class DailyPaperEngine:
         start: Optional[str] = None,
         end: Optional[str] = None,
         st_codes: Optional[set[str]] = None,
+        risk_config: Optional[dict[str, Any]] = None,
     ):
         self.job_id = job_id
         self.initial_cash = float(initial_cash)
@@ -182,6 +185,13 @@ class DailyPaperEngine:
         liq = liquidity or {}
         self.min_amount = float(liq.get("min_amount", 20_000_000))
         self.require_liquidity = bool(liq.get("require_liquidity", True))
+        risk = risk_config or {}
+        self.risk_config = {
+            "stop_loss": risk.get("stop_loss"),
+            "take_profit": risk.get("take_profit"),
+            "trailing_pct": risk.get("trailing_pct"),
+            "max_hold_bars": risk.get("max_hold_bars"),
+        }
         self.start = start
         self.end = end
         self.positions: dict[str, PositionState] = {}
@@ -218,6 +228,11 @@ class DailyPaperEngine:
                 realized_pnl=float(p.get("realized_pnl", 0.0)),
                 first_entry_date=p.get("first_entry_date"),
                 last_price=p.get("last_price"),
+                highest_price=(
+                    float(p["highest_price"]) if p.get("highest_price") is not None
+                    else float(p.get("last_price") or 0.0) or None
+                ),
+                bars_held=int(p.get("bars_held") or 0),
             )
         self.pending = [dict(o) for o in pending_orders]
 
@@ -296,6 +311,142 @@ class DailyPaperEngine:
             return
         pos.frozen = max(0, pos.frozen - int(frozen_qty))
         pos.available = max(0, pos.shares - pos.frozen)
+
+    def _risk_exit_decision(
+        self, code: str, pos: PositionState, bar: dict[str, float],
+    ) -> Optional[tuple[str, float]]:
+        """按“止损/移动止盈优先于固定止盈，开盘跳空按开盘价”的保守口径判定。
+
+        无权威日内分时/封单数据，盘中触发价仅为规则近似；若开盘已越过阈值，
+        以开盘价（再计滑点）成交，不假设能在更优阈值成交。
+        """
+        if pos.available <= 0 or pos.avg_cost <= 0:
+            return None
+        open_ = float(bar.get("open") or 0.0)
+        if open_ <= 0:
+            return None
+        high = float(bar.get("high") or open_)
+        low = float(bar.get("low") or open_)
+        prev_close = self._prev_close.get(code)
+        highest = max(
+            pos.highest_price or pos.avg_cost,
+            float(prev_close or 0.0),
+        )
+        risk = self.risk_config
+
+        def positive(value: Any) -> Optional[float]:
+            try:
+                num = float(value)
+            except (TypeError, ValueError):
+                return None
+            return num if num > 0 else None
+
+        stop = positive(risk.get("stop_loss"))
+        if stop is not None:
+            stop_price = pos.avg_cost * (1.0 - stop)
+            if open_ <= stop_price or low <= stop_price:
+                exec_price = min(open_, stop_price) if open_ <= stop_price else stop_price
+                return "risk_stop_loss", exec_price
+
+        trailing = positive(risk.get("trailing_pct"))
+        if trailing is not None and highest > 0:
+            trail_price = highest * (1.0 - trailing)
+            if open_ <= trail_price or low <= trail_price:
+                exec_price = min(open_, trail_price) if open_ <= trail_price else trail_price
+                return "risk_trailing_stop", exec_price
+
+        take_profit = positive(risk.get("take_profit"))
+        if take_profit is not None:
+            target_price = pos.avg_cost * (1.0 + take_profit)
+            if open_ >= target_price or high >= target_price:
+                exec_price = max(open_, target_price) if open_ >= target_price else target_price
+                return "risk_take_profit", exec_price
+
+        max_hold = positive(risk.get("max_hold_bars"))
+        if max_hold is not None and pos.bars_held >= int(max_hold):
+            return "risk_max_hold", open_
+        return None
+
+    def _submit_risk_exit(
+        self, *, date: str, code: str, pos: PositionState,
+        bar: dict[str, float], res: DayResult,
+    ) -> None:
+        decision = self._risk_exit_decision(code, pos, bar)
+        if decision is None:
+            return
+        reason, raw_price = decision
+        key = f"{self.job_id}:{code}:{date}:{reason}"
+        if any(o.get("idempotency_key") == key for o in self.pending):
+            return
+        requested = round_lot(pos.available, self.lot)
+        if requested < self.lot:
+            return
+
+        open_ = float(bar["open"])
+        prev_close = self._prev_close.get(code)
+        is_st = self._is_st(code)
+        _, down_limit, _ = limit_prices(prev_close, code, is_st=is_st)
+        amount = float(bar.get("amount") or 0.0)
+        liq_status = bar.get("liquidity_status") or "wind_amount"
+        blocked_reason = None
+        if down_limit is not None and open_ <= down_limit + 1e-6:
+            blocked_reason = "limit_down"
+        elif self.require_liquidity and self.min_amount > 0 and amount < self.min_amount:
+            blocked_reason = f"illiquid amount={amount:.0f}<{self.min_amount:.0f}"
+
+        if blocked_reason:
+            order = self._make_order(
+                key=key, code=code, side="sell", intended=date, submit_date=date,
+                requested=requested, status="pending",
+                reason=f"{reason}_waiting_{blocked_reason}",
+                frozen_shares=pos.available,
+                wait_reason=f"风控退出被{blocked_reason}阻断，保留挂单等待",
+            )
+            res.orders.append(order)
+            self.pending.append(order)
+            pos.frozen += requested
+            pos.available = max(0, pos.shares - pos.frozen)
+            res.waiting.append({
+                "order_id": order["id"], "key": key, "code": code,
+                "intended_date": date, "wait_date": date,
+                "reason": f"risk_exit_wait:{blocked_reason}",
+            })
+            return
+
+        price = raw_price * (1 - self.slip)
+        gross = requested * price
+        comm = self._commission(gross, self.sell_comm)
+        stamp = gross * self.stamp_rate
+        net = gross - comm - stamp
+        slip_cost = gross * self.slip / (1 - self.slip)
+        order_id = _uid("ord", key)
+        fill = self._fill_record(
+            order_id=order_id, key=key + ":fill", code=code, date=date,
+            price=price, shares=requested, commission=comm, stamp=stamp,
+            slippage_cost=slip_cost, net=net, liquidity_status=liq_status)
+        ledger = self._cash(
+            key=key + ":cash", date=date, change_type="sell", amount=net,
+            order_id=order_id,
+            note=f"{reason}：风控规则卖出（佣金+印花税；滑点近似）")
+        avg_cost = pos.avg_cost
+        cost_basis = requested * avg_cost
+        realized = net - cost_basis
+        pos.shares -= requested
+        # 风控卖出只使用当前可卖数量；其他未到期卖单的冻结量保持不变。
+        pos.available = max(0, pos.shares - pos.frozen)
+        pos.cost_amount = max(0.0, pos.cost_amount - cost_basis)
+        pos.realized_pnl += realized
+        pos.last_price = price
+        self.realized_total += realized
+        order = self._make_order(
+            key=key, code=code, side="sell", intended=date, submit_date=date,
+            requested=requested, status="filled", fill_date=date,
+            filled=requested, price=price, fees=comm + stamp, reason=reason,
+            frozen_shares=requested)
+        res.orders.append(order)
+        res.fills.append(fill)
+        res.cash_ledger.append(ledger)
+        res.filled_count += 1
 
     # ------------------------------------------------------------------ #
     # 单日推进
@@ -547,6 +698,18 @@ class DailyPaperEngine:
         done = set(res.processed_orders)
         self.pending = [o for o in self.pending if o["id"] not in done]
 
+        # 3.5) 风控退出：止损/移动止盈/固定止盈/最大持有天数。
+        # 已到期普通卖单优先撮合；本步只处理仍可卖且未被冻结的持仓。
+        for code in sorted(self.positions):
+            pos = self.positions[code]
+            if pos.shares <= 0:
+                continue
+            pos.bars_held += 1
+            bar = bars.get(code)
+            if bar and bar.get("open") is not None:
+                self._submit_risk_exit(date=date, code=code, pos=pos,
+                                       bar=bar, res=res)
+
         # 4) 收盘盯市 + 权益快照。
         market_value = 0.0
         for code, pos in self.positions.items():
@@ -554,6 +717,8 @@ class DailyPaperEngine:
             if close is None:
                 continue
             pos.last_price = float(close)
+            pos.highest_price = max(
+                pos.highest_price or float(close), float(close))
             mv = pos.shares * float(close)
             market_value += mv
         equity = round(self.cash + market_value, 2)
@@ -637,6 +802,9 @@ class DailyPaperEngine:
                 "unrealized_pnl": round(unreal, 2),
                 "realized_pnl": round(pos.realized_pnl, 2),
                 "first_entry_date": pos.first_entry_date,
+                "highest_price": (round(pos.highest_price, 4)
+                                  if pos.highest_price is not None else None),
+                "bars_held": int(pos.bars_held),
                 "last_update_date": date, "updated_at": _now(),
             })
 

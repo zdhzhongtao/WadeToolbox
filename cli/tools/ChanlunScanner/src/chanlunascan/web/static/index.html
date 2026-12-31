@@ -84,6 +84,10 @@
   .badge { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 11px; white-space: nowrap; }
   .badge.rec { background: #e0f2fe; color: #0369a1; }
   .badge.cur { background: #dcfce7; color: #166534; }
+  .badge.ok { background: #dcfce7; color: #166534; }
+  .badge.warn { background: #fef3c7; color: #92400e; }
+  .badge.off { background: #fee2e2; color: #991b1b; }
+  .json-preview { max-width: 360px; max-height: 160px; overflow:auto; white-space:pre-wrap; word-break:break-word; font-size:11px; margin:6px 0 0; }
   button.mini { padding: 5px 8px; font-size: 12px; }
   button.mini:disabled { background: #9ca3af; cursor: default; }
 
@@ -123,7 +127,8 @@
   .paper-form-grid textarea { width:100%; resize:vertical; font-family:ui-monospace,Menlo,monospace; font-size:12px; }
   .paper-codes-field { grid-column:span 2; }
   .paper-desc-field { grid-column:span 2; }
-  @media (max-width:900px) { .paper-form-grid { grid-template-columns:repeat(2,1fr); } .paper-codes-field,.paper-desc-field { grid-column:span 2; } }
+  .paper-json-field { grid-column: span 2; }
+  @media (max-width:900px) { .paper-form-grid { grid-template-columns:repeat(2,1fr); } .paper-codes-field,.paper-desc-field,.paper-json-field { grid-column:span 2; } }
   .paper-tabs { display:flex; gap:6px; flex-wrap:wrap; margin:12px 0 8px; }
   .paper-tabs button { padding:5px 10px; font-size:12px; }
   .paper-tabs button.active { background:#1f2937; color:#fff; }
@@ -386,6 +391,13 @@
           <div class="field"><label>卖出印花税</label><input id="paper-stamp" type="number" step="0.00001" value="0.0005"></div>
           <div class="field"><label>滑点</label><input id="paper-slippage" type="number" step="0.00001" value="0.0005"></div>
           <div class="field"><label>基准代码（可选）</label><input id="paper-benchmark" placeholder="如 000300.SH"></div>
+          <div class="field"><label>研究策略</label><select id="paper-strategy"></select></div>
+          <div class="field paper-json-field"><label>策略参数 JSON（可选）</label>
+            <textarea id="paper-strategy-params" rows="2" placeholder='{"fast":12,"slow":26}'></textarea>
+          </div>
+          <div class="field paper-json-field"><label>风控参数 JSON（可选）</label>
+            <textarea id="paper-risk-params" rows="2" placeholder='{"stop_loss":0.08,"take_profit":0.20,"trailing_pct":0.05,"max_hold_bars":20}'></textarea>
+          </div>
           <div class="field paper-desc-field"><label>备注</label><input id="paper-description" placeholder="任务口径/数据版本/备注"></div>
         </div>
         <div class="row" style="margin-top:8px;">
@@ -416,6 +428,70 @@
               <th>平均夏普</th><th>平均胜率</th><th>成交</th><th>最佳任务</th>
             </tr></thead>
             <tbody><tr><td colspan="8" class="meta-line">加载中…</td></tr></tbody>
+          </table>
+        </div>
+      </details>
+
+      <details class="paper-config" style="margin-top:14px;" open>
+        <summary><strong>策略管理、适配评分与运行日志（离线研究后台）</strong></summary>
+        <div class="paper-form-grid" style="margin-top:8px;">
+          <div class="field"><label>选择策略</label><select id="paper-manage-strategy"></select></div>
+          <div class="field paper-json-field"><label>新策略参数 JSON</label>
+            <textarea id="paper-version-params" rows="3" placeholder='{"fast":12,"slow":26}'></textarea>
+          </div>
+          <div class="field paper-json-field"><label>新风控 JSON</label>
+            <textarea id="paper-version-risk" rows="3" placeholder='{"stop_loss":0.08,"take_profit":0.20}'></textarea>
+          </div>
+          <div class="field"><label>版本备注</label><input id="paper-version-note" placeholder="例如：收紧止损/参数试验"></div>
+        </div>
+        <div class="row" style="margin:8px 0;">
+          <button id="paper-save-version">保存不可变新版本</button>
+          <button id="paper-load-version" class="secondary">载入当前参数</button>
+          <span class="meta-line">已创建任务绑定不可变版本；停用策略只阻止新建任务，不影响历史任务续跑。</span>
+        </div>
+        <div class="paper-table-wrap">
+          <table id="paper-strategies-table">
+            <thead><tr>
+              <th>策略</th><th>类型</th><th>版本</th><th>参数/风控</th><th>状态</th><th>操作</th>
+            </tr></thead>
+            <tbody><tr><td colspan="6" class="meta-line">加载中…</td></tr></tbody>
+          </table>
+        </div>
+
+        <div class="row" style="margin:14px 0 8px;"><strong>个股-策略适配评分</strong>
+          <span class="meta-line">规则版离线评分；样本不足会标记 insufficient_data，不代表收益预测。</span>
+        </div>
+        <div class="paper-form-grid">
+          <div class="field"><label>代码（逗号分隔，可选）</label><input id="paper-fit-codes" placeholder="600000.SH,000001.SZ"></div>
+          <div class="field"><label>快照日期</label><input id="paper-fit-date" type="date"></div>
+          <div class="field"><label>策略</label><select id="paper-fit-strategy"></select></div>
+          <div class="field"><label>最多代码</label><input id="paper-fit-limit" type="number" value="100"></div>
+        </div>
+        <div class="row" style="margin:8px 0;"><button id="paper-fit-score">计算/刷新评分</button></div>
+        <div class="paper-table-wrap">
+          <table id="paper-fit-table">
+            <thead><tr>
+              <th>日期</th><th>代码</th><th>策略</th><th>评分</th><th>分级</th><th>置信度</th><th>原因</th>
+            </tr></thead>
+            <tbody><tr><td colspan="7" class="meta-line">尚未查询</td></tr></tbody>
+          </table>
+        </div>
+
+        <div class="row" style="margin:14px 0 8px;"><strong>应用/夜间任务日志</strong>
+          <button id="paper-logs-refresh" class="secondary" style="margin-left:auto;">刷新</button>
+        </div>
+        <div class="row">
+          <select id="paper-log-level">
+            <option value="">全部级别</option>
+            <option>INFO</option><option>WARNING</option><option>ERROR</option>
+          </select>
+          <input id="paper-log-job" placeholder="按 job_id 过滤（可选）">
+          <input id="paper-log-limit" type="number" value="100" style="width:120px;">
+        </div>
+        <div class="paper-table-wrap" style="max-height:360px;overflow:auto;">
+          <table id="paper-logs-table">
+            <thead><tr><th>时间</th><th>级别</th><th>组件</th><th>事件</th><th>任务/运行</th><th>消息</th></tr></thead>
+            <tbody><tr><td colspan="6" class="meta-line">尚未加载</td></tr></tbody>
           </table>
         </div>
       </details>
@@ -1596,7 +1672,7 @@ async function bootstrapApp() {
 // 模拟盘（历史/仿真研究；不自动下单、不承诺收益）
 // --------------------------------------------------------------------------- #
 
-const paperState = { jobs: [], selected: null };
+const paperState = { jobs: [], selected: null, strategies: [], fitScores: [], logs: [] };
 
 function paperMsg(text, isError) {
   const el = document.getElementById("paper-msg");
@@ -1703,10 +1779,192 @@ async function loadPaperLeaderboard() {
   } catch (e) {
     tbody.innerHTML = "<tr><td colspan='8' class='meta-line'>排行榜加载失败：" + escapeHtml(e.message) + "</td></tr>";
   }
+  loadPaperStrategies().catch(() => {});
+  loadPaperLogs().catch(() => {});
+}
+
+function paperParseJsonField(id, label) {
+  const raw = document.getElementById(id).value.trim();
+  if (!raw) return {};
+  try {
+    const value = JSON.parse(raw);
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new Error(label + " 必须是 JSON 对象");
+    }
+    return value;
+  } catch (e) {
+    throw new Error(label + " JSON 格式错误：" + e.message);
+  }
+}
+
+async function loadPaperStrategies() {
+  const r = await paperApi("/strategies?include_disabled=1");
+  paperState.strategies = r.data || [];
+  const enabled = paperState.strategies.filter((s) => Number(s.enabled) === 1);
+  const options = enabled.map((s) =>
+    "<option value='" + escapeHtml(s.id) + "'>" + escapeHtml(s.title || s.name) + "</option>").join("");
+  ["paper-strategy", "paper-fit-strategy"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const current = el.value;
+    el.innerHTML = options;
+    if (current && paperState.strategies.some((s) => s.id === current)) el.value = current;
+  });
+  const manage = document.getElementById("paper-manage-strategy");
+  if (manage) {
+    const current = manage.value;
+    manage.innerHTML = paperState.strategies.map((s) =>
+      "<option value='" + escapeHtml(s.id) + "'>" + escapeHtml(s.title || s.name) +
+      (Number(s.enabled) ? "" : "（已停用）") + "</option>").join("");
+    if (current) manage.value = current;
+  }
+  const tbody = document.querySelector("#paper-strategies-table tbody");
+  if (!tbody) return;
+  if (!paperState.strategies.length) {
+    tbody.innerHTML = "<tr><td colspan='6' class='meta-line'>暂无策略</td></tr>";
+    return;
+  }
+  tbody.innerHTML = paperState.strategies.map((s) => {
+    const snapshot = s.latest_params || {};
+    const params = snapshot.strategy_params || s.default_params || {};
+    const risk = snapshot.risk || {};
+    const detail = escapeHtml(JSON.stringify({params, risk}));
+    const enabled = Number(s.enabled) === 1;
+    return "<tr>" +
+      "<td><strong>" + escapeHtml(s.title || s.name) + "</strong><div class='meta-line'>" + escapeHtml(s.id) + "</div></td>" +
+      "<td>" + escapeHtml(s.strategy_type || "-") + "</td>" +
+      "<td>v" + escapeHtml(String(s.latest_version || 0)) + "</td>" +
+      "<td><details><summary>查看 JSON</summary><pre class='json-preview'>" + detail + "</pre></details></td>" +
+      "<td>" + (enabled ? "<span class='badge ok'>启用</span>" : "<span class='badge off'>停用</span>") + "</td>" +
+      "<td><button class='mini' data-strategy-toggle='" + escapeHtml(s.id) + "' data-enabled='" + (!enabled) + "'>" +
+      (enabled ? "停用" : "启用") + "</button></td>" +
+      "</tr>";
+  }).join("");
+  tbody.querySelectorAll("[data-strategy-toggle]").forEach((btn) => {
+    btn.onclick = () => togglePaperStrategy(btn.dataset.strategyToggle, btn.dataset.enabled === "true");
+  });
+}
+
+async function togglePaperStrategy(id, enabled) {
+  try {
+    await paperPost("/strategies/" + encodeURIComponent(id) + "/enabled", {enabled});
+    paperMsg(enabled ? "策略已启用" : "策略已停用；历史任务续跑不受影响");
+    await loadPaperStrategies();
+  } catch (e) { paperMsg("切换策略状态失败：" + e.message, true); }
+}
+
+async function savePaperStrategyVersion() {
+  const id = document.getElementById("paper-manage-strategy").value;
+  const note = document.getElementById("paper-version-note").value.trim();
+  let params, risk;
+  try {
+    params = paperParseJsonField("paper-version-params", "策略参数");
+    risk = paperParseJsonField("paper-version-risk", "风控参数");
+  } catch (e) { paperMsg(e.message, true); return; }
+  try {
+    await paperPost("/strategies/" + encodeURIComponent(id) + "/versions", {
+      params, risk_config: risk, note,
+    });
+    paperMsg("已保存不可变策略新版本；新建任务会使用最新版本");
+    await loadPaperStrategies();
+  } catch (e) { paperMsg("保存策略版本失败：" + e.message, true); }
+}
+
+function loadPaperStrategyVersionIntoForm() {
+  const id = document.getElementById("paper-manage-strategy").value;
+  const s = paperState.strategies.find((x) => x.id === id);
+  if (!s) return;
+  const snap = s.latest_params_json || {};
+  document.getElementById("paper-version-params").value = JSON.stringify(
+    snap.strategy_params || s.default_params || {}, null, 2);
+  document.getElementById("paper-version-risk").value = JSON.stringify(
+    snap.risk || {}, null, 2);
+}
+
+async function scorePaperFit() {
+  const codes = document.getElementById("paper-fit-codes").value
+    .split(",").map((x) => x.trim()).filter(Boolean);
+  const body = {
+    codes,
+    snapshot_date: document.getElementById("paper-fit-date").value || undefined,
+    strategy: document.getElementById("paper-fit-strategy").value || undefined,
+    limit_codes: Number(document.getElementById("paper-fit-limit").value || 100),
+    persist: true,
+  };
+  try {
+    const r = await paperPost("/strategy-fit/score", body);
+    paperState.fitScores = (r.data && r.data.scores) || [];
+    renderPaperFitScores();
+    paperMsg("评分完成：" + paperState.fitScores.length + " 条");
+  } catch (e) { paperMsg("适配评分失败：" + e.message, true); }
+}
+
+function renderPaperFitScores() {
+  const tbody = document.querySelector("#paper-fit-table tbody");
+  if (!tbody) return;
+  if (!paperState.fitScores.length) {
+    tbody.innerHTML = "<tr><td colspan='7' class='meta-line'>暂无评分（可能因行情/样本不足被标记为 insufficient_data）</td></tr>";
+    return;
+  }
+  tbody.innerHTML = paperState.fitScores.slice(0, 200).map((r) => {
+    const reasons = Array.isArray(r.reasons) ? r.reasons.join("；") : String(r.reasons || "");
+    return "<tr>" +
+      "<td>" + escapeHtml(r.snapshot_date || "-") + "</td>" +
+      "<td>" + escapeHtml(r.wind_code || "-") + "</td>" +
+      "<td>" + escapeHtml(r.strategy_name || "-") + "</td>" +
+      "<td>" + (Number(r.score) || 0).toFixed(1) + "</td>" +
+      "<td>" + escapeHtml(r.tier || "-") + "</td>" +
+      "<td>" + (Number(r.confidence) || 0).toFixed(2) + "</td>" +
+      "<td>" + escapeHtml(reasons) + "</td>" +
+      "</tr>";
+  }).join("");
+}
+
+async function loadPaperLogs() {
+  const tbody = document.querySelector("#paper-logs-table tbody");
+  if (!tbody) return;
+  const params = new URLSearchParams();
+  const level = document.getElementById("paper-log-level").value;
+  const jobId = document.getElementById("paper-log-job").value.trim();
+  const limit = document.getElementById("paper-log-limit").value || 100;
+  if (level) params.set("level", level);
+  if (jobId) params.set("job_id", jobId);
+  params.set("limit", limit);
+  try {
+    const r = await paperApi("/logs?" + params.toString());
+    paperState.logs = r.data || [];
+    if (!paperState.logs.length) {
+      tbody.innerHTML = "<tr><td colspan='6' class='meta-line'>暂无日志</td></tr>";
+      return;
+    }
+    tbody.innerHTML = paperState.logs.map((x) => {
+      const details = x.details ? "<details><summary>详情</summary><pre class='json-preview'>" +
+        escapeHtml(typeof x.details === "string" ? x.details : JSON.stringify(x.details, null, 2)) + "</pre></details>" : "";
+      return "<tr>" +
+        "<td>" + escapeHtml(x.created_at || "") + "</td>" +
+        "<td><span class='badge " + (x.level === "ERROR" ? "off" : x.level === "WARNING" ? "warn" : "ok") + "'>" + escapeHtml(x.level || "") + "</span></td>" +
+        "<td>" + escapeHtml(x.component || "") + "</td>" +
+        "<td>" + escapeHtml(x.event_type || "") + "</td>" +
+        "<td>" + escapeHtml((x.job_id || "-") + " / " + (x.run_id || "-")) + "</td>" +
+        "<td>" + escapeHtml(x.message || "") + details + "</td>" +
+        "</tr>";
+    }).join("");
+  } catch (e) {
+    tbody.innerHTML = "<tr><td colspan='6' class='meta-line'>日志加载失败：" + escapeHtml(e.message) + "</td></tr>";
+  }
 }
 
 async function createPaperJob() {
   const mode = document.getElementById("paper-universe-mode").value;
+  let strategyParams = {};
+  let riskConfig = {};
+  try {
+    strategyParams = paperParseJsonField("paper-strategy-params", "策略参数");
+    riskConfig = paperParseJsonField("paper-risk-params", "风控参数");
+  } catch (e) {
+    paperMsg(e.message, true);
+    return;
+  }
   const body = {
     name: document.getElementById("paper-name").value.trim(),
     universe_mode: mode,
@@ -1725,6 +1983,9 @@ async function createPaperJob() {
     stamp_tax: Number(document.getElementById("paper-stamp").value),
     slippage: Number(document.getElementById("paper-slippage").value),
     benchmark_code: document.getElementById("paper-benchmark").value.trim(),
+    strategy_name: document.getElementById("paper-strategy").value || "strict-lab",
+    strategy_params: strategyParams,
+    risk_config: riskConfig,
     data_source: "real",
   };
   if (!body.name) { paperMsg("请填写任务名", true); return; }
@@ -2567,6 +2828,14 @@ async function paperReportAll() {
 document.getElementById("paper-create").addEventListener("click", createPaperJob);
 document.getElementById("paper-refresh").addEventListener("click", loadPaperJobs);
 document.getElementById("paper-report-all").addEventListener("click", paperReportAll);
+document.getElementById("paper-save-version").addEventListener("click", savePaperStrategyVersion);
+document.getElementById("paper-load-version").addEventListener("click", loadPaperStrategyVersionIntoForm);
+document.getElementById("paper-fit-score").addEventListener("click", scorePaperFit);
+document.getElementById("paper-logs-refresh").addEventListener("click", loadPaperLogs);
+["paper-log-level", "paper-log-job", "paper-log-limit"].forEach((id) => {
+  document.getElementById(id).addEventListener("change", loadPaperLogs);
+});
+document.getElementById("paper-manage-strategy").addEventListener("change", loadPaperStrategyVersionIntoForm);
 document.getElementById("paper-chart-reload").addEventListener("click", loadPaperChart);
 document.getElementById("paper-chart-close").addEventListener("click", () => {
   document.getElementById("paper-chart-modal").hidden = true;

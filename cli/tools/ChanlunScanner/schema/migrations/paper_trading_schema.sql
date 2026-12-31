@@ -249,6 +249,8 @@ CREATE TABLE IF NOT EXISTS positions (
     unrealized_pnl      REAL,
     realized_pnl        REAL NOT NULL DEFAULT 0,
     first_entry_date    TEXT,
+    highest_price       REAL,
+    bars_held           INTEGER NOT NULL DEFAULT 0,
     last_update_date    TEXT,
     updated_at          TEXT NOT NULL,
     UNIQUE (job_id, wind_code),

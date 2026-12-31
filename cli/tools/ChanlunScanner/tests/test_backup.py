@@ -72,12 +72,26 @@ class TestBackup(unittest.TestCase):
         self.assertIn("started_at", manifest)
         self.assertIn("finished_at", manifest)
 
-        # 备份可打开且行数一致
+        # 备份可打开、quick_check 通过且行数一致
         conn = sqlite3.connect(target)
+        self.assertEqual(conn.execute("PRAGMA quick_check").fetchone()[0], "ok")
         self.assertEqual(
             conn.execute("SELECT COUNT(*) FROM kline_agg").fetchone()[0], 100
         )
+        dump = "\n".join(conn.iterdump())
         conn.close()
+
+        # SQL dump 可恢复到新库并保留行数。
+        restored = self.tmp / "restored-market.sqlite"
+        restore_conn = sqlite3.connect(restored)
+        try:
+            restore_conn.executescript(dump)
+            self.assertEqual(
+                restore_conn.execute("SELECT COUNT(*) FROM kline_agg").fetchone()[0],
+                100,
+            )
+        finally:
+            restore_conn.close()
 
         # sidecar manifest 存在且内容一致
         sidecar = target.with_name(target.name + ".manifest.json")

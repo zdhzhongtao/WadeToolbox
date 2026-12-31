@@ -20,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 def _resolve_schema_file() -> Path:
@@ -220,6 +220,16 @@ def _apply_v4_strategy_fit_logs(con: sqlite3.Connection) -> None:
     )
 
 
+def _apply_v5_risk_exit_state(con: sqlite3.Connection) -> None:
+    """v5 为逐日风控退出补充持仓最高价与持有 bar 计数。"""
+    pos_cols = _column_names(con, "positions")
+    if "highest_price" not in pos_cols:
+        con.execute("ALTER TABLE positions ADD COLUMN highest_price REAL")
+    if "bars_held" not in pos_cols:
+        con.execute(
+            "ALTER TABLE positions ADD COLUMN bars_held INTEGER NOT NULL DEFAULT 0")
+
+
 def _seed_builtin_strategies(con: sqlite3.Connection) -> None:
     """幂等写入内置策略目录；不覆盖用户的启用状态与自定义名称。"""
     from .strategies import STRATEGY_CATALOG
@@ -268,11 +278,13 @@ def migrate_schema(con: sqlite3.Connection) -> None:
         _apply_v3_daily_state_machine(con)
     if applied < 4:
         _apply_v4_strategy_fit_logs(con)
+    if applied < 5:
+        _apply_v5_risk_exit_state(con)
     con.execute(
         "INSERT INTO schema_migrations(version, applied_at, description) "
         "VALUES (?, ?, ?) ON CONFLICT(version) DO NOTHING",
         (SCHEMA_VERSION, datetime.now(timezone.utc).isoformat(timespec="seconds"),
-         "paper_trading_schema v4: stock strategy fit and application logs"),
+         "paper_trading_schema v5: risk exit high-water mark and bars held"),
     )
     con.commit()
 

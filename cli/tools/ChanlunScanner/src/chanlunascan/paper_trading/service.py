@@ -21,8 +21,10 @@
 from __future__ import annotations
 
 import json
+import logging
 import resource
 import sqlite3
+import threading
 import time
 import uuid
 from datetime import date as dt_date
@@ -58,6 +60,7 @@ from .strategies import (
 from .synthetic import ma_cross_events, normalize_code
 
 _NS = uuid.UUID("1b5c7a9e-3f2d-4a6b-8c1e-9d0f2a4b6c8d")
+logger = logging.getLogger("chanlunascan.paper")
 STRATEGY_ID = "strat_strict_lab"
 STRATEGY_VERSION = 1
 
@@ -130,6 +133,86 @@ def _uid(prefix: str, key: str) -> str:
     return f"{prefix}_{uuid.uuid5(_NS, key).hex}"
 
 
+class PaperAppLogHandler(logging.Handler):
+    """把 ``chanlunascan`` 标准日志双写到业务库 ``app_logs``。
+
+    独立 SQLite 连接避免在 PaperService 外层事务提交前嵌套写入；emit 自身
+    异常只走 logging.Handler.handleError，不递归写库。
+    """
+
+    _installed: dict[str, "PaperAppLogHandler"] = {}
+    _install_lock = threading.Lock()
+
+    def __init__(self, db_path: str | Path, component: str = "paper"):
+        super().__init__(level=logging.INFO)
+        self.db_path = Path(db_path)
+        self.component = component
+        self._con: Optional[sqlite3.Connection] = None
+        self._context = threading.local()
+
+    @classmethod
+    def install(cls, db_path: str | Path, component: str = "paper") -> "PaperAppLogHandler":
+        key = str(Path(db_path).expanduser().resolve())
+        with cls._install_lock:
+            existing = cls._installed.get(key)
+            if existing is not None:
+                return existing
+            handler = cls(key, component)
+            logger = logging.getLogger("chanlunascan")
+            logger.addHandler(handler)
+            if logger.level == logging.NOTSET:
+                logger.setLevel(logging.INFO)
+            cls._installed[key] = handler
+            return handler
+
+    def set_context(self, *, job_id: Optional[str] = None,
+                    run_id: Optional[str] = None) -> None:
+        self._context.job_id = job_id
+        self._context.run_id = run_id
+
+    def clear_context(self) -> None:
+        self._context.job_id = None
+        self._context.run_id = None
+
+    def _connection(self) -> sqlite3.Connection:
+        if self._con is None:
+            self._con = sqlite3.connect(str(self.db_path), timeout=30)
+            self._con.row_factory = sqlite3.Row
+        return self._con
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            con = self._connection()
+            ts = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            log_id = f"log_{uuid.uuid4().hex}"
+            details = {
+                "logger": record.name,
+                "module": record.module,
+                "function": record.funcName,
+                "line": record.lineno,
+            }
+            if record.exc_info:
+                details["exception"] = self.format(record)
+            con.execute(
+                """
+                INSERT INTO app_logs(id,created_at,level,component,event_type,
+                    job_id,run_id,message,details_json)
+                VALUES(?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    log_id, ts, record.levelname, self.component,
+                    getattr(record, "event_type", None),
+                    getattr(self._context, "job_id", None),
+                    getattr(self._context, "run_id", None),
+                    record.getMessage()[:4000],
+                    json.dumps(details, ensure_ascii=False),
+                ),
+            )
+            con.commit()
+        except Exception:  # noqa: BLE001 - 日志旁路不能影响业务主流程
+            self.handleError(record)
+
+
 class PaperService:
     """模拟盘任务服务。一个实例对应一个运行时 SQLite 库。"""
 
@@ -140,6 +223,7 @@ class PaperService:
         self.report_dir = Path(report_dir) if report_dir else self.db_path.parent / "reports"
         self.operator = operator
         self.con = db_mod.connect(self.db_path)
+        self.log_handler = PaperAppLogHandler.install(self.db_path, component="paper")
 
     # ------------------------------------------------------------------ #
     # 基础查询
@@ -857,6 +941,8 @@ class PaperService:
         limit: int = 100,
         level: Optional[str] = None,
         job_id: Optional[str] = None,
+        component: Optional[str] = None,
+        event_type: Optional[str] = None,
     ) -> list[dict[str, Any]]:
         where, params = [], []
         if level:
@@ -865,6 +951,12 @@ class PaperService:
         if job_id:
             where.append("job_id=?")
             params.append(job_id)
+        if component:
+            where.append("component=?")
+            params.append(str(component))
+        if event_type:
+            where.append("event_type=?")
+            params.append(str(event_type))
         sql = "SELECT * FROM app_logs"
         if where:
             sql += " WHERE " + " AND ".join(where)
@@ -887,6 +979,7 @@ class PaperService:
         lookback: int = 180,
         market_db: Optional[str | Path] = None,
         persist: bool = True,
+        strategy_name: Optional[str] = None,
     ) -> dict[str, Any]:
         """读取本地只读日K并生成个股-策略适配评分；不联网、不补造行情。"""
         from .fit import score_panel
@@ -927,6 +1020,12 @@ class PaperService:
             con.close()
 
         scores = score_panel(df, snapshot_date=snapshot_date)
+        if strategy_name:
+            target_strategy = canonical_strategy_name(strategy_name)
+            scores = [
+                row for row in scores
+                if canonical_strategy_name(row.get("strategy_name")) == target_strategy
+            ]
         # list_strategies 的 name 可能是中文标题；用 canonical id 映射最新版本。
         canonical_versions: dict[str, str] = {}
         for item in self.list_strategies():
@@ -1125,6 +1224,12 @@ class PaperService:
         strategy_id = f"strat_{entry['canonical_id']}"
         strategy_title = entry["title"] if canonical in STRATEGY_CATALOG else str(
             strategy_name or entry["title"])
+        existing_strategy = self.con.execute(
+            "SELECT enabled FROM strategies WHERE id=? AND deleted_at IS NULL",
+            (strategy_id,),
+        ).fetchone()
+        if existing_strategy and not int(existing_strategy["enabled"] or 0):
+            raise ValueError(f"策略已停用，不能新建任务：{strategy_title}")
         ts = _now()
         job_id = _uid("job", f"{name}:{ts}:{uuid.uuid4().hex}")
 
@@ -1541,8 +1646,8 @@ class PaperService:
                     "INSERT INTO positions(id,job_id,wind_code,shares,"
                     "available_shares,frozen_shares,avg_cost,cost_amount,last_price,"
                     "market_value,unrealized_pnl,realized_pnl,first_entry_date,"
-                    "last_update_date,updated_at) "
-                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                    "highest_price,bars_held,last_update_date,updated_at) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
                     "ON CONFLICT(job_id,wind_code) DO UPDATE SET "
                     "shares=excluded.shares,available_shares=excluded.available_shares,"
                     "frozen_shares=excluded.frozen_shares,"
@@ -1551,6 +1656,8 @@ class PaperService:
                     "unrealized_pnl=excluded.unrealized_pnl,"
                     "realized_pnl=excluded.realized_pnl,"
                     "first_entry_date=excluded.first_entry_date,"
+                    "highest_price=excluded.highest_price,"
+                    "bars_held=excluded.bars_held,"
                     "last_update_date=excluded.last_update_date,"
                     "updated_at=excluded.updated_at",
                     (p["id"], job_id, p["wind_code"], p["shares"],
@@ -1558,6 +1665,7 @@ class PaperService:
                      p["avg_cost"], p["cost_amount"],
                      p["last_price"], p["market_value"], p["unrealized_pnl"],
                      p["realized_pnl"], p["first_entry_date"],
+                     p.get("highest_price"), int(p.get("bars_held") or 0),
                      p["last_update_date"], p["updated_at"]))
                 c["positions"] += 1
             if day.equity:
@@ -1584,7 +1692,10 @@ class PaperService:
         if bars_df is not None and not bars_df.empty:
             for row in bars_df.itertuples(index=False):
                 bars[row.wind_code] = {
-                    "open": float(row.open), "close": float(row.close),
+                    "open": float(row.open),
+                    "high": float(getattr(row, "high", row.open) or row.open),
+                    "low": float(getattr(row, "low", row.open) or row.open),
+                    "close": float(row.close),
                     "amount": float(getattr(row, "amount", 0.0) or 0.0),
                     "liquidity_status": getattr(
                         row, "liquidity_status", "wind_amount"),
@@ -1644,6 +1755,9 @@ class PaperService:
             job_id, "run_started", run_id=run_id, status="running",
             message=f"{trigger} 开始执行", metrics={"trigger": trigger, "resume": resume},
         )
+        self.log_handler.set_context(job_id=job_id, run_id=run_id)
+        logger.info("paper run started job=%s run=%s trigger=%s resume=%s",
+                    job_id, run_id, trigger, resume)
 
         try:
             # 先解析任务参数与不可变策略版本，供流式/非流式两条路径生成信号。
@@ -1749,7 +1863,8 @@ class PaperService:
                 max_positions=int(portfolio.get("max_positions", job["max_positions"])),
                 target_weight=float(portfolio.get("target_weight", job["target_weight"])),
                 lot_size=int(portfolio.get("lot_size", job["lot_size"])),
-                costs=costs, liquidity=liquidity, start=start, end=end)
+                costs=costs, liquidity=liquidity, start=start, end=end,
+                risk_config=risk)
             engine.load_state(cash, positions, pending)
             preclose_date = (
                 watermark if resume and watermark
@@ -1905,6 +2020,8 @@ class PaperService:
             self._record_job_event(
                 job_id, "run_completed", run_id=run_id, status="completed",
                 message=f"执行完成，结算至 {last_date}", metrics=metrics)
+            logger.info("paper run completed job=%s run=%s last_date=%s filled=%s",
+                        job_id, run_id, last_date, totals.get("filled", 0))
             return {
                 "run_id": run_id, "job_id": job_id, "status": "completed",
                 "engine": "daily", "last_trade_date": last_date,
@@ -1961,7 +2078,11 @@ class PaperService:
                 job_id, "run_failed", run_id=run_id, status="error",
                 message=err[:500],
                 metrics={"duration_seconds": duration, "peak_rss_mb": peak_rss})
+            logger.error("paper run failed job=%s run=%s: %s",
+                         job_id, run_id, err, exc_info=True)
             raise
+        finally:
+            self.log_handler.clear_context()
 
     def _persist_bundle(self, job_id: str, bundle, events: pd.DataFrame,
                         run_id: str, ts: str) -> dict[str, int]:

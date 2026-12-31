@@ -12,7 +12,11 @@
   },
   "notify": {
     "mode": "file",
-    "webhook_url": null
+    "webhook_url": null,
+    "alert_webhook_url": null
+  },
+  "paper_trading": {
+    "db_path": "../data_archive/runtime/paper_trading.sqlite"
   },
   "data": {
     "provider": "wind_export",

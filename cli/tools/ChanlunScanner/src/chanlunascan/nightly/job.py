@@ -20,6 +20,7 @@ import csv
 import datetime as dt
 import html
 import json
+import logging
 import resource
 import shlex
 import subprocess
@@ -85,6 +86,107 @@ def _write_json(path: Path, payload: Any) -> None:
         json.dumps(payload, ensure_ascii=False, indent=2, default=str),
         encoding="utf-8",
     )
+
+
+logger = logging.getLogger("chanlunascan.nightly")
+
+
+def _record_nightly_app_log(
+    config: dict[str, Any],
+    *,
+    level: str,
+    message: str,
+    summary: Optional[dict[str, Any]] = None,
+    error: Optional[str] = None,
+) -> None:
+    """可选把夜间运行结果/异常写入模拟盘业务库 ``app_logs``。
+
+    未配置 ``paper_trading.db_path`` 时只保留 runstate/JSON 产物，不伪造写入。
+    日志旁路失败不得影响夜间主流程。
+    """
+    db_path = ((config.get("paper_trading") or {}).get("db_path")
+               if isinstance(config, dict) else None)
+    if not db_path:
+        return
+    try:
+        from ..paper_trading.service import PaperService
+
+        details: dict[str, Any] = {
+            "run_date": (summary or {}).get("run_date"),
+            "run_id": (summary or {}).get("run_id"),
+            "status": (summary or {}).get("status"),
+            "counts": (summary or {}).get("counts"),
+            "data_quality": (summary or {}).get("data_quality"),
+            "freshness": (summary or {}).get("freshness"),
+            "files": (summary or {}).get("files"),
+        }
+        if error:
+            details["error"] = error[-4000:]
+        PaperService(db_path).add_app_log(
+            level=level,
+            component="nightly",
+            event_type="nightly_run",
+            message=message,
+            run_id=(summary or {}).get("run_id"),
+            details=details,
+        )
+    except Exception as exc:  # noqa: BLE001 - 观测旁路失败不掩盖主结果
+        logger.warning("write nightly app_log failed: %s", exc)
+
+
+def _deliver_nightly_alert(
+    config: dict[str, Any],
+    *,
+    state_dir: Path,
+    run_date: str,
+    run_id: Optional[str],
+    status: str,
+    summary: Optional[dict[str, Any]] = None,
+    error: Optional[str] = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """可选投递夜间 partial/failed 告警。
+
+    仅使用显式配置的 ``notify.alert_webhook_url``；未配置时返回 skipped，
+    不伪造外发成功。告警投递失败只记录机器可读结果，不覆盖夜间主流程。
+    """
+    notify = (config or {}).get("notify", {}) if isinstance(config, dict) else {}
+    url = str(notify.get("alert_webhook_url") or "").strip()
+    payload = {
+        "event_type": "nightly_alert",
+        "run_date": run_date,
+        "run_id": run_id,
+        "status": status,
+        "error": (error or "")[:2000],
+        "counts": (summary or {}).get("counts"),
+        "data_quality": (summary or {}).get("data_quality"),
+        "freshness": (summary or {}).get("freshness"),
+    }
+    if dry_run:
+        return {"status": "skipped", "reason": "dry_run", "payload": payload}
+    if not url:
+        return {
+            "status": "skipped",
+            "reason": "alert_webhook_url_not_configured",
+            "payload": payload,
+        }
+    try:
+        night_cfg = (config or {}).get("nightly", {}) or {}
+        delivery = WebhookDelivery(
+            url,
+            state_dir=state_dir,
+            max_attempts=int(night_cfg.get("alert_max_attempts", 2)),
+            backoff=tuple(night_cfg.get("alert_backoff", [0.5, 1.0])),
+            poster=_post_webhook,
+        )
+        return delivery.deliver(
+            payload,
+            run_date=run_date,
+            fingerprint=f"nightly-alert:{run_date}:{run_id or 'unknown'}:{status}",
+        )
+    except Exception as exc:  # noqa: BLE001 - 告警旁路失败不掩盖主结果
+        logger.warning("deliver nightly alert failed: %s", exc)
+        return {"status": "failed", "reason": f"{type(exc).__name__}: {exc}"}
 
 
 def _fingerprint(env: dict[str, Any]) -> str:
@@ -759,6 +861,19 @@ def run_nightly(
             )
         except Exception:  # noqa: BLE001
             pass
+        if run_status == "partial":
+            alert_delivery = _deliver_nightly_alert(
+                config,
+                state_dir=state_file.parent,
+                run_date=run_date,
+                run_id=summary.get("run_id"),
+                status=run_status,
+                summary=summary,
+                dry_run=bool(dry_run),
+            )
+            summary["alert"] = alert_delivery
+            if isinstance(summary.get("notify"), dict):
+                summary["notify"]["alert"] = alert_delivery
         run_store.finish(
             run_status,
             counts=counts,
@@ -768,6 +883,16 @@ def run_nightly(
             freshness=summary.get("freshness"),
             notify=summary.get("notify"),
             elapsed_seconds=summary["elapsed_seconds"],
+        )
+        logger.info("nightly run finished status=%s date=%s counts=%s",
+                    run_status, run_date, counts)
+        _record_nightly_app_log(
+            config,
+            level="WARNING" if run_status == "partial" else "INFO",
+            message=(f"夜间任务{run_status}："
+                     f"{counts.get('errors', 0)} 个错误，"
+                     f"数据质量={summary.get('data_quality', {}).get('status')}"),
+            summary=summary,
         )
         return summary
 
@@ -792,6 +917,19 @@ def run_nightly(
             summary["files"]["error_json"] = str(error_path)
         except Exception:  # noqa: BLE001
             pass
+        alert_delivery = _deliver_nightly_alert(
+            config,
+            state_dir=state_file.parent,
+            run_date=run_date,
+            run_id=summary.get("run_id"),
+            status="failed",
+            summary=summary,
+            error=error_summary,
+            dry_run=bool(dry_run),
+        )
+        summary["alert"] = alert_delivery
+        if isinstance(summary.get("notify"), dict):
+            summary["notify"]["alert"] = alert_delivery
         try:
             run_store.fail(
                 error_summary,
@@ -804,6 +942,15 @@ def run_nightly(
             )
         except Exception:  # noqa: BLE001
             pass
+        logger.error("nightly run failed date=%s run=%s: %s",
+                     run_date, summary.get("run_id"), exc, exc_info=True)
+        _record_nightly_app_log(
+            config,
+            level="ERROR",
+            message=f"夜间任务失败：{summary.get('error') or exc}",
+            summary=summary,
+            error=error_summary,
+        )
         return summary
 
     finally:

@@ -91,6 +91,8 @@ def dispatch_paper(handler: Any, method: str, route: str,
                     limit=int(query.get("limit", ["100"])[0]),
                     level=query.get("level", [None])[0],
                     job_id=query.get("job_id", [None])[0],
+                    component=query.get("component", [None])[0],
+                    event_type=query.get("event_type", [None])[0],
                 ))
             if route == "/api/paper/audit":
                 return _ok(handler, svc.list_audit(
@@ -143,13 +145,17 @@ def dispatch_paper(handler: Any, method: str, route: str,
                 return _create(handler, svc, body)
             if route == "/api/paper/strategy-fit/score":
                 config = getattr(handler, "handler_config", {}) or {}
+                raw_codes = body.get("codes") or body.get("universe") or []
+                if isinstance(raw_codes, str):
+                    raw_codes = [c.strip() for c in raw_codes.split(",") if c.strip()]
                 result = svc.score_stock_fit(
-                    codes=body.get("codes") or body.get("universe"),
+                    codes=raw_codes,
                     snapshot_date=body.get("snapshot_date") or body.get("date"),
                     limit_codes=int(body.get("limit_codes") or 100),
                     lookback=int(body.get("lookback") or 180),
                     market_db=_market_db(config),
                     persist=bool(body.get("persist", True)),
+                    strategy_name=body.get("strategy") or body.get("strategy_name"),
                 )
                 return _ok(handler, result)
             if len(parts) >= 4 and parts[2] == "strategies":

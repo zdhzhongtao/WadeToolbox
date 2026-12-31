@@ -40,7 +40,8 @@ D3 = "2026-01-07"
 
 def _engine(cash: float = 1_000_000.0, *, st_codes=None,
             min_amount: float = 20_000_000.0,
-            require_liquidity: bool = True) -> DailyPaperEngine:
+            require_liquidity: bool = True,
+            risk_config: dict | None = None) -> DailyPaperEngine:
     return DailyPaperEngine(
         "state_machine_job",
         initial_cash=cash,
@@ -59,14 +60,19 @@ def _engine(cash: float = 1_000_000.0, *, st_codes=None,
             "min_amount": min_amount,
         },
         st_codes=st_codes,
+        risk_config=risk_config,
     )
 
 
 def _bar(open_: float, close: float | None = None,
-         amount: float = 1e9) -> dict:
+         amount: float = 1e9, *, high: float | None = None,
+         low: float | None = None) -> dict:
+    close = close if close is not None else open_
     return {
         "open": open_,
-        "close": close if close is not None else open_,
+        "high": high if high is not None else max(open_, close),
+        "low": low if low is not None else min(open_, close),
+        "close": close,
         "amount": amount,
         "liquidity_status": "wind_amount",
     }
@@ -99,7 +105,8 @@ def _events(rows: list[dict]) -> pd.DataFrame:
 
 def _load_position(engine: DailyPaperEngine, *, shares: int,
                    available: int, frozen: int,
-                   avg_cost: float = 10.0) -> None:
+                   avg_cost: float = 10.0, highest_price: float | None = None,
+                   bars_held: int = 0) -> None:
     engine.load_state(
         engine.cash,
         [{
@@ -110,6 +117,8 @@ def _load_position(engine: DailyPaperEngine, *, shares: int,
             "avg_cost": avg_cost,
             "cost_amount": shares * avg_cost,
             "last_price": avg_cost,
+            "highest_price": highest_price if highest_price is not None else avg_cost,
+            "bars_held": bars_held,
         }],
         [],
     )
@@ -512,3 +521,84 @@ def test_resume_after_completion_is_noop_and_idempotent(service_env):
     assert again["status"] == "completed"
     after = counts()
     assert after == before
+
+
+def test_stop_loss_fills_at_gap_open_and_records_reason():
+    engine = _engine(risk_config={"stop_loss": 0.05})
+    engine._prev_close[CODE] = 10.0
+    _load_position(engine, shares=1000, available=1000, frozen=0)
+    # 开盘已低于 9.5 止损价，按开盘价近似成交，不假设能卖在 9.5。
+    res = engine.step(D2, {CODE: _bar(9.40, 9.50, low=9.35)},
+                      _events([]), None)
+    assert len(res.fills) == 1
+    assert res.fills[0]["shares"] == 1000
+    assert res.fills[0]["fill_price"] < 9.40
+    assert res.orders[0]["reject_reason"] == "risk_stop_loss"
+    assert engine.positions[CODE].shares == 0
+    assert engine.positions[CODE].available == 0
+
+
+def test_trailing_stop_uses_high_water_mark():
+    engine = _engine(risk_config={"trailing_pct": 0.10})
+    engine._prev_close[CODE] = 10.5
+    _load_position(
+        engine, shares=1000, available=1000, frozen=0,
+        avg_cost=10.0, highest_price=11.0, bars_held=1)
+    # 最高水位 11.0，移动止盈线 9.9；盘中触及后按阈值近似成交。
+    res = engine.step(D2, {CODE: _bar(10.00, 9.85, high=10.10, low=9.80)},
+                      _events([]), None)
+    assert len(res.fills) == 1
+    assert res.orders[0]["reject_reason"] == "risk_trailing_stop"
+    assert abs(res.fills[0]["fill_price"] - 9.9 * (1 - 0.0005)) < 0.01
+
+
+def test_take_profit_fills_at_target():
+    engine = _engine(risk_config={"take_profit": 0.08})
+    engine._prev_close[CODE] = 10.6
+    _load_position(engine, shares=1000, available=1000, frozen=0)
+    res = engine.step(D2, {CODE: _bar(10.70, 10.90, high=10.95, low=10.65)},
+                      _events([]), None)
+    assert len(res.fills) == 1
+    assert res.orders[0]["reject_reason"] == "risk_take_profit"
+    assert abs(res.fills[0]["fill_price"] - 10.8 * (1 - 0.0005)) < 0.01
+
+
+def test_max_hold_bars_exits_at_open():
+    engine = _engine(risk_config={"max_hold_bars": 2})
+    engine._prev_close[CODE] = 10.0
+    _load_position(engine, shares=1000, available=1000, frozen=0, bars_held=1)
+    res = engine.step(D2, {CODE: _bar(10.10, 10.20)},
+                      _events([]), None)
+    assert len(res.fills) == 1
+    assert res.orders[0]["reject_reason"] == "risk_max_hold"
+    assert engine.positions[CODE].bars_held == 2
+
+
+def test_risk_exit_blocked_at_limit_down_waits_and_keeps_freeze():
+    engine = _engine(risk_config={"stop_loss": 0.05})
+    engine._prev_close[CODE] = 10.0
+    _load_position(engine, shares=1000, available=1000, frozen=0)
+    res = engine.step(D2, {CODE: _bar(9.00, 9.00, low=9.00)},
+                      _events([]), None)
+    assert res.fills == []
+    assert len(res.orders) == 1
+    assert res.orders[0]["status"] == "pending"
+    assert "limit_down" in (res.orders[0]["reject_reason"] or "")
+    assert "limit_down" in (res.orders[0]["wait_reason"] or "")
+    pos = engine.positions[CODE]
+    assert pos.shares == 1000
+    assert pos.frozen == 1000
+    assert pos.available == 0
+    assert len(engine.pending) == 1
+
+
+def test_risk_exit_blocked_by_liquidity_waits():
+    engine = _engine(risk_config={"stop_loss": 0.05}, min_amount=20_000_000)
+    engine._prev_close[CODE] = 10.0
+    _load_position(engine, shares=1000, available=1000, frozen=0)
+    res = engine.step(D2, {CODE: _bar(9.40, 9.40, amount=1_000_000)},
+                      _events([]), None)
+    assert res.fills == []
+    assert res.orders[0]["status"] == "pending"
+    assert "illiquid" in (res.orders[0]["reject_reason"] or "")
+    assert "illiquid" in (res.orders[0]["wait_reason"] or "")

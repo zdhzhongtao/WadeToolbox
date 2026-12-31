@@ -1,0 +1,74 @@
+{
+  "data": {
+    "sqlite_path": "/home/user/Doubao/chats/38457040031163906/work/data-archive/db/market_archive.sqlite",
+    "panel_dir": "/home/user/Doubao/chats/38457040031163906/artifacts/strategy-backtest-20261231/data",
+    "panel_wind": "panel_wind_consistent.pkl",
+    "panel_sina": "panel_sina_raw.pkl",
+    "adjustment_type": "0",
+    "include_sina": false,
+    "start_date": "2022-06-08",
+    "end_date": "2026-12-30",
+    "train_end": "2024-12-31",
+    "oos_start": "2025-01-01",
+    "oos_end": "2026-12-30",
+    "smoke_codes": 150,
+    "smoke_start_date": "2024-01-01"
+  },
+  "costs": {
+    "base": {"buy_commission": 0.00025, "sell_commission": 0.00025, "stamp_sell": 0.0005, "slippage": 0.0005, "min_commission": 5.0},
+    "low":  {"buy_commission": 0.0001,  "sell_commission": 0.0001,  "stamp_sell": 0.0005, "slippage": 0.0002, "min_commission": 5.0},
+    "zero": {"buy_commission": 0.0,     "sell_commission": 0.0,     "stamp_sell": 0.0,    "slippage": 0.0,    "min_commission": 0.0}
+  },
+  "portfolio": {
+    "initial_cash": 10000000,
+    "max_positions": 20,
+    "target_weight": 0.05,
+    "lot_size": 100,
+    "entry_valid_days": 5,
+    "exit_max_wait_days": 15
+  },
+  "liquidity": {
+    "amount_window": 20,
+    "min_amount": 20000000,
+    "max_turnover": 30.0,
+    "use_volume_proxy": true,
+    "require_liquidity": true
+  },
+  "limits": {"main": 0.098, "gem": 0.198, "star": 0.198, "bj": 0.298, "st": 0.049, "tolerance": 0.001},
+  "strategies": {
+    "ema": {
+      "variants": [
+        {"name": "ema12_26", "params": {"fast": 12, "slow": 26, "use_sma": false}},
+        {"name": "sma20_60", "params": {"fast": 20, "slow": 60, "use_sma": true}}
+      ]
+    },
+    "macd": {"variants": [{"name": "macd12_26_9", "params": {"fast": 12, "slow": 26, "signal": 9}}]},
+    "donchian": {"variants": [{"name": "donchian20_10", "params": {"entry_window": 20, "exit_window": 10}}]},
+    "rsi": {"variants": [{"name": "rsi14_revert", "params": {"period": 14, "oversold": 30, "recover": 30, "exit_rsi": 50}}]},
+    "pullback": {"variants": [{"name": "pullback_ma60_20", "params": {"ma_period": 60, "pull_ma": 20, "vol_window": 20, "vol_ratio": 0.7, "touch_band": 0.02}}]}
+  },
+  "chanlun": {
+    "enabled": true,
+    "engine_params": {"stroke_min_merged_bars": 4, "divergence_lookback": 2, "pivot_min_strokes": 3, "segment_enabled": true},
+    "causal_confirm": true,
+    "confirm_window": 120,
+    "reuse_raw": true,
+    "event_horizons": [1, 5, 10, 20, 60],
+    "run_grid": true,
+    "grid_codes": 300,
+    "grid": {
+      "stroke_min_merged_bars": [3, 4, 5],
+      "divergence_lookback": [1, 2, 3],
+      "pivot_min_strokes": [3, 4]
+    },
+    "risk": {"stop_loss": 0.10, "take_profit": null, "trailing_pct": 0.15, "max_hold_bars": 60},
+    "trend_break_ma": 20
+  },
+  "output": {
+    "artifacts_root": "/home/user/Doubao/chats/38457040031163906/artifacts/strategy-backtest-20261231",
+    "results": "results",
+    "charts": "charts",
+    "logs": "logs",
+    "scripts": "scripts"
+  }
+}

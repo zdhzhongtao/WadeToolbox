@@ -1,0 +1,6 @@
+pandas==2.2.3
+numpy==1.26.4
+matplotlib==3.11.0
+scipy>=1.11
+# 仅标准库 sqlite3 读取源库（只读 URI 模式）；不需要 pyarrow/plotly。
+# 缠论引擎仅依赖 Python 标准库，随工程复用，无需额外安装。

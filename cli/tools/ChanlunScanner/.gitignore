@@ -16,3 +16,30 @@ data_archive/*.sqlite
 data_archive/*.sqlite-*
 data_archive/*.tar.gz
 data_archive/*.zip
+
+# ===== 严格策略实验工程（strategy_lab）运行产物 =====
+# 仅导入源码、小型示例配置、schema 与文档；回测结果/图表/日志/缓存/大数据不入库。
+# 规则限定在 strategy_lab 目录，不影响已跟踪的 docs/universe/*.csv、
+# data_archive/list/*.csv 等现有清单文件。
+src/chanlunascan/strategy_lab/**/results/
+src/chanlunascan/strategy_lab/**/charts/
+src/chanlunascan/strategy_lab/**/logs/
+src/chanlunascan/strategy_lab/**/runs/
+src/chanlunascan/strategy_lab/**/output/
+src/chanlunascan/strategy_lab/**/*.sqlite
+src/chanlunascan/strategy_lab/**/*.sqlite-*
+src/chanlunascan/strategy_lab/**/*.pkl
+src/chanlunascan/strategy_lab/**/*.parquet
+src/chanlunascan/strategy_lab/**/*.csv.gz
+src/chanlunascan/strategy_lab/**/*.png
+src/chanlunascan/strategy_lab/**/*.jpg
+src/chanlunascan/strategy_lab/**/*.jpeg
+src/chanlunascan/strategy_lab/**/*.zip
+src/chanlunascan/strategy_lab/**/*.tar
+src/chanlunascan/strategy_lab/**/*.tar.gz
+# 大体积 CSV 结果/面板（小示例配置为 JSON，不受影响）；需要的清单类 CSV
+# 已在 docs/universe 与 data_archive/list 单独跟踪，不在此目录。
+src/chanlunascan/strategy_lab/**/*.csv
+# 本地绝对路径配置默认不覆盖示例：保留仓库内 config.json 作为模板，
+# 个人覆盖文件命名为 config.local.json。
+src/chanlunascan/strategy_lab/config.local.json

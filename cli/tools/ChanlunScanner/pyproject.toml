@@ -16,3 +16,8 @@ chanlunascan = "chanlunascan.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+# 主测试命令收集仓库级 tests/；迁入的历史工程测试位于 src/ 下，
+# 其中部分用例依赖真实行情库，默认不自动收集（可显式指定路径运行）。
+testpaths = ["tests"]

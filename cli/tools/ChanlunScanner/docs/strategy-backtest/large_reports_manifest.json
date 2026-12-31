@@ -1,0 +1,149 @@
+{
+  "source_root": "/home/user/Doubao/chats/38457040031163906/artifacts/strategy-backtest-20261231",
+  "note": "策略回测运行产物（面板 pickle/压缩CSV、拒单/成交明细、图表），不进入 Git；以下为 >20MB 文件的完整 sha256。复现方式见 DATA_AND_REPRODUCTION.md。",
+  "threshold_bytes": 20971520,
+  "file_count": 28,
+  "total_bytes": 2966890880,
+  "files": [
+    {
+      "bytes": 83651949,
+      "sha256": "8b2a455f4cdfa9f64c90e0ac172f67a263c685a0329a4a4f73f8a31f35a4e3f0",
+      "rel": "data/benchmark/daily_returns_wind_adj.csv.gz"
+    },
+    {
+      "bytes": 232180991,
+      "sha256": "13032a04e5fcc0affbbe7fc4badc9e7db8ca80b0f2ad2f3fb68c5bd375e6f546",
+      "rel": "data/panel_all_date_source.csv.gz"
+    },
+    {
+      "bytes": 94264972,
+      "sha256": "5d45e58084c5be46c097d687f8c73edfa0a9a48f5fd5ee839f855ebdfd4be881",
+      "rel": "data/panel_sina_raw.pkl"
+    },
+    {
+      "bytes": 196119658,
+      "sha256": "a7bc2955b34a7f589bf38f9303e5a4fb99f417b0f5daa53f841628df7e808e2e",
+      "rel": "data/panel_wind_consistent.csv.gz"
+    },
+    {
+      "bytes": 606110742,
+      "sha256": "448afbe119696cbaa3dba74f2086454de4553051130dbd9a342187fdd2d5eb4c",
+      "rel": "data/panel_wind_consistent.pkl"
+    },
+    {
+      "bytes": 46794423,
+      "sha256": "daade3f014886577428c2bd9fc463e5d880c53e11d85950ebbd8c1f977de8f10",
+      "rel": "results/chanlun_events.csv"
+    },
+    {
+      "bytes": 48495037,
+      "sha256": "6f7d26f8476dbd7743c7af546e0a84e1766e8eefdad82b5e8a26ce5c23ccc081",
+      "rel": "runs/chanlun/results/chanlun_events.csv"
+    },
+    {
+      "bytes": 27993711,
+      "sha256": "95115b3da56615807c60c201b1debf6b3060d5541014cb5c5dfa5e2a3d63de59",
+      "rel": "runs/chanlun/results/rejects_detail/full_base.csv"
+    },
+    {
+      "bytes": 27685709,
+      "sha256": "3e20d8bf135506c2a6fa5518a036d3a73d468c1a233c8fa1e1d1e8722aa3f2f8",
+      "rel": "runs/chanlun/results/rejects_detail/full_low.csv"
+    },
+    {
+      "bytes": 27991145,
+      "sha256": "37fc32a2b9a4759076f6976a05ab9fc982f975accce6b6e3cc99036f72c4b341",
+      "rel": "runs/chanlun/results/rejects_detail/full_zero.csv"
+    },
+    {
+      "bytes": 370542157,
+      "sha256": "56c3d4f3eb991c3a1482b7ad59d5ec0c597acd3653e3757aa69b9bf8485542f1",
+      "rel": "runs/donchian/results/order_rejects.csv"
+    },
+    {
+      "bytes": 358447895,
+      "sha256": "5d06ed29093febee33c098b8227ba54d660b84a6180a48f9635f3e84c620c07f",
+      "rel": "runs/ema/results/order_rejects.csv"
+    },
+    {
+      "bytes": 84353878,
+      "sha256": "df81832f5a584853ec62cd6f740201a2d3a0e821f6695954c3cd10a2155a7b86",
+      "rel": "runs/macd_full/results/rejects_detail/full_base.csv"
+    },
+    {
+      "bytes": 83455314,
+      "sha256": "a1413d3fa5a4a6a8232c9fea34602cd3e7d6c75d4f3224b9ee1dffa62ab31e11",
+      "rel": "runs/macd_full/results/rejects_detail/full_low.csv"
+    },
+    {
+      "bytes": 84768948,
+      "sha256": "21f4dbe2b6b09e01c445eeca4ea518fc528b424a16b2fee36fe2ca6eb39e5533",
+      "rel": "runs/macd_full/results/rejects_detail/full_zero.csv"
+    },
+    {
+      "bytes": 40005353,
+      "sha256": "dc9582fc420e177fca24b8de721e198f51191aefd40cea9961f61fb304f28117",
+      "rel": "runs/macd_oos/results/rejects_detail/oos_base.csv"
+    },
+    {
+      "bytes": 39466948,
+      "sha256": "4bd8e4b9a99c548c6a4f4cbd714d67464917ccada0f67409b984b5f80efb04d1",
+      "rel": "runs/macd_oos/results/rejects_detail/oos_low.csv"
+    },
+    {
+      "bytes": 39998988,
+      "sha256": "3958971c0608f08e7c8d9c3da13e986f00679fc7f92dabacc7c0d9b85d49430d",
+      "rel": "runs/macd_oos/results/rejects_detail/oos_zero.csv"
+    },
+    {
+      "bytes": 44371033,
+      "sha256": "77aea24734fc1e579876d6f6e020daa5d246e279bb1dee75b7d8114a2ae739f9",
+      "rel": "runs/macd_train/results/rejects_detail/train_base.csv"
+    },
+    {
+      "bytes": 43606552,
+      "sha256": "3718f0f3b9a365b0a3386222c5115f0b584902cbeb66804a8e9e92c1964f4a08",
+      "rel": "runs/macd_train/results/rejects_detail/train_low.csv"
+    },
+    {
+      "bytes": 44499944,
+      "sha256": "3fa2af13de52b77f6f965fb45ab1f110b8792fe73a62f0aa5ecc15828bbbd78c",
+      "rel": "runs/macd_train/results/rejects_detail/train_zero.csv"
+    },
+    {
+      "bytes": 27401811,
+      "sha256": "6fa75cb64479754b00eebdcf94efa8c5b0ef52c284501fa24b3c6bec0cb77feb",
+      "rel": "runs/pullback_oos/results/rejects_detail/oos_base.csv"
+    },
+    {
+      "bytes": 27122023,
+      "sha256": "2bf71bcc57c7a0a4b2d8056ac273e84ea7ecb3d51052ee10631038d02d527278",
+      "rel": "runs/pullback_oos/results/rejects_detail/oos_low.csv"
+    },
+    {
+      "bytes": 27372281,
+      "sha256": "2a14b9844e1ea2ddfdf2ce22fd81615347803be02d32b4f75e568a85945a83af",
+      "rel": "runs/pullback_oos/results/rejects_detail/oos_zero.csv"
+    },
+    {
+      "bytes": 32529059,
+      "sha256": "291a0dd098b9d3a11edd6d66509c23306ef27e5775cb846d42a25a3cb72ede44",
+      "rel": "runs/pullback_train/results/rejects_detail/train_base.csv"
+    },
+    {
+      "bytes": 32209634,
+      "sha256": "109662621da967de3eda5d478999fe30022434ee916a8ab9d06ae8b7e002d8ea",
+      "rel": "runs/pullback_train/results/rejects_detail/train_low.csv"
+    },
+    {
+      "bytes": 32529365,
+      "sha256": "14d28587545633e9cffbacc4c933414e15516386fec05a3e33a1c89e2ba325f0",
+      "rel": "runs/pullback_train/results/rejects_detail/train_zero.csv"
+    },
+    {
+      "bytes": 162921360,
+      "sha256": "1b83365eda998e05fee6e0600a7af028014fee8993399dd5c4d7699f38148743",
+      "rel": "runs/rsi/results/order_rejects.csv"
+    }
+  ]
+}

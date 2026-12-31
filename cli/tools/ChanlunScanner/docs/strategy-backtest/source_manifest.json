@@ -1,0 +1,799 @@
+{
+  "generated_at": "2026-12-31T05:49:08.127159+00:00",
+  "repo_root": "/home/user/.doubao/agent_mode/workspace/upstream-clone",
+  "project_root": "/home/user/.doubao/agent_mode/workspace/upstream-clone/cli/tools/ChanlunScanner",
+  "branch": "feature/chanlun-scanner",
+  "head_commit": "514eaa6f87d4301f0231d75e5391a803841a166d",
+  "baseline_commit": "514eaa6f87d4301f0231d75e5391a803841a166d",
+  "source_roots": {
+    "backtest": "/home/user/Doubao/chats/38457040031163906/work/backtest",
+    "data-archive": "/home/user/Doubao/chats/38457040031163906/work/data-archive",
+    "artifacts-architecture": "/home/user/Doubao/chats/38457040031163906/artifacts/strategy-backtest-20261231/architecture",
+    "artifacts-scripts": "/home/user/Doubao/chats/38457040031163906/artifacts/strategy-backtest-20261231/scripts"
+  },
+  "summary": {
+    "imported_or_new_target_files": 41,
+    "generated_manifest_outputs": 2,
+    "modified_tracked_files": 2,
+    "excluded_aggregate_groups": 20,
+    "excluded_notable_files": 8,
+    "by_status": {
+      "imported": 33,
+      "authored": 8,
+      "modified-tracked": 2
+    }
+  },
+  "imported": [
+    {
+      "target_path": "cli/tools/ChanlunScanner/data_archive/scripts/validate_wind_fill.py",
+      "target_rel": "data_archive/scripts/validate_wind_fill.py",
+      "bytes": 11448,
+      "target_sha256": "a24d5467b765813c38659fd00a1aabedb3ac7fb7d3578467be300ca79f515848",
+      "type": "py",
+      "status": "imported",
+      "source_root": "data-archive",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/data-archive/scripts/validate_wind_fill.py",
+      "source_sha256": "a24d5467b765813c38659fd00a1aabedb3ac7fb7d3578467be300ca79f515848",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/data_archive/scripts/wind_fetch_helper.py",
+      "target_rel": "data_archive/scripts/wind_fetch_helper.py",
+      "bytes": 9813,
+      "target_sha256": "abb0f1f66cb223ddfda9bebf58a392852f2f3630a11df5423f2c3472e3d396a6",
+      "type": "py",
+      "status": "imported",
+      "source_root": "data-archive",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/data-archive/scripts/wind_fetch_helper.py",
+      "source_sha256": "abb0f1f66cb223ddfda9bebf58a392852f2f3630a11df5423f2c3472e3d396a6",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/docs/strategy-backtest/DATA_AND_REPRODUCTION.md",
+      "target_rel": "docs/strategy-backtest/DATA_AND_REPRODUCTION.md",
+      "bytes": 8228,
+      "target_sha256": "58ec8f024f75589788a231453cfad49a7df81381476bf58a93467b5cfd283ab6",
+      "type": "md",
+      "status": "authored",
+      "source_root": null,
+      "source_path": null,
+      "source_sha256": null,
+      "source_match": null,
+      "note": "数据获取、只读库/备份、数据量口径、Wind 额度、新浪代理口径与复现步骤。"
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/docs/strategy-backtest/architecture/README.md",
+      "target_rel": "docs/strategy-backtest/architecture/README.md",
+      "bytes": 2064,
+      "target_sha256": "d433a0ecb6d6ed2bfb8a6d47a74882e29f5d205013556cc96b89f0718da2c57e",
+      "type": "md",
+      "status": "imported",
+      "source_root": "artifacts-architecture",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/artifacts/strategy-backtest-20261231/architecture/README.md",
+      "source_sha256": "d433a0ecb6d6ed2bfb8a6d47a74882e29f5d205013556cc96b89f0718da2c57e",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/docs/strategy-backtest/architecture/api_and_frontend_plan.md",
+      "target_rel": "docs/strategy-backtest/architecture/api_and_frontend_plan.md",
+      "bytes": 16890,
+      "target_sha256": "069261941b84a01639a4270ad289cb254c2b082f4a8c3722aa2a54fb4039b614",
+      "type": "md",
+      "status": "imported",
+      "source_root": "artifacts-architecture",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/artifacts/strategy-backtest-20261231/architecture/api_and_frontend_plan.md",
+      "source_sha256": "069261941b84a01639a4270ad289cb254c2b082f4a8c3722aa2a54fb4039b614",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/docs/strategy-backtest/architecture/architecture_diagram.mmd",
+      "target_rel": "docs/strategy-backtest/architecture/architecture_diagram.mmd",
+      "bytes": 2911,
+      "target_sha256": "44df7fd273f20f867351ba21beddfd670fda23c26e7a64517109598effb8882e",
+      "type": "mmd",
+      "status": "imported",
+      "source_root": "artifacts-architecture",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/artifacts/strategy-backtest-20261231/architecture/architecture_diagram.mmd",
+      "source_sha256": "44df7fd273f20f867351ba21beddfd670fda23c26e7a64517109598effb8882e",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/docs/strategy-backtest/architecture/current_capability_audit.md",
+      "target_rel": "docs/strategy-backtest/architecture/current_capability_audit.md",
+      "bytes": 22249,
+      "target_sha256": "41774297b95838edae60615d1bb765ef55737d16ded3231d6844f73eeb555b15",
+      "type": "md",
+      "status": "imported",
+      "source_root": "artifacts-architecture",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/artifacts/strategy-backtest-20261231/architecture/current_capability_audit.md",
+      "source_sha256": "41774297b95838edae60615d1bb765ef55737d16ded3231d6844f73eeb555b15",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/docs/strategy-backtest/architecture/implementation_roadmap.md",
+      "target_rel": "docs/strategy-backtest/architecture/implementation_roadmap.md",
+      "bytes": 12709,
+      "target_sha256": "a264b29af3da9f511a3ebba699ce857a571f5e1757fbf62e175ff3b8e09e75d3",
+      "type": "md",
+      "status": "imported",
+      "source_root": "artifacts-architecture",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/artifacts/strategy-backtest-20261231/architecture/implementation_roadmap.md",
+      "source_sha256": "a264b29af3da9f511a3ebba699ce857a571f5e1757fbf62e175ff3b8e09e75d3",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/docs/strategy-backtest/architecture/target_architecture.md",
+      "target_rel": "docs/strategy-backtest/architecture/target_architecture.md",
+      "bytes": 18339,
+      "target_sha256": "55ecf3a19a3a860c18f1e99b296f5c37c78cef16a98e1bc768bb14fd729ad306",
+      "type": "md",
+      "status": "imported",
+      "source_root": "artifacts-architecture",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/artifacts/strategy-backtest-20261231/architecture/target_architecture.md",
+      "source_sha256": "55ecf3a19a3a860c18f1e99b296f5c37c78cef16a98e1bc768bb14fd729ad306",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/docs/strategy-backtest/generate_manifest.py",
+      "target_rel": "docs/strategy-backtest/generate_manifest.py",
+      "bytes": 21550,
+      "target_sha256": "bcf0ddda9023ea39e3bb326d3790107a0fbd9c93b32f5947c03845f84b06708b",
+      "type": "py",
+      "status": "authored",
+      "source_root": null,
+      "source_path": null,
+      "source_sha256": null,
+      "source_match": null,
+      "note": "一次性导入清单/复现统计生成器（只读扫描，可重复运行）。"
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/docs/strategy-backtest/large_reports_manifest.json",
+      "target_rel": "docs/strategy-backtest/large_reports_manifest.json",
+      "bytes": 5534,
+      "target_sha256": "4054afda917507f5ebda387cdc32a4a41afd00531723c29c3c30b86b029ded0a",
+      "type": "json",
+      "status": "authored",
+      "source_root": null,
+      "source_path": null,
+      "source_sha256": null,
+      "source_match": null,
+      "note": "artifacts 大报表（>20MB）路径/大小/SHA256 清单（由只读扫描生成）。"
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/schema/migrations/paper_trading_schema.sql",
+      "target_rel": "schema/migrations/paper_trading_schema.sql",
+      "bytes": 22192,
+      "target_sha256": "ac691f3f2447ec84b22b75b7e73b3e35329dd515f23b39d4074fd7113ee0534f",
+      "type": "sql",
+      "status": "imported",
+      "source_root": "artifacts-architecture",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/artifacts/strategy-backtest-20261231/architecture/paper_trading_schema.sql",
+      "source_sha256": "ac691f3f2447ec84b22b75b7e73b3e35329dd515f23b39d4074fd7113ee0534f",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/schema/validate_paper_schema.py",
+      "target_rel": "schema/validate_paper_schema.py",
+      "bytes": 9847,
+      "target_sha256": "9befc66626e1952d6ee75f85017fd8ef03dfb2cbd06742f6177120d4b1c50d84",
+      "type": "py",
+      "status": "imported",
+      "source_root": "artifacts-architecture",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/artifacts/strategy-backtest-20261231/architecture/scripts/validate_paper_schema.py",
+      "source_sha256": "2916287f9500951f7153f0022f401cda0a2d102b3ebf4215ab42552e6fdb86c8",
+      "source_match": "adapted",
+      "note": "修正默认 schema 路径为 schema/migrations/paper_trading_schema.sql。"
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/src/bt/__init__.py",
+      "target_rel": "src/bt/__init__.py",
+      "bytes": 792,
+      "target_sha256": "233eebadd1ab9f316f817e93b5f3df62a600dfb05bdca61fddee06f9443e66ad",
+      "type": "py",
+      "status": "authored",
+      "source_root": null,
+      "source_path": null,
+      "source_sha256": null,
+      "source_match": null,
+      "note": "兼容 shim：以 __path__ 指向 strategy_lab/bt，使旧 `bt.*` 导入可用。"
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/src/chanlunascan/strategy_lab/README.md",
+      "target_rel": "src/chanlunascan/strategy_lab/README.md",
+      "bytes": 5704,
+      "target_sha256": "0e0e803d5277e991cd1e5096dba60e670b6390646ae2d41d20cbc4301c4d7267",
+      "type": "md",
+      "status": "imported",
+      "source_root": "backtest",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/backtest/README.md",
+      "source_sha256": "0e0e803d5277e991cd1e5096dba60e670b6390646ae2d41d20cbc4301c4d7267",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/src/chanlunascan/strategy_lab/__init__.py",
+      "target_rel": "src/chanlunascan/strategy_lab/__init__.py",
+      "bytes": 1484,
+      "target_sha256": "6a572a1e816bb6172afac30439f08062b5bd9214ae4c3a409a9d63c5b2fe87a3",
+      "type": "py",
+      "status": "authored",
+      "source_root": null,
+      "source_path": null,
+      "source_sha256": null,
+      "source_match": null,
+      "note": "策略实验包公共出口（适配层 API）。"
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/src/chanlunascan/strategy_lab/adapter.py",
+      "target_rel": "src/chanlunascan/strategy_lab/adapter.py",
+      "bytes": 27523,
+      "target_sha256": "a927ff3c3d9cc9e8df046dd3cf755b084ea0a2afba8d249579feaaf6a1607834",
+      "type": "py",
+      "status": "authored",
+      "source_root": null,
+      "source_path": null,
+      "source_sha256": null,
+      "source_match": null,
+      "note": "统一回测/模拟盘复用适配层（BacktestRequest/Result、PaperRecordBundle、Checkpoint、DailyEngine 占位）。"
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/src/chanlunascan/strategy_lab/bt/__init__.py",
+      "target_rel": "src/chanlunascan/strategy_lab/bt/__init__.py",
+      "bytes": 196,
+      "target_sha256": "319debb2ba6938c93d6b50898320528c634d40ea85493730f54f90dbc6a0f96e",
+      "type": "py",
+      "status": "imported",
+      "source_root": "backtest",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/backtest/bt/__init__.py",
+      "source_sha256": "319debb2ba6938c93d6b50898320528c634d40ea85493730f54f90dbc6a0f96e",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/src/chanlunascan/strategy_lab/bt/chanlun.py",
+      "target_rel": "src/chanlunascan/strategy_lab/bt/chanlun.py",
+      "bytes": 21766,
+      "target_sha256": "533ff9204b0d489719186e51ffbe812cf3da5afa91fa3abe21df6dd8df648cc8",
+      "type": "py",
+      "status": "imported",
+      "source_root": "backtest",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/backtest/bt/chanlun.py",
+      "source_sha256": "f9913a9603a33d58edac958fbe7f50800e8cf59b1714c8efe515bf7f1be27bc0",
+      "source_match": "adapted",
+      "note": "导入时改造引擎路径解析（环境变量→目标相对路径→旧开发机路径→已安装包），并把 import 期立即 load_engine() 改为懒加载与明确报错。"
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/src/chanlunascan/strategy_lab/bt/config.py",
+      "target_rel": "src/chanlunascan/strategy_lab/bt/config.py",
+      "bytes": 4561,
+      "target_sha256": "0a8b3b7ccf5efd40e9e067ea4f4ebaeee9e574336001034a5b237d46a42ea69e",
+      "type": "py",
+      "status": "imported",
+      "source_root": "backtest",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/backtest/bt/config.py",
+      "source_sha256": "0a8b3b7ccf5efd40e9e067ea4f4ebaeee9e574336001034a5b237d46a42ea69e",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/src/chanlunascan/strategy_lab/bt/data.py",
+      "target_rel": "src/chanlunascan/strategy_lab/bt/data.py",
+      "bytes": 13225,
+      "target_sha256": "8c62264463d32ad7d755a183a04682af47a2e643ce770d5cfb5bf928f3aa316e",
+      "type": "py",
+      "status": "imported",
+      "source_root": "backtest",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/backtest/bt/data.py",
+      "source_sha256": "8c62264463d32ad7d755a183a04682af47a2e643ce770d5cfb5bf928f3aa316e",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/src/chanlunascan/strategy_lab/bt/engine.py",
+      "target_rel": "src/chanlunascan/strategy_lab/bt/engine.py",
+      "bytes": 20850,
+      "target_sha256": "f5f7cb3627db687d549ab68a7d88eb5b9916e9bb478dd18f290e1ae989961dde",
+      "type": "py",
+      "status": "imported",
+      "source_root": "backtest",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/backtest/bt/engine.py",
+      "source_sha256": "f5f7cb3627db687d549ab68a7d88eb5b9916e9bb478dd18f290e1ae989961dde",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/src/chanlunascan/strategy_lab/bt/indicators.py",
+      "target_rel": "src/chanlunascan/strategy_lab/bt/indicators.py",
+      "bytes": 2117,
+      "target_sha256": "627ba772dfec3d78cd3a20eb45d456c9c59a1069e66c54ae81b0639e5c93d74a",
+      "type": "py",
+      "status": "imported",
+      "source_root": "backtest",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/backtest/bt/indicators.py",
+      "source_sha256": "627ba772dfec3d78cd3a20eb45d456c9c59a1069e66c54ae81b0639e5c93d74a",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/src/chanlunascan/strategy_lab/bt/metrics.py",
+      "target_rel": "src/chanlunascan/strategy_lab/bt/metrics.py",
+      "bytes": 6412,
+      "target_sha256": "34b5efe9d722fbdc1802bcfce825e927a08f74ae6cbc45d4b2c6caf525cd7287",
+      "type": "py",
+      "status": "imported",
+      "source_root": "backtest",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/backtest/bt/metrics.py",
+      "source_sha256": "34b5efe9d722fbdc1802bcfce825e927a08f74ae6cbc45d4b2c6caf525cd7287",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/src/chanlunascan/strategy_lab/bt/report.py",
+      "target_rel": "src/chanlunascan/strategy_lab/bt/report.py",
+      "bytes": 12561,
+      "target_sha256": "c3233e544d0390e03061eebfdf4991ce8d54b18970b280564cf41c1ace570b65",
+      "type": "py",
+      "status": "imported",
+      "source_root": "backtest",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/backtest/bt/report.py",
+      "source_sha256": "c3233e544d0390e03061eebfdf4991ce8d54b18970b280564cf41c1ace570b65",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/src/chanlunascan/strategy_lab/bt/strategies/__init__.py",
+      "target_rel": "src/chanlunascan/strategy_lab/bt/strategies/__init__.py",
+      "bytes": 8719,
+      "target_sha256": "78b3b4440cb96f5f9b52f7c5e8b2aa281a9cd22c1e669cdf7f711057e2364a4e",
+      "type": "py",
+      "status": "imported",
+      "source_root": "backtest",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/backtest/bt/strategies/__init__.py",
+      "source_sha256": "78b3b4440cb96f5f9b52f7c5e8b2aa281a9cd22c1e669cdf7f711057e2364a4e",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/src/chanlunascan/strategy_lab/config.json",
+      "target_rel": "src/chanlunascan/strategy_lab/config.json",
+      "bytes": 2999,
+      "target_sha256": "2a49ea28b105dcc554e5ee9adb983c3246b5b6342b7d6573a9757cf83953766a",
+      "type": "json",
+      "status": "imported",
+      "source_root": "backtest",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/backtest/config.json",
+      "source_sha256": "2a49ea28b105dcc554e5ee9adb983c3246b5b6342b7d6573a9757cf83953766a",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/src/chanlunascan/strategy_lab/merge_report.py",
+      "target_rel": "src/chanlunascan/strategy_lab/merge_report.py",
+      "bytes": 19928,
+      "target_sha256": "35e0ea74c1ce9cae19ce867901de4ee866545011d3d4c1c8fbda8c781703c4fe",
+      "type": "py",
+      "status": "imported",
+      "source_root": "backtest",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/backtest/merge_report.py",
+      "source_sha256": "35e0ea74c1ce9cae19ce867901de4ee866545011d3d4c1c8fbda8c781703c4fe",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/src/chanlunascan/strategy_lab/quality/build_quality_and_panel.py",
+      "target_rel": "src/chanlunascan/strategy_lab/quality/build_quality_and_panel.py",
+      "bytes": 74437,
+      "target_sha256": "02af466832bf621238edca3534105517f3862c2f321f7e15198cc094845394f1",
+      "type": "py",
+      "status": "imported",
+      "source_root": "artifacts-scripts",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/artifacts/strategy-backtest-20261231/scripts/build_quality_and_panel.py",
+      "source_sha256": "02af466832bf621238edca3534105517f3862c2f321f7e15198cc094845394f1",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/src/chanlunascan/strategy_lab/quality/panel_io.py",
+      "target_rel": "src/chanlunascan/strategy_lab/quality/panel_io.py",
+      "bytes": 6231,
+      "target_sha256": "d11a63522d71a0f4d1ea29fca9182600b0671f915768bdc736328c87c62095b0",
+      "type": "py",
+      "status": "imported",
+      "source_root": "artifacts-scripts",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/artifacts/strategy-backtest-20261231/scripts/panel_io.py",
+      "source_sha256": "d11a63522d71a0f4d1ea29fca9182600b0671f915768bdc736328c87c62095b0",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/src/chanlunascan/strategy_lab/requirements.txt",
+      "target_rel": "src/chanlunascan/strategy_lab/requirements.txt",
+      "bytes": 231,
+      "target_sha256": "6fc20382ea546a1bd51cca780d1559cea48d719c0638abfbdae0c95eae3a6374",
+      "type": "txt",
+      "status": "imported",
+      "source_root": "backtest",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/backtest/requirements.txt",
+      "source_sha256": "6fc20382ea546a1bd51cca780d1559cea48d719c0638abfbdae0c95eae3a6374",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/src/chanlunascan/strategy_lab/run_all.py",
+      "target_rel": "src/chanlunascan/strategy_lab/run_all.py",
+      "bytes": 33309,
+      "target_sha256": "f5b52b118a725ad7b62225b082ff019b6505cdd97164eb1c2fc24ff88765c61a",
+      "type": "py",
+      "status": "imported",
+      "source_root": "backtest",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/backtest/run_all.py",
+      "source_sha256": "f5b52b118a725ad7b62225b082ff019b6505cdd97164eb1c2fc24ff88765c61a",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/src/chanlunascan/strategy_lab/run_chanlun_lean.py",
+      "target_rel": "src/chanlunascan/strategy_lab/run_chanlun_lean.py",
+      "bytes": 3747,
+      "target_sha256": "e14a5086fc973a85b7536b494f6d093664bd97bbba92329b09a72382410e0de0",
+      "type": "py",
+      "status": "imported",
+      "source_root": "backtest",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/backtest/run_chanlun_lean.py",
+      "source_sha256": "e14a5086fc973a85b7536b494f6d093664bd97bbba92329b09a72382410e0de0",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/src/chanlunascan/strategy_lab/run_segments.sh",
+      "target_rel": "src/chanlunascan/strategy_lab/run_segments.sh",
+      "bytes": 1172,
+      "target_sha256": "a1ab4fb03f6eff7dd5a8baedb29d2648cd5aa32b2a84823fd592967cdf108f67",
+      "type": "sh",
+      "status": "imported",
+      "source_root": "backtest",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/backtest/run_segments.sh",
+      "source_sha256": "a1ab4fb03f6eff7dd5a8baedb29d2648cd5aa32b2a84823fd592967cdf108f67",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/src/chanlunascan/strategy_lab/run_segments2.sh",
+      "target_rel": "src/chanlunascan/strategy_lab/run_segments2.sh",
+      "bytes": 1031,
+      "target_sha256": "11df3d63bfdd1ff682477f82e25f84ad9f7f874284e4b524f6ff617a53e824fc",
+      "type": "sh",
+      "status": "imported",
+      "source_root": "backtest",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/backtest/run_segments2.sh",
+      "source_sha256": "11df3d63bfdd1ff682477f82e25f84ad9f7f874284e4b524f6ff617a53e824fc",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/src/chanlunascan/strategy_lab/tests/diag_full.py",
+      "target_rel": "src/chanlunascan/strategy_lab/tests/diag_full.py",
+      "bytes": 2269,
+      "target_sha256": "a818c5d8c682dc7c1274a0206fde5bf938f9e49ba4bd2666fd76c4ec6196159d",
+      "type": "py",
+      "status": "imported",
+      "source_root": "backtest",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/backtest/tests/diag_full.py",
+      "source_sha256": "a818c5d8c682dc7c1274a0206fde5bf938f9e49ba4bd2666fd76c4ec6196159d",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/src/chanlunascan/strategy_lab/tests/diag_panel.py",
+      "target_rel": "src/chanlunascan/strategy_lab/tests/diag_panel.py",
+      "bytes": 2823,
+      "target_sha256": "3b3bc71174e18d8bbece104e6976c9c1347914f0afbccb15a7698bfae581bf32",
+      "type": "py",
+      "status": "imported",
+      "source_root": "backtest",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/backtest/tests/diag_panel.py",
+      "source_sha256": "3b3bc71174e18d8bbece104e6976c9c1347914f0afbccb15a7698bfae581bf32",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/src/chanlunascan/strategy_lab/tests/test_chanlun_confirm.py",
+      "target_rel": "src/chanlunascan/strategy_lab/tests/test_chanlun_confirm.py",
+      "bytes": 3751,
+      "target_sha256": "e439b78cec4793f467b56d354cab0cb85e0552a4059df44bacfae1770d78e72d",
+      "type": "py",
+      "status": "imported",
+      "source_root": "backtest",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/backtest/tests/test_chanlun_confirm.py",
+      "source_sha256": "e439b78cec4793f467b56d354cab0cb85e0552a4059df44bacfae1770d78e72d",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/src/chanlunascan/strategy_lab/tests/test_engine_rules.py",
+      "target_rel": "src/chanlunascan/strategy_lab/tests/test_engine_rules.py",
+      "bytes": 5167,
+      "target_sha256": "ac7d2c0f2fcfe777506dea21160380c212401e40bfad4dca56607787a62d5107",
+      "type": "py",
+      "status": "imported",
+      "source_root": "backtest",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/backtest/tests/test_engine_rules.py",
+      "source_sha256": "ac7d2c0f2fcfe777506dea21160380c212401e40bfad4dca56607787a62d5107",
+      "source_match": "sha256-identical",
+      "note": ""
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/tests/strategy_lab/__init__.py",
+      "target_rel": "tests/strategy_lab/__init__.py",
+      "bytes": 0,
+      "target_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "type": "py",
+      "status": "authored",
+      "source_root": null,
+      "source_path": null,
+      "source_sha256": null,
+      "source_match": null,
+      "note": "测试包初始化。"
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/tests/strategy_lab/test_strict_lab_adapter.py",
+      "target_rel": "tests/strategy_lab/test_strict_lab_adapter.py",
+      "bytes": 15010,
+      "target_sha256": "34db329ee82230e84354438efcfcad57ba1c178f7aabc0e580130bf31bfedb15",
+      "type": "py",
+      "status": "authored",
+      "source_root": null,
+      "source_path": null,
+      "source_sha256": null,
+      "source_match": null,
+      "note": "合成数据关键路径单测（不依赖行情库/网络）。"
+    }
+  ],
+  "generated_outputs": [
+    {
+      "target_path": "cli/tools/ChanlunScanner/docs/strategy-backtest/IMPORT_MANIFEST.md",
+      "target_rel": "docs/strategy-backtest/IMPORT_MANIFEST.md",
+      "note": "由 generate_manifest.py 生成的清单文件（不记录自引用哈希）。"
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/docs/strategy-backtest/source_manifest.json",
+      "target_rel": "docs/strategy-backtest/source_manifest.json",
+      "note": "由 generate_manifest.py 生成的清单文件（不记录自引用哈希）。"
+    }
+  ],
+  "modified_tracked": [
+    {
+      "target_path": "cli/tools/ChanlunScanner/.gitignore",
+      "target_rel": ".gitignore",
+      "bytes": 1774,
+      "target_sha256": "0690900f5e17579bf94628b0b29c3408110cc0478a1ec1c91c3de20d2955c827",
+      "status": "modified-tracked",
+      "note": "追加限定在 strategy_lab 的运行产物/大数据忽略规则，不影响已跟踪 CSV。"
+    },
+    {
+      "target_path": "cli/tools/ChanlunScanner/pyproject.toml",
+      "target_rel": "pyproject.toml",
+      "bytes": 679,
+      "target_sha256": "1cfc717e64cebc0c569555aefb3ee7965c0662eb0b7df9993c7fad74cf373795",
+      "status": "modified-tracked",
+      "note": "新增 [tool.pytest.ini_options].testpaths=[\"tests\"]，避免收集 src 下依赖真实库的历史测试。"
+    }
+  ],
+  "excluded_aggregates": [
+    {
+      "source_root": "data-archive",
+      "top_dir": "db",
+      "reason": "排除-运行数据/产物目录(db/)",
+      "file_count": 3,
+      "total_bytes": 2333888512
+    },
+    {
+      "source_root": "data-archive",
+      "top_dir": "archive",
+      "reason": "排除-运行数据/产物目录(archive/)",
+      "file_count": 17,
+      "total_bytes": 1999251424
+    },
+    {
+      "source_root": "data-archive",
+      "top_dir": "exports",
+      "reason": "排除-运行数据/产物目录(exports/)",
+      "file_count": 10412,
+      "total_bytes": 1333138567
+    },
+    {
+      "source_root": "data-archive",
+      "top_dir": "cache",
+      "reason": "排除-运行数据/产物目录(cache/)",
+      "file_count": 6474,
+      "total_bytes": 1314630533
+    },
+    {
+      "source_root": "data-archive",
+      "top_dir": "logs",
+      "reason": "排除-运行数据/产物目录(logs/)",
+      "file_count": 106,
+      "total_bytes": 3758041
+    },
+    {
+      "source_root": "artifacts-scripts",
+      "top_dir": "bt",
+      "reason": "排除-字节码缓存(__pycache__/.pyc)",
+      "file_count": 9,
+      "total_bytes": 116933
+    },
+    {
+      "source_root": "backtest",
+      "top_dir": "bt",
+      "reason": "排除-字节码缓存(__pycache__/.pyc)",
+      "file_count": 9,
+      "total_bytes": 116725
+    },
+    {
+      "source_root": "artifacts-scripts",
+      "top_dir": "__pycache__",
+      "reason": "排除-字节码缓存(__pycache__/.pyc)",
+      "file_count": 2,
+      "total_bytes": 101501
+    },
+    {
+      "source_root": "artifacts-scripts",
+      "top_dir": "bt",
+      "reason": "排除-旧副本/重复（以 work/backtest 规范源或已导入文件为准）",
+      "file_count": 9,
+      "total_bytes": 88381
+    },
+    {
+      "source_root": "data-archive",
+      "top_dir": "scratch",
+      "reason": "排除-其他(非源码/未纳入本轮导入)",
+      "file_count": 57,
+      "total_bytes": 79184
+    },
+    {
+      "source_root": "backtest",
+      "top_dir": "__pycache__",
+      "reason": "排除-字节码缓存(__pycache__/.pyc)",
+      "file_count": 2,
+      "total_bytes": 66842
+    },
+    {
+      "source_root": "data-archive",
+      "top_dir": "scripts",
+      "reason": "排除-字节码缓存(__pycache__/.pyc)",
+      "file_count": 7,
+      "total_bytes": 61728
+    },
+    {
+      "source_root": "data-archive",
+      "top_dir": "scripts",
+      "reason": "排除-目标已存在且内容一致（不重复导入）",
+      "file_count": 7,
+      "total_bytes": 46400
+    },
+    {
+      "source_root": "artifacts-scripts",
+      "top_dir": "(root)",
+      "reason": "排除-旧副本/重复（以 work/backtest 规范源或已导入文件为准）",
+      "file_count": 4,
+      "total_bytes": 37042
+    },
+    {
+      "source_root": "backtest",
+      "top_dir": "tests",
+      "reason": "排除-字节码缓存(__pycache__/.pyc)",
+      "file_count": 5,
+      "total_bytes": 32658
+    },
+    {
+      "source_root": "artifacts-scripts",
+      "top_dir": "tests",
+      "reason": "排除-字节码缓存(__pycache__/.pyc)",
+      "file_count": 3,
+      "total_bytes": 14821
+    },
+    {
+      "source_root": "data-archive",
+      "top_dir": "scratch",
+      "reason": "排除-日志",
+      "file_count": 1,
+      "total_bytes": 14443
+    },
+    {
+      "source_root": "artifacts-scripts",
+      "top_dir": "tests",
+      "reason": "排除-旧副本/重复（以 work/backtest 规范源或已导入文件为准）",
+      "file_count": 4,
+      "total_bytes": 14010
+    },
+    {
+      "source_root": "data-archive",
+      "top_dir": "(root)",
+      "reason": "排除-文档版本不同（保留目标仓库现有 README，不覆盖）",
+      "file_count": 1,
+      "total_bytes": 13923
+    },
+    {
+      "source_root": "backtest",
+      "top_dir": ".pytest_cache",
+      "reason": "排除-pytest缓存",
+      "file_count": 4,
+      "total_bytes": 641
+    }
+  ],
+  "excluded_notable": [
+    {
+      "source_root": "data-archive",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/data-archive/db/market_archive.sqlite",
+      "rel": "db/market_archive.sqlite",
+      "bytes": 2333855744,
+      "sha256_prefix": null,
+      "reason": "排除-运行数据/产物目录(db/)"
+    },
+    {
+      "source_root": "data-archive",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/data-archive/archive/20261230-172128/market_archive.sqlite",
+      "rel": "archive/20261230-172128/market_archive.sqlite",
+      "bytes": 1151897600,
+      "sha256_prefix": null,
+      "reason": "排除-运行数据/产物目录(archive/)"
+    },
+    {
+      "source_root": "data-archive",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/data-archive/archive/20261230-172128/csv/kline_agg.csv",
+      "rel": "archive/20261230-172128/csv/kline_agg.csv",
+      "bytes": 542166038,
+      "sha256_prefix": null,
+      "reason": "排除-运行数据/产物目录(archive/)"
+    },
+    {
+      "source_root": "data-archive",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/data-archive/archive/market_archive_20261230-172128.tar.gz",
+      "rel": "archive/market_archive_20261230-172128.tar.gz",
+      "bytes": 304568377,
+      "sha256_prefix": "ab3737c4f4c5104d",
+      "reason": "排除-运行数据/产物目录(archive/)"
+    },
+    {
+      "source_root": "data-archive",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/data-archive/db/market_archive.sqlite-shm",
+      "rel": "db/market_archive.sqlite-shm",
+      "bytes": 32768,
+      "sha256_prefix": "fd4c9fda9cd3f9ae",
+      "reason": "排除-运行数据/产物目录(db/)"
+    },
+    {
+      "source_root": "data-archive",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/data-archive/archive/20261230-172128/market_archive.sqlite-shm",
+      "rel": "archive/20261230-172128/market_archive.sqlite-shm",
+      "bytes": 32768,
+      "sha256_prefix": "fd4c9fda9cd3f9ae",
+      "reason": "排除-运行数据/产物目录(archive/)"
+    },
+    {
+      "source_root": "data-archive",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/data-archive/db/market_archive.sqlite-wal",
+      "rel": "db/market_archive.sqlite-wal",
+      "bytes": 0,
+      "sha256_prefix": "e3b0c44298fc1c14",
+      "reason": "排除-运行数据/产物目录(db/)"
+    },
+    {
+      "source_root": "data-archive",
+      "source_path": "/home/user/Doubao/chats/38457040031163906/work/data-archive/archive/20261230-172128/market_archive.sqlite-wal",
+      "rel": "archive/20261230-172128/market_archive.sqlite-wal",
+      "bytes": 0,
+      "sha256_prefix": "e3b0c44298fc1c14",
+      "reason": "排除-运行数据/产物目录(archive/)"
+    }
+  ]
+}

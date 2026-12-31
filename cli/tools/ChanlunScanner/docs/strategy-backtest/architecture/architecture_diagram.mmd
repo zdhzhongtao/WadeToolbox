@@ -1,0 +1,89 @@
+%% 模拟盘系统目标架构（单体 + SQLite/WAL）
+%% 渲染：支持 Mermaid 的 Markdown 查看器；与 target_architecture.md 中流程图同源。
+flowchart TB
+  subgraph SRC["原始行情层（只读，一键清理绝不触碰）"]
+    MDB[("market_archive.sqlite<br/>kline_agg / stock_master / ingest_*<br/>period=10 日K；周月/分钟待补")]
+    RAW["exports/ 原始响应 JSON<br/>sina_raw / wind"]
+    EVT["公司事件/退市/停牌日历<br/>待补：corporate_event、universe_status"]
+  end
+
+  subgraph PIPE["数据流水线（增量+断点+备份）"]
+    INC["ingest_sina / ingest_wind_export<br/>upsert + ingest_error"]
+    STATE["wind_fetch_state + flock<br/>771 pending 受额度阻塞"]
+    CACHE["export_cache_for_scanner<br/>扫描器 JSON 缓存"]
+    BAK["export_archive<br/>SQLite backup + CSV + SHA256 + tar.gz"]
+    UNIV["universe_status 日快照<br/>active/trade_status/缺口代理/ST"]
+  end
+
+  subgraph CORE["策略与信号（可复用现有代码）"]
+    REG["bt/strategies 注册表<br/>ema/macd/donchian/rsi/pullback"]
+    CL["bt/chanlun 确认口径<br/>endpoint/fractal/turn/executable"]
+    SIG[("signal_events<br/>端点 vs 可执行确认")]
+  end
+
+  subgraph SIM["模拟盘业务库 paper.db（新建，可清理）"]
+    STRAT[("strategies / strategy_versions<br/>不可变参数快照")]
+    JOB[("paper_jobs / job_universe / job_parameters<br/>单股·多股·状态机")]
+    RUN[("job_runs<br/>锁/心跳/断点/重试")]
+    ORD[("orders / fills / positions / cash_ledger")]
+    EQ[("equity_snapshots<br/>每日盯市")]
+    AUD[("cleanup_audit<br/>清理留痕")]
+  end
+
+  subgraph SVC["应用层（FastAPI 单体）"]
+    SCH["调度器 APScheduler/cron<br/>交易日盘后：增量→结算→备份"]
+    ENG["逐日撮合引擎<br/>T+1开盘/费用/涨跌停/流动性/停牌等待<br/>复用 bt.engine 规则"]
+    CMP["多盘对比指标<br/>统一口径+版本快照"]
+    CLEAN["一键清理<br/>预览→备份→确认→事务删除→审计"]
+    API["REST /api/v1 + 本地token"]
+  end
+
+  subgraph WEB["前端（新建，离线静态）"]
+    DASH["总览/任务列表"]
+    CHART["K线+买卖点+成交标注"]
+    REC["成交/委托/持仓/权益"]
+    CMPUI["多盘对比"]
+    CLUI["清理中心"]
+  end
+
+  MDB --> INC
+  RAW --> INC
+  INC --> STATE
+  INC --> CACHE
+  INC --> BAK
+  MDB --> UNIV
+  EVT -. 待补 .-> UNIV
+  MDB -. mode=ro .-> ENG
+  MDB -. mode=ro .-> API
+
+  CACHE --> CL
+  UNIV --> ENG
+  REG --> CL
+  CL --> SIG
+  SIG --> ENG
+  STRAT --> JOB
+  JOB --> ENG
+  SCH --> INC
+  SCH --> ENG
+  SCH --> BAK
+  ENG --> ORD
+  ENG --> EQ
+  ENG --> RUN
+  ORD --> EQ
+  JOB --> CMP
+  EQ --> CMP
+  CLEAN --> ORD
+  CLEAN --> EQ
+  CLEAN --> SIG
+  CLEAN --> JOB
+  CLEAN --> AUD
+  CLEAN -. 禁止 DELETE/DROP .-> MDB
+
+  API --> DASH
+  API --> CHART
+  API --> REC
+  API --> CMPUI
+  API --> CLUI
+  CHART --> MDB
+  CHART --> SIG
+  CHART --> ORD

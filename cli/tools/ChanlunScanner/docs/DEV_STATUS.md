@@ -99,6 +99,7 @@ PYTHONPATH=src:tests python3 -m pytest -q
 - 2026-12-31 模拟盘逐日状态机批次：默认 `engine=daily`，从现金流水、持仓、挂单重建状态；按交易日提交水位，支持崩溃续跑/僵尸接管、T+1 可卖结算、卖出冻结与部分成交释放、最低佣金/印花税/滑点、涨跌停与停牌等待原因、信号外键和数据缺口展示；HTTP 支持同步崩溃钩子与 resume，前端展示冻结/等待/信号关联/缺口。新增 17 个状态机与 HTTP 测试。
 - 2026-12-31 整合验证：`389 passed in 39.60s`（墙钟 41.47s，子进程峰值 RSS≈112.1MB），`git diff --check` 通过，内联 JS `node --check` 通过。外部 cron `19385708672770` 于 2026-12-31 17:31:45 成功执行；日报最新交易日为 2026-12-30，5m 仍为空，Wind 额度/分钟导入和精确公司事件仍是外部依赖。
 - 2026-12-31 M1 宇宙快照/备份编排/周月聚合批次：新增 `data/universe_snapshot.py`（`universe-snapshot` CLI；主数据+日K代理分类、JSON/CSV、独立库 `universe_status` 幂等 upsert、K线孤儿/滞后质量计数）、`ops/backup.py`（`backup` CLI；SQLite online backup、SHA256/行数 manifest、`--keep` 仅在显式 `--prune` 下清理）、`data/higher_export.py`（`aggregate-higher` CLI；周/月聚合 JSON/CSV 与独立库 `kline_agg_higher` 幂等写回）；web 新增登录态只读 `GET /api/universe`。新增 29 个测试（宇宙 14、备份 7、聚合 8、API 3，含真实子进程 CLI）。真实只读库取证：5584 只主数据代码全部有最新报价（exit=3 partial，约 32s），K线侧 5596 代码中 12 只孤儿/滞后；单代码 2026H1 月聚合 6 行（同日多来源按 fetched_at 去重 116 行）。未实际备份 2.33GB 主库、未写主库、未联网。
+- 2026-12-31 19:45 变更后全市场本地夜间冒烟：命令退出码 0，耗时 185.57s、峰值 RSS≈920.2MB；计数 `daily_buy=962/daily_sell=0/daily_watch=24/errors=0`，新鲜度仍为 `partial`（最新日 K=2026-12-30），分钟仍为 `empty`，webhook 未配置而 skipped，本地通知 manifest 已生成。该结果验证新运行台账/质量报告/产物清单接线，不代表 Wind 额度或分钟数据已恢复。
 - 不自动下单、不接真实交易通道、不承诺收益。
 - 分钟数据、真实券商成交、精确退市/停牌/公司行动与附件上传渠道不得标记为已完成；当前成交约束为可审计的近似模型。
 - 只推送 `feature/chanlun-scanner`，不操作 `main/master`。

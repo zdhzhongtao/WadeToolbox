@@ -384,13 +384,15 @@ class SqliteDayStream:
             con.close()
 
     def prepare(self) -> "SqliteDayStream":
+        if self._date_cache is not None:
+            return self
         con = self._connect()
         try:
             self._resolved_codes = resolve_codes(
                 con, self._codes, None,
                 period=self.period, adjustment_type=self.adjustment_type,
             )
-            where, params = self._where()
+            where, params = self._where(start=self.start, end=self.end)
             row = con.execute(
                 f"SELECT COUNT(DISTINCT wind_code) FROM kline_agg WHERE {where}",
                 params,

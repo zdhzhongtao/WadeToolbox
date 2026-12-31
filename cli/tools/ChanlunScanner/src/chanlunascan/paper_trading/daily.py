@@ -147,6 +147,10 @@ class DailyPaperEngine:
         c = notional * rate
         return max(c, self.min_comm) if self.min_comm > 0 else c
 
+    def _buy_total_cost(self, shares: int, price: float) -> float:
+        gross = shares * price
+        return gross + self._commission(gross, self.buy_comm)
+
     def _order_key(self, code: str, signal_date: str, side: str,
                     intended: str) -> str:
         return f"{self.job_id}:{code}:{signal_date}:{side}:{intended}"
@@ -336,10 +340,13 @@ class DailyPaperEngine:
                     continue
 
                 price = open_ * (1 + self.slip)
-                # 资金约束：按含佣金的每股成本向下取整到整数手。
+                # 资金约束：先按比例佣金估算整数手，再用最低佣金逐手回退，
+                # 避免小金额成交时实际佣金超过估算导致现金为负。
                 per_share = price * (1 + self.buy_comm)
                 affordable = round_lot(self.cash / per_share, self.lot) if per_share > 0 else 0
                 qty = min(requested, affordable)
+                while qty >= self.lot and self._buy_total_cost(qty, price) > self.cash + 1e-6:
+                    qty -= self.lot
                 if qty < self.lot:
                     order = self._make_order(
                         key=key, code=code, side=side, intended=intended,

@@ -152,3 +152,14 @@ PYTHONPATH=src python3 -m chanlunascan.paper_trading.cli --db <paper.db> export-
 - 不自动交易、不接真实券商通道、不承诺收益。
 - 不把未恢复的 Wind 额度、5m 权限、退市/停牌/涨跌停/公司行动缺失包装成已解决。
 - 只推送 `feature/chanlun-scanner`，不操作 `main/master`。
+
+## 8. 夜间离线收尾更新（`69c9424`）
+
+- 全量测试更新为 **435 passed in 42.21s**；内联 JS `node --check` 通过。
+- 业务库升级到 **schema v5**：`positions.highest_price/bars_held`，旧库幂等迁移。
+- 逐日引擎已实现止损、移动止盈、固定止盈、最大持有天数，以及跌停/低流动性阻断后的 pending 风控卖单与等待原因；新增 6 个风控回归用例。
+- 前端已接入策略启停/版本保存/参数表单、适配评分、日志过滤与详情、手动任务操作；尚未做真实浏览器 E2E。
+- 标准 logging 双写 `app_logs`；nightly 可选写运行/异常日志；partial/failed 告警仅在显式配置 `notify.alert_webhook_url` 后发送，当前未配置、未外发。
+- 业务库 CSV/JSONL/SQL dump/manifest 恢复到新库的自动化测试通过；行情 backup 测试增强 quick_check 与 dump 恢复。今晚未实际备份 2.33GB 真实行情库或全量导出 371MB 业务库。
+- 新增小样本 EMA 流式/批量最终信号一致性测试；真实全市场主流策略性能仍待数据恢复后复跑。
+- 明天数据恢复命令、外部阻塞和建议顺序以 `docs/DEV_STATUS.md` §0.9 为准。

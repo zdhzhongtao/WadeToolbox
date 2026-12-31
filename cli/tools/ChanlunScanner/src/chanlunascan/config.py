@@ -163,6 +163,24 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "note": "进程内后台线程按交易日与 report_time 触发本地扫描落盘；不注册系统 cron / 计划任务，"
         "不自动推送，不接入下单通道。",
     },
+    # 每晚定时任务（由外部 cron / 调度器调用 `chanlunascan nightly`）。
+    # 只做本地数据计算、台账与通知；不自动交易。
+    "nightly": {
+        "enabled": True,
+        "run_time": "17:30",
+        "levels": ["60m", "30m", "15m", "5m"],
+        "minute_history_days": 15,
+        "max_minute_codes": 0,
+        "out_subdir": "nightly",
+        "run_state_file": "%LOCALAPPDATA%/ChanlunScanner/nightly/run_state.json",
+        "minute_db": "%LOCALAPPDATA%/ChanlunScanner/db/market_archive.sqlite",
+        "minute_writable": False,
+        "fetch_command": "",
+        "fetch_timeout_seconds": 3600,
+        "webhook_new_only": True,
+        "note": "5m 原始数据需由 Wind 导出/导入后落库；配额不足或无分钟数据时"
+        "分钟级别自动降级为“数据不可用”，日 K 扫描与日报照常。",
+    },
     # Web 管理后台为可选配置块；不进入 REQUIRED_KEYS 强制校验。
     "web": {
         "host": "127.0.0.1",
@@ -242,6 +260,8 @@ _CONFIG_RELATIVE_KEYS = (
     ("tracking", "ledger_file"),
     ("portfolio", "state_file"),
     ("news", "cache_dir"),
+    ("nightly", "run_state_file"),
+    ("nightly", "minute_db"),
 )
 
 

@@ -45,6 +45,8 @@ chanlunascan list-pool
 | `ledger` | 查看跟踪台账：开放 / 已了结记录与汇总统计（历史统计不代表未来收益） |
 | `portfolio` | 查看与维护持仓 / 关注簿：`list`（默认）、`add-hold`、`add-watch`、`close`（本地记账，不接交易通道） |
 | `backtest` | 基于本地缓存行情运行离线模拟盘回测，输出回测 JSON 与 Markdown 摘要（不产生真实委托） |
+| `nightly` | 每晚任务：数据更新检查 → 新鲜度/质量校验 → 日K扫描 → 5m 聚合 15/30/60m 与多级别联立 → 台账去重 → JSON/CSV/HTML 日报；重复运行不重复推送 |
+| `aggregate-minutes` | 把本地 5m bar 聚合为 15m/30m/60m 并回写分钟库（`kline_min`） |
 | `web` | 启动离线 Web 后台：登录鉴权、K 线结构标注、多策略模拟对比、报表历史、参数配置页面、原始数据导出；持仓关注维护与回测净值查看 |
 
 全局参数（可放在子命令前后；`--code` 仅在 `scan` / `report` / `list-pool` 下可用）：
@@ -73,6 +75,29 @@ chanlunascan list-pool
 ./chanlunascan.sh backtest --begin 2025-01-06 --end 2025-12-31 --out-dir ./backtest-out
 ./chanlunascan.sh web --host 127.0.0.1 --port 8765
 ```
+
+### 2.3.1 每晚定时扫描（`nightly`）
+
+`nightly` 面向外部定时调度（cron / 调度平台），一次运行完成：数据更新命令（可选）→ 数据新鲜度校验 → 日 K 全市场扫描 → 分钟级别（默认 `5m/15m/30m/60m`，由 5m 本地聚合）多级别联立 → 台账幂等写入 → 按日期归档 `nightly_YYYY-MM-DD.{json,csv,html}`，配置了 webhook 时仅推送当日新指纹。**只做本地计算与通知，不连接交易通道、不自动下单，信号均为技术候选。**
+
+```bash
+# 手动跑一次（配置示例见 config/nightly.example.json）
+PYTHONPATH=src python3 -m chanlunascan.cli nightly --config config/nightly.json
+# 只计算、写产物，不写台账、不推送
+PYTHONPATH=src python3 -m chanlunascan.cli nightly --config config/nightly.json --dry-run
+# 5m 原始数据导入后，手动补聚合（通常 nightly 会自动聚合）
+PYTHONPATH=src python3 -m chanlunascan.cli aggregate-minutes --db data_archive/db/minute.sqlite --since 2026-12-01
+```
+
+分钟数据口径与降级：
+
+- A 股连续竞价时段为 09:30–11:30、13:00–15:00；聚合按“距所属时段开盘分钟数”分桶，**午休两端不会合并到同一根 K 线**，缺失 bar 不补造。
+- 原始 5m 与聚合结果落 `kline_min` 表（主键 `(wind_code, freq, ts, source)`，重复导入幂等）；质量校验统计坏 OHLC、重复时间戳、非交易时段、按日缺失槽位。
+- 无头环境本身不调用 Wind MCP；当分钟额度不足或 `kline_min` 无 5m 数据时，`nightly` 会在产物中明确标注“分钟数据不可用/未更新”，**日 K 扫描与日报照常**，不会编造分钟行情。配额恢复后由代理侧把 Wind `period=3` 的 5m 导出 JSON，经 `MinuteStore.ingest_wind_records` 导入即可。
+- 多级别冲突规则：优先级 日K > 60m > 30m > 15m > 5m；高一级别上行趋势中的反向卖点、下行趋势中的反向买点标记为 `filtered`（保留在完整 JSON/CSV，不进活跃台账）；同代码同类别跨级别信号聚类，最高优先级为主信号，其余写入 `confirmed_levels`。失效条件为收盘价越过信号 K 线极值（买点看最低价、卖点看最高价），标记 `invalidated`。
+- 台账分钟信号 ID 带级别后缀（如 `600000.SH+buy1+2026-12-30T10:00:00:5m`），日/周/月线保持历史 ID 不变；同一交易日重复运行不会重复写台账或重复推送。
+
+调度：示例配置 `nightly.run_time` 默认 `17:30`（A 股交易日收盘且日 K 导出后），外部 cron 建议 `30 17 * * 1-5`（任务内部仍按数据新鲜度/交易日自行判断）。本仓库不注册系统 cron；调度平台触发时执行上述命令即可。
 
 ### 2.4 Web 后台（离线可视化 + 鉴权 + 策略对比）
 

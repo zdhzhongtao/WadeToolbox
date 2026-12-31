@@ -42,7 +42,9 @@ PERIOD_LABELS: dict[str, str] = {"10": "日K", "11": "周K", "12": "月K"}
 
 
 def _in_window(bar: Record, begin_date: str | None, end_date: str | None) -> bool:
-    day = record_date(bar)
+    # 分钟 bar 的 date/dt 可能是完整 ISO 时间戳，窗口按日期部分比较，
+    # 否则 end_date 当天的分钟 bar 会被误判为“晚于 end_date”而全部排除。
+    day = record_date(bar)[:10]
     if not day:
         return False
     if begin_date and day < begin_date[:10]:

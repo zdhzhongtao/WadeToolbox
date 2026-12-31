@@ -73,6 +73,13 @@ def _default_provider(config: dict[str, Any]):
     )
     if data_cfg.get("provider") == "sample":
         return SampleProvider()
+    if data_cfg.get("provider") == "sqlite":
+        db_path = data_cfg.get("sqlite_path")
+        if db_path and Path(db_path).expanduser().exists():
+            from chanlunascan.data.sqlite_provider import SqliteKlineProvider
+
+            return SqliteKlineProvider(db_path)
+        # 数据库未配置/不存在时回退 JSON 缓存，避免整个扫描无数据。
     return WindExportProvider(cache_dir)
 
 
@@ -322,6 +329,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     web_parser.add_argument("--host", help="监听地址；缺省取配置 web.host")
     web_parser.add_argument("--port", type=int, help="监听端口；缺省取配置 web.port")
+
+    nightly_parser = subparsers.add_parser(
+        "nightly",
+        parents=[common],
+        help="每晚定时扫描：数据校验 -> 日K + 分钟级别聚合 -> 台账与日报（不自动交易）",
+    )
+    nightly_parser.add_argument("--date", help="覆盖运行日期 YYYY-MM-DD（默认今天）")
+    nightly_parser.add_argument("--dry-run", action="store_true",
+                                help="只计算与写产物，不写台账、不推送 webhook")
+    nightly_parser.add_argument("--no-fetch", action="store_true",
+                                help="跳过配置的数据更新命令")
+    nightly_parser.add_argument("--fetch-command", help="临时覆盖数据更新命令")
+
+    agg_parser = subparsers.add_parser(
+        "aggregate-minutes",
+        parents=[common],
+        help="把本地 5m bar 聚合为 15m/30m/60m 并回写分钟库",
+    )
+    agg_parser.add_argument("--db", help="分钟 SQLite 路径（默认取 nightly.minute_db）")
+    agg_parser.add_argument("--code", action="append", help="仅处理指定代码，可重复")
+    agg_parser.add_argument("--since", help="仅聚合该日期之后的数据 YYYY-MM-DD")
+    agg_parser.add_argument("--targets", help="逗号分隔目标级别，如 15m,30m,60m")
     return parser
 
 
@@ -446,6 +475,42 @@ def _cmd_backtest(config: dict[str, Any], args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_nightly(config: dict[str, Any], args: argparse.Namespace) -> int:
+    """每晚定时任务：数据更新 -> 质量校验 -> 日K+分钟扫描 -> 台账/日报。"""
+    from chanlunascan.nightly.job import run_nightly
+
+    fetch_command = None
+    if getattr(args, "no_fetch", False):
+        fetch_command = ""
+    elif getattr(args, "fetch_command", None):
+        fetch_command = args.fetch_command
+
+    summary = run_nightly(
+        config,
+        run_date=getattr(args, "date", None),
+        dry_run=bool(getattr(args, "dry_run", False)),
+        fetch_command=fetch_command,
+    )
+    print(json.dumps(summary, ensure_ascii=False, indent=2, default=str))
+    return 0 if summary.get("status") != "failed" else 1
+
+
+def _cmd_aggregate_minutes(config: dict[str, Any], args: argparse.Namespace) -> int:
+    """把库内 5m bar 本地聚合为 15/30/60m 并回写 kline_min。"""
+    from chanlunascan.nightly.job import aggregate_minutes_cli
+
+    db_path = args.db or (config.get("nightly", {}) or {}).get("minute_db") \
+        or (config.get("data", {}) or {}).get("sqlite_path")
+    if not db_path or not Path(db_path).expanduser().exists():
+        print(f"分钟数据库不存在：{db_path}（可用 --db 指定）", file=sys.stderr)
+        return 2
+    targets = args.targets.split(",") if args.targets else None
+    codes = args.code or None
+    stats = aggregate_minutes_cli(db_path, codes=codes, since=args.since, targets=targets)
+    print(json.dumps(stats, ensure_ascii=False, indent=2))
+    return 0
+
+
 def _print_summary(output: dict[str, Any]) -> None:
     report = output["report"]
     buy_count = sum(len(report["buy_candidates"][k]) for k in ("buy1", "buy2"))
@@ -474,6 +539,12 @@ def main(argv: Optional[list[str]] = None) -> int:
 
         if args.command == "backtest":
             return _cmd_backtest(config, args)
+
+        if args.command == "nightly":
+            return _cmd_nightly(config, args)
+
+        if args.command == "aggregate-minutes":
+            return _cmd_aggregate_minutes(config, args)
 
         if args.command == "web":
             from chanlunascan.web.auth import ensure_auth

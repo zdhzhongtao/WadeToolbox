@@ -1,0 +1,44 @@
+{
+  "_note": "每晚定时扫描示例配置（复制为本地 nightly.json 后按实际路径修改）。相对路径按本配置文件所在目录解析。仅做本地计算、台账与通知，不自动交易、不承诺收益。分钟数据需先由 Wind 导出/导入到 nightly.minute_db；无分钟数据时自动降级为日K扫描并在日报中标注。",
+  "pool": {
+    "codes": [],
+    "external_list_file": "../data_archive/list/pool_full_market.txt"
+  },
+  "period": "10",
+  "history_days": 320,
+  "report": {
+    "out_dir": "../data_archive/nightly_reports",
+    "include_html": true
+  },
+  "notify": {
+    "mode": "file",
+    "webhook_url": null
+  },
+  "data": {
+    "provider": "wind_export",
+    "cache_dir": "../data_archive/cache",
+    "sqlite_path": "../data_archive/db/market_archive.sqlite"
+  },
+  "tracking": {
+    "enabled": true,
+    "ledger_file": "../data_archive/runtime/nightly_signals.json"
+  },
+  "nightly": {
+    "enabled": true,
+    "run_time": "17:30",
+    "levels": ["60m", "30m", "15m", "5m"],
+    "minute_history_days": 15,
+    "max_minute_codes": 0,
+    "out_subdir": "nightly",
+    "run_state_file": "../data_archive/runtime/nightly_run_state.json",
+    "minute_db": "../data_archive/db/minute_kline.sqlite",
+    "minute_writable": true,
+    "fetch_command": "",
+    "fetch_timeout_seconds": 3600,
+    "webhook_new_only": true
+  },
+  "screening": {
+    "max_results": 50,
+    "recent_signal_trading_days": 3
+  }
+}

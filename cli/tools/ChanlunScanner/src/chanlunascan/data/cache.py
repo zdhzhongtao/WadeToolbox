@@ -24,7 +24,14 @@ DATE_KEYS = ("date", "dt")
 
 
 def record_date(rec: Record) -> str:
-    """取记录日期标识；优先 ``date``，其次 ``dt``。"""
+    """取记录日期标识。
+
+    日/周/月 K 保持 ``YYYY-MM-DD`` 键；分钟级记录的 ``dt`` 含完整时间戳时
+    优先使用完整时间，避免同一交易日内多根 bar 被错误去重。
+    """
+    dt_value = rec.get("dt")
+    if dt_value and len(str(dt_value)) > 10:
+        return str(dt_value)
     for key in DATE_KEYS:
         value = rec.get(key)
         if value:

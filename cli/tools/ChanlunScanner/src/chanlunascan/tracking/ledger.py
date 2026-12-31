@@ -63,8 +63,13 @@ class SignalLedger:
     # ------------------------------------------------------------------ #
 
     @staticmethod
-    def _record_id(code: str, kind: str, signal_dt: str) -> str:
-        return f"{code}+{kind}+{signal_dt or ''}"
+    def _record_id(code: str, kind: str, signal_dt: str, period: str | None = None) -> str:
+        base = f"{code}+{kind}+{signal_dt or ''}"
+        # 日/周/月线沿用历史 ID（不含级别），保证旧台账不产生重复记录；
+        # 分钟级别（5m/15m/30m/60m）加入周期后缀，避免跨级别同信号互相去重。
+        if period and str(period) not in ("10", "11", "12"):
+            base = f"{base}:{period}"
+        return base
 
     def record_candidates(self, candidates: Iterable[Any], period: str) -> int:
         """新增候选按 id 去重写入 open 记录；已存在的记录不重复写入。返回新增条数。"""
@@ -73,9 +78,12 @@ class SignalLedger:
         existing = {record.get("id") for record in self.records}
         written = 0
         for candidate in candidates:
-            record_id = self._record_id(candidate.code, candidate.signal_kind, candidate.signal_dt)
+            record_id = self._record_id(
+                candidate.code, candidate.signal_kind, candidate.signal_dt, period
+            )
             if record_id in existing:
                 continue
+            level = getattr(candidate, "level", "") or str(period)
             record = {
                 "id": record_id,
                 "code": candidate.code,
@@ -86,6 +94,8 @@ class SignalLedger:
                 "strength": round(candidate.strength, 4),
                 "score": round(candidate.score, 4),
                 "period": str(period),
+                "level": str(level),
+                "signal_status": getattr(candidate, "status", "active") or "active",
                 "recorded_at": dt.datetime.now().isoformat(timespec="seconds"),
                 "status": "open",
                 "close_dt": None,

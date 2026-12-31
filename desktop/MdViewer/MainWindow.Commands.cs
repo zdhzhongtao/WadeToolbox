@@ -387,6 +387,8 @@ namespace MdViewer
             bool setKeepTheme = resolved.KeepTheme;
             try
             {
+                // 先强制渲染全部离屏懒加载图表，再等图片，避免打印出现未渲染占位
+                await EnsureDiagramsReadyAsync();
                 // PrintToPdfAsync 不会等 <img>：长文档 / 大图直接打会缺图
                 await WaitForImagesAsync();
                 if (setKeepTheme)
@@ -429,6 +431,24 @@ namespace MdViewer
                     try { await _web.ExecuteScriptAsync("document.documentElement.removeAttribute('data-pdf-keep-theme')"); }
                     catch (Exception) { }
                 }
+            }
+        }
+
+        /// <summary>导出 / 打印 / 复制前强制渲染全部离屏懒加载图表（最多等 8 秒）。</summary>
+        private async Task EnsureDiagramsReadyAsync()
+        {
+            if (!_webReady || _web == null || !_web.IsReady) return;
+            try
+            {
+                await _web.ExecuteScriptAsync(
+                    "(function(){try{var p=window.__mdviewer&&window.__mdviewer.ensureAllMermaidRendered?window.__mdviewer.ensureAllMermaidRendered():null;"
+                    + "if(!p||typeof p.then!=='function')return 'ok';"
+                    + "var timeout=new Promise(function(r){setTimeout(function(){r('timeout');},8000);});"
+                    + "return Promise.race([p.then(function(){return 'ok';}),timeout]);}catch(e){return 'err';}})()");
+            }
+            catch (Exception ex)
+            {
+                Log.Error("等待图表渲染失败", ex);
             }
         }
 
@@ -549,6 +569,7 @@ namespace MdViewer
                 if (_currentKind == KindEpub && _epub != null && !string.IsNullOrWhiteSpace(_epub.RootDir))
                     epubRoot = "file:///" + _epub.RootDir.Replace('\\', '/').TrimEnd('/') + "/";
 
+                await EnsureDiagramsReadyAsync();
                 string argument = epubRoot == null ? "null" : JsonSerializer.Serialize(epubRoot);
                 string exportFn = forWord ? "exportHtmlForWord" : "exportHtml";
                 string raw = await _web.ExecuteScriptAsync(
@@ -701,6 +722,7 @@ namespace MdViewer
             }
             try
             {
+                await EnsureDiagramsReadyAsync();
                 string raw = await _web.ExecuteScriptAsync(
                     "window.__mdviewer && window.__mdviewer.copyRichHtml ? window.__mdviewer.copyRichHtml() : ''");
                 if (string.IsNullOrEmpty(raw) || raw == "\"\"" || raw == "null") return;
@@ -737,6 +759,7 @@ namespace MdViewer
             }
             try
             {
+                await EnsureDiagramsReadyAsync();
                 string raw = await _web.ExecuteScriptAsync(
                     "window.__mdviewer && window.__mdviewer.exportInlineHtmlForWechat ? window.__mdviewer.exportInlineHtmlForWechat() : ''");
                 if (string.IsNullOrEmpty(raw) || raw == "\"\"" || raw == "null") return;

@@ -16,6 +16,7 @@ namespace MdViewer.Tests
             Assert.Contains("vditor/dist/js/katex/katex.min.js", VendorAssets.ListResources());
             Assert.Contains("vditor/dist/js/katex/katex.min.css", VendorAssets.ListResources());
             Assert.Contains("mermaid/mermaid.min.js", VendorAssets.ListResources());
+            Assert.Contains("svg-pan-zoom/svg-pan-zoom.min.js", VendorAssets.ListResources());
             Assert.Contains("vditor/dist/js/highlight.js/highlight.min.js", VendorAssets.ListResources());
             Assert.Contains("vditor/dist/index.min.js", VendorAssets.ListResources());
             Assert.Contains("vditor/dist/index.css", VendorAssets.ListResources());
@@ -33,6 +34,7 @@ namespace MdViewer.Tests
                 Assert.True(Directory.Exists(vendor));
                 Assert.True(File.Exists(Path.Combine(vendor, "vditor", "dist", "js", "katex", "katex.min.js")));
                 Assert.True(File.Exists(Path.Combine(vendor, "mermaid", "mermaid.min.js")));
+                Assert.True(File.Exists(Path.Combine(vendor, "svg-pan-zoom", "svg-pan-zoom.min.js")));
                 Assert.True(File.Exists(Path.Combine(vendor, "vditor", "dist", "js", "highlight.js", "highlight.min.js")));
                 Assert.True(File.Exists(Path.Combine(vendor, "vditor", "dist", "index.min.js")));
                 Assert.True(File.Exists(Path.Combine(vendor, "vditor", "dist", "js", "lute", "lute.min.js")));
@@ -111,6 +113,7 @@ namespace MdViewer.Tests
             Assert.False(string.IsNullOrWhiteSpace(VendorAssets.Version));
             Assert.Contains("vditor", VendorAssets.Version);
             Assert.Contains("mermaid", VendorAssets.Version);
+            Assert.Contains("svg-pan-zoom", VendorAssets.Version);
         }
     }
 }

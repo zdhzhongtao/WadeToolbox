@@ -1046,6 +1046,45 @@ namespace MdViewer
             // 只留最近 20 个、超过 7 天的清掉（最新 3 个无论如何留着）
             CacheStore.Trim(CacheDir, keep: 20, maxAgeDays: 7);
             TrimEpubCache();
+            TrimUpdateCache();
+        }
+
+        /// <summary>下载缓存目录（%APPDATA%\MdViewer\update）只保留最新 2 个安装包，避免历史版本越堆越大。</summary>
+        private static void TrimUpdateCache()
+        {
+            try
+            {
+                string dir = Path.Combine(DataDir, "update");
+                if (!Directory.Exists(dir)) return;
+                FileInfo[] all = new DirectoryInfo(dir).GetFiles();
+                var nowUtc = DateTime.UtcNow;
+                var files = new System.Collections.Generic.List<FileInfo>(all.Length);
+                for (int i = 0; i < all.Length; i++)
+                {
+                    if (all[i].Name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // 下载中断遗留的临时文件：超过 1 天直接清掉，不让残留越堆越大
+                        try
+                        {
+                            if ((nowUtc - all[i].LastWriteTimeUtc).TotalDays >= 1) all[i].Delete();
+                        }
+                        catch (Exception) { /* 正在下载占用中就留到下次 */ }
+                        continue;
+                    }
+                    files.Add(all[i]);
+                }
+                if (files.Count <= 2) return;
+                files.Sort((a, b) => b.LastWriteTimeUtc.CompareTo(a.LastWriteTimeUtc));
+                for (int i = 2; i < files.Count; i++)
+                {
+                    try { files[i].Delete(); }
+                    catch (Exception) { /* 正在使用的文件删不掉就留到下次 */ }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("清理更新缓存失败", ex);
+            }
         }
 
         /// <summary>EPUB 解压出来的图片很占地方，只留最近 3 本。</summary>

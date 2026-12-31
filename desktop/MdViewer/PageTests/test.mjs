@@ -1288,31 +1288,22 @@ test('分屏强制刷新 previewHtml(force:true) 重建右侧 DOM 与 Mermaid，
   assert.match(d.querySelector('.markdown-body').textContent, /追加段落/);
 });
 
-test('Mermaid 大 mindmap 自动生成多列可读 SVG，支持 [[wikilink]] 点击与 Ctrl+点击跳源码行', async () => {
-  const mmSrc = [
-    'mindmap',
-    '  root((知识库))',
-    '    [[架构设计|架构]]',
-    '      分层模型',
-    '    工程实践',
-    '      单元测试',
-    '    产品体验',
-    '      交互反馈',
-    '    性能指标',
-    '      首屏耗时'
-  ].join('\n');
-
+test('Mermaid 默认渲染遵循官方布局：不改写 LR 方向、不生成多列自研 SVG，保留 wikilink 与跳源码行', async () => {
+  const src = ['flowchart LR', '  A["[[架构设计|架构]]"] --> B[工程实践]'].join('\n');
+  const escaped = src.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  let ranSrc = '';
   const dom = makePage(
     'read',
-    `<div class="markdown-body"><pre data-source-line="10"><code class="language-mermaid">${mmSrc}</code></pre></div>`,
+    `<div class="markdown-body"><pre data-source-line="10"><code class="language-mermaid">${escaped}</code></pre></div>`,
     '',
     (w) => {
       w.mermaid = {
         initialize() {},
         run: async ({ nodes }) => {
-          for (const n of nodes) {
-            n.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 300" width="1800" height="300"><g class="node"><text>架构</text></g></svg>';
-          }
+          ranSrc = nodes[0].textContent;
+          nodes[0].innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 300" width="1800" height="300">' +
+            '<g class="node"><text>[[架构设计|架构]]</text></g>' +
+            '<g class="node"><text>工程实践</text></g></svg>';
         }
       };
     }
@@ -1321,23 +1312,31 @@ test('Mermaid 大 mindmap 自动生成多列可读 SVG，支持 [[wikilink]] 点
   const d = w.document;
   await new Promise((r) => setTimeout(r, 40));
 
-  const svg = d.querySelector('.mermaid svg.mdv-multicolumn-svg');
-  assert.ok(svg, '≥4 个一级分支的 mindmap 应自动切换为多列可读 SVG');
-  assert.ok(d.querySelector('.mermaid-toolbar'), '应挂载 Mermaid 悬停工具条');
+  assert.match(ranSrc, /flowchart LR/, '渲染必须使用用户原始源码方向，不静默改写 LR -> TD');
+  const box = d.querySelector('.mermaid');
+  assert.ok(box, '应生成 Mermaid 容器');
+  assert.equal(box.getAttribute('data-layout-mode'), null, '不再使用自研 layout 模式');
+  assert.equal(d.querySelector('.mdv-multicolumn-svg'), null, '不再生成自研多列 mindmap SVG');
+  const svg = box.querySelector('svg');
+  assert.ok(svg, '应挂载 SVG');
+  assert.notEqual(svg.style.maxWidth, 'none', '不得写内联 max-width:none 破坏等比自适应');
+
+  const tbButtons = Array.from(d.querySelectorAll('.mermaid-toolbar .mermaid-tb-btn')).map((b) => b.textContent);
+  assert.deepEqual(tbButtons, ['专注查看'], '工具条仅保留专注查看');
 
   const wikiEl = svg.querySelector('.mermaid-wiki-link');
   assert.ok(wikiEl, '图内 [[架构设计|架构]] 应转换为可点击链接');
   wikiEl.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
   assert.deepEqual(messages(w, 'openWiki').map((m) => m.payload), ['架构设计']);
 
-  const firstNode = svg.querySelector('.mdv-mm-node');
+  const firstNode = svg.querySelector('.node');
   firstNode.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
   const jumps = messages(w, 'jumpToSourceLine');
   assert.equal(jumps.length, 1);
   assert.ok(jumps[0].payload.line >= 11, 'Ctrl+点击应发送 1-based 文档源码行号');
 });
 
-test('Diagram Focus Mode 支持 25%-400% 缩放钳制、小地图、节点搜索、矢量 PDF 导出与舞台挂载', async () => {
+test('Diagram Focus Mode 支持 25%-400% 缩放钳制、克隆 ID 前缀隔离、节点搜索、干净矢量导出与舞台挂载', async () => {
   const dom = makePage(
     'read',
     '<div class="markdown-body"><pre><code class="language-mermaid">flowchart TD; A[AlphaNode]--&gt;B[BetaNode];</code></pre></div>',
@@ -1348,7 +1347,8 @@ test('Diagram Focus Mode 支持 25%-400% 缩放钳制、小地图、节点搜索
         run: async ({ nodes }) => {
           for (const n of nodes) {
             n.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 400" width="800" height="400">' +
-              '<g class="node"><text>AlphaNode</text></g>' +
+              '<style>#live-node { fill: red; }</style>' +
+              '<g id="live-node" class="node"><text>AlphaNode</text></g>' +
               '<g class="node"><text>BetaNode</text></g></svg>';
           }
         }
@@ -1365,6 +1365,13 @@ test('Diagram Focus Mode 支持 25%-400% 缩放钳制、小地图、节点搜索
 
   const overlay = d.querySelector('.lightbox.on');
   assert.ok(overlay, '点击专注查看应打开 Focus Mode');
+  // 克隆体 id 与内部 <style> 选择器必须加 lb- 前缀，正文 SVG 保持原 id 不受污染
+  const stageSvg = overlay.querySelector('.lightbox-svg-stage svg');
+  assert.ok(stageSvg && stageSvg.querySelector('#lb-live-node'), '克隆 SVG 的 id 应加 lb- 前缀');
+  const liveSvg = d.querySelector('.markdown-body svg');
+  assert.ok(liveSvg.querySelector('#live-node'), '正文 SVG 保留原始 id');
+  assert.equal(liveSvg.querySelector('#lb-live-node'), null, '正文 SVG 不应混入 lb- 克隆体 id');
+  assert.match(stageSvg.querySelector('style').textContent, /#lb-live-node/);
 
   const lb = w.__mdvInternal.getLightboxApi();
   lb.setScale(0.05);
@@ -1373,8 +1380,7 @@ test('Diagram Focus Mode 支持 25%-400% 缩放钳制、小地图、节点搜索
   assert.equal(lb.getScale(), 4.0, 'SVG 最大缩放应钳制到 400%');
   assert.equal(overlay.querySelector('.lightbox-zoom-pct').textContent, '400%');
 
-  const minimap = overlay.querySelector('.lightbox-minimap');
-  assert.ok(minimap && minimap.style.display === 'flex', 'SVG Focus Mode 应显示右下角小地图');
+  assert.equal(overlay.querySelector('.lightbox-minimap'), null, '已移除小地图 DOM，副本数由 3 降为 2');
 
   const matchCount = lb.searchNodes('Alpha');
   assert.equal(lb.getMatchCount(), 1, '节点搜索应命中 AlphaNode');
@@ -1383,7 +1389,14 @@ test('Diagram Focus Mode 支持 25%-400% 缩放钳制、小地图、节点搜索
   const pdfBtn = Array.from(overlay.querySelectorAll('.lightbox-btn')).find((b) => b.textContent === '保存 PDF');
   assert.ok(pdfBtn, '应有保存 PDF 按钮');
   pdfBtn.click();
-  assert.equal(messages(w, 'exportDiagramPdf').length, 1);
+  const pdfMsgs = messages(w, 'exportDiagramPdf');
+  assert.equal(pdfMsgs.length, 1);
+  assert.ok(!/lb-/.test(pdfMsgs[0].payload.svgXml), '导出 PDF 走干净 SVG XML，不含灯箱克隆 id 前缀');
+
+  // 关闭时释放大图 DOM 与 XML 缓存
+  lb.close();
+  assert.equal(overlay.classList.contains('on'), false);
+  assert.equal(overlay.querySelector('.lightbox-svg-stage').innerHTML, '', '关闭后清空舞台副本');
 
   assert.equal(w.__mdviewer.mountDiagramPdfStage('<svg width="400" height="200"></svg>', 400, 200), true);
   assert.equal(d.documentElement.getAttribute('data-diagram-pdf'), '1');
@@ -1464,4 +1477,117 @@ test('Vditor IR 原地预览浮层对图片与公式生效，且导出 HTML 与�
   assert.doesNotMatch(exported, /id="ir-inline-preview"/);
   const rich = w.__mdviewer.copyRichHtml();
   assert.doesNotMatch(rich, /id="ir-inline-preview"/);
+});
+
+test('Mermaid 单图错误隔离：错误卡片展示首行与可折叠源码，pageWarn 上报，其他图继续渲染', async () => {
+  const dom = makePage(
+    'read',
+    '<div class="markdown-body">' +
+      '<pre><code class="language-mermaid">flowchart LR; OK1--&gt;OK2;</code></pre>' +
+      '<pre><code class="language-mermaid">BROKEN SYNTAX;</code></pre>' +
+      '<pre><code class="language-mermaid">flowchart TD; OK3--&gt;OK4;</code></pre>' +
+    '</div>',
+    '',
+    (w) => {
+      w.mermaid = {
+        initialize() {},
+        run: async ({ nodes }) => {
+          for (const n of nodes) {
+            if (/BROKEN/.test(n.textContent)) throw new Error('Parse error on line 2: BROKEN SYNTAX');
+            n.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50" width="100" height="50"><g class="node"><text>ok</text></g></svg>';
+          }
+        }
+      };
+    }
+  );
+  const w = dom.window;
+  const d = w.document;
+  await new Promise((r) => setTimeout(r, 60));
+
+  const boxes = Array.from(d.querySelectorAll('.mermaid[data-src]'));
+  assert.equal(boxes.length, 3);
+  assert.equal(boxes[0].getAttribute('data-mermaid-state'), 'done');
+  assert.equal(boxes[1].getAttribute('data-mermaid-state'), 'error');
+  assert.equal(boxes[2].getAttribute('data-mermaid-state'), 'done', '错误图不影响后续合法图');
+  const errCard = boxes[1].querySelector('.mermaid-error');
+  assert.ok(errCard, '应渲染 .mermaid-error 卡片');
+  assert.match(errCard.querySelector('.mermaid-error-msg').textContent, /Parse error on line 2/);
+  assert.match(errCard.querySelector('details pre').textContent, /BROKEN SYNTAX/);
+  const warns = messages(w, 'pageWarn');
+  assert.ok(warns.length >= 1 && /Mermaid 渲染失败/.test(warns[0].payload));
+});
+
+test('swapDoc 不等待 Mermaid 渲染即发 ready（首屏解耦）', async () => {
+  let resolveRun = null;
+  const dom = makePage(
+    'read',
+    '<div class="markdown-body"><p>纯文本</p></div>',
+    '',
+    (w) => {
+      w.mermaid = {
+        initialize() {},
+        run: ({ nodes }) => new Promise((resolve) => {
+          resolveRun = () => {
+            for (const n of nodes) n.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"><text>x</text></svg>';
+            resolve();
+          };
+        })
+      };
+    }
+  );
+  const w = dom.window;
+  assert.equal(messages(w, 'ready').length, 1);
+
+  sendHostMessage(w, {
+    kind: 'swapDoc',
+    payload: {
+      docId: '2',
+      title: 't.md',
+      bodyHtml: '<pre><code class="language-mermaid">flowchart LR; A--&gt;B;</code></pre>'
+    }
+  });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(messages(w, 'ready').length, 2, '图表未完成渲染时纯文本 ready 仍应先到达宿主');
+  assert.equal(w.document.querySelector('.mermaid').getAttribute('data-mermaid-state'), 'rendering');
+
+  resolveRun();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(w.document.querySelector('.mermaid').getAttribute('data-mermaid-state'), 'done');
+  assert.ok(messages(w, 'perf').some((m) => m.payload === 'diagramsReady'), '批次完成应发 perf diagramsReady');
+});
+
+test('ensureAllMermaidRendered 强制渲染懒加载 pending 图表（导出/打印前入口）', async () => {
+  const dom = makePage(
+    'read',
+    '<div class="markdown-body">' +
+      '<pre><code class="language-mermaid">flowchart LR; A--&gt;B;</code></pre>' +
+      '<pre><code class="language-mermaid">flowchart TD; C--&gt;D;</code></pre>' +
+    '</div>',
+    '',
+    (w) => {
+      const observed = [];
+      w.IntersectionObserver = function () {
+        this.observe = (el) => observed.push(el);
+        this.unobserve = () => {};
+        this.disconnect = () => {};
+      };
+      w.mermaid = {
+        initialize() {},
+        run: async ({ nodes }) => {
+          for (const n of nodes) n.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"><text>x</text></svg>';
+        }
+      };
+    }
+  );
+  const w = dom.window;
+  const d = w.document;
+  await new Promise((r) => setTimeout(r, 20));
+  const boxes = Array.from(d.querySelectorAll('.mermaid[data-src]'));
+  assert.equal(boxes.length, 2);
+  assert.ok(boxes.every((b) => b.getAttribute('data-mermaid-state') === 'pending'), '未进入视口前保持 pending 不阻塞读取');
+
+  const p = w.__mdviewer.ensureAllMermaidRendered();
+  await p;
+  assert.ok(boxes.every((b) => b.getAttribute('data-mermaid-state') === 'done'), '导出前应强制渲染全部图表');
+  assert.ok(messages(w, 'perf').some((m) => m.payload === 'diagramsReady'));
 });

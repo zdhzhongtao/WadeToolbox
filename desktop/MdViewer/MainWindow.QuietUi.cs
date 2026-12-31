@@ -66,6 +66,8 @@ namespace MdViewer
             else
             {
                 Toolbar.SetResourceReference(Border.BackgroundProperty, "ThemeCardBg");
+                // 退出紧凑模式重置底部分隔线，避免经典模式的 TabBar 与顶栏双底线重叠
+                if (ToolbarBottomDivider != null) ToolbarBottomDivider.Visibility = Visibility.Collapsed;
                 CompactMenuButton.Visibility = Visibility.Collapsed;
                 CompactTabHost.Visibility = Visibility.Collapsed;
                 MainMenu.Visibility = Visibility.Visible;
@@ -104,8 +106,16 @@ namespace MdViewer
         private void UpdateQuietStatusBar()
         {
             if (StatusIconsPanel == null) return;
-            bool quiet = App.Settings != null && App.Settings.QuietStatusBar;
-            StatusIconsPanel.Opacity = (quiet && !_statusBarHovered) ? 0.74 : 1.0;
+            bool quiet = App.Settings != null && App.Settings.QuietStatusBar && !_statusBarHovered;
+            // 不再整体降 Opacity（浅色主题对比度不足）：改把静默态图标前景色降到非激活色
+            StatusIconsPanel.Opacity = 1.0;
+            foreach (UIElement child in StatusIconsPanel.Children)
+            {
+                var control = child as Control;
+                if (control == null) continue;
+                if (quiet) control.SetResourceReference(Control.ForegroundProperty, "ThemeTextMuted");
+                else control.ClearValue(Control.ForegroundProperty);
+            }
         }
 
         private void StatusBar_MouseEnter(object sender, MouseEventArgs e)
@@ -191,7 +201,7 @@ namespace MdViewer
                     {
                         Text = "/",
                         FontSize = 12,
-                        Margin = new Thickness(4, 0, 4, 0),
+                        Margin = new Thickness(6, 0, 6, 0),
                         VerticalAlignment = VerticalAlignment.Center,
                         Opacity = 0.55
                     };

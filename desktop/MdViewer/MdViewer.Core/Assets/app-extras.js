@@ -26,7 +26,7 @@
                 if (!parent) return NodeFilter.FILTER_REJECT;
                 var tag = parent.nodeName;
                 if (tag === 'SCRIPT' || tag === 'STYLE') return NodeFilter.FILTER_REJECT;
-                if (parent.closest && parent.closest('.code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .heading-anchor, .annot-pop, #back-top, .katex-mathml, svg')) {
+                if (parent.closest && parent.closest('.code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .heading-anchor, .annot-pop, #back-top, .katex-mathml, .mermaid-wrap, .mermaid, .mermaid-toolbar, .mermaid-error, svg')) {
                     return NodeFilter.FILTER_REJECT;
                 }
                 return NodeFilter.FILTER_ACCEPT;

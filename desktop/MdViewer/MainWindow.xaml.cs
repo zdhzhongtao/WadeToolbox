@@ -873,6 +873,13 @@ namespace MdViewer
                         else if (stage == "init") StartupPerf.Mark("PgInit");
                         else if (stage == "raf") StartupPerf.Mark("PgRaf");
                         else if (stage == "ready") StartupPerf.Mark("PgReady");
+                        else if (stage == "diagramsReady") StartupPerf.Mark("PgDiagrams");
+                    }
+                    else if (kind == "pageWarn")
+                    {
+                        string warn = json.RootElement.TryGetProperty("payload", out var pw)
+                            && pw.ValueKind == JsonValueKind.String ? pw.GetString() : null;
+                        if (!string.IsNullOrWhiteSpace(warn)) Log.Info("页面告警：" + warn);
                     }
                     else if (kind == "perfReport")
                     {

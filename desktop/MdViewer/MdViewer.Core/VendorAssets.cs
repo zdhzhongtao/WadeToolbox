@@ -22,7 +22,7 @@ namespace MdViewer.Core
         /// 资源的版本标识。内容有更新就改这个值，下次启动会自动重写一遍缓存目录。
         /// （改版本号是唯一的失效手段 —— 比逐个文件比对哈希便宜得多。）
         /// </summary>
-        public const string Version = "mermaid-11.4.1_vditor-4.0.1-trim3";
+        public const string Version = "mermaid-11.4.1_vditor-4.0.1-trim3_svg-pan-zoom-3.6.1";
 
         private const string ResourcePrefix = "vendor:";
 
@@ -140,6 +140,7 @@ namespace MdViewer.Core
                 return File.Exists(Path.Combine(vendorDir, "vditor", "dist", "js", "katex", "katex.min.js"))
                     && File.Exists(Path.Combine(vendorDir, "vditor", "dist", "js", "katex", "katex.min.css"))
                     && File.Exists(Path.Combine(vendorDir, "mermaid", "mermaid.min.js"))
+                    && File.Exists(Path.Combine(vendorDir, "svg-pan-zoom", "svg-pan-zoom.min.js"))
                     && File.Exists(Path.Combine(vendorDir, "vditor", "dist", "js", "mermaid", "mermaid.min.js"))
                     && File.Exists(Path.Combine(vendorDir, "vditor", "dist", "js", "highlight.js", "highlight.min.js"))
                     && File.Exists(Path.Combine(vendorDir, "vditor", "dist", "index.min.js"))

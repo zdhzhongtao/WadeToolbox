@@ -1314,7 +1314,7 @@
                 <StackPanel x:Name="ContentTopBanners" Grid.Row="0">
                     <Border x:Name="BreadcrumbBar" Height="24" Padding="14,0" Visibility="Collapsed"
                             Background="{DynamicResource ThemeWindowBg}">
-                        <StackPanel x:Name="BreadcrumbItems" Orientation="Horizontal" VerticalAlignment="Center" />
+                        <StackPanel x:Name="BreadcrumbItems" Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,4,0" />
                     </Border>
 
                     <!-- P1-1 万能文档转换预览横幅（只读源文件，一键另存为 .md） -->

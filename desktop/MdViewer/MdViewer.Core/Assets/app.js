@@ -106,14 +106,33 @@
         var base = vendorBaseUrl();
         if (!base) return Promise.resolve(false);
         if (loadedVendorScripts[relPath]) return loadedVendorScripts[relPath];
-        loadedVendorScripts[relPath] = new Promise(function (resolve) {
-            var s = document.createElement('script');
-            s.src = base + '/' + relPath;
-            s.onload = function () { resolve(true); };
-            s.onerror = function () { resolve(false); };
-            document.head.appendChild(s);
+        var maxRetries = 2;
+        function attempt(n) {
+            return new Promise(function (resolve) {
+                var s = document.createElement('script');
+                s.src = base + '/' + relPath + (n > 0 ? ('?_r=' + n) : '');
+                s.onload = function () { resolve(true); };
+                s.onerror = function () { resolve(false); };
+                document.head.appendChild(s);
+            }).then(function (ok) {
+                if (ok) return true;
+                if (n < maxRetries) {
+                    return new Promise(function (resolve) { setTimeout(resolve, 250 * (n + 1)); })
+                        .then(function () { return attempt(n + 1); });
+                }
+                return false;
+            });
+        }
+        var pending = attempt(0).then(function (ok) {
+            if (!ok) {
+                // 失败后删除缓存键，后续调用可重新尝试；不能再永久缓存 false
+                delete loadedVendorScripts[relPath];
+                post('pageWarn', 'vendor 资源加载失败：' + relPath);
+            }
+            return ok;
         });
-        return loadedVendorScripts[relPath];
+        loadedVendorScripts[relPath] = pending;
+        return pending;
     }
 
 
@@ -191,8 +210,8 @@
         renderMath: function (s) { return renderMath(s); },
         renderMermaid: function (s) { return renderMermaid(s); },
         mermaidTheme: function () { return mermaidTheme(); },
-        buildMultiColumnMindmapSvg: function (src, w, tv) { return buildMultiColumnMindmapSvg(src, w, tv); },
-        isMindmapSource: function (src) { return isMindmapSource(src); },
+        renderMermaidInto: function (el, src) { return renderMermaidInto(el, src); },
+        ensureAllMermaidRendered: function () { return ensureAllMermaidRendered(); },
         setupCodeBlocks: function (s) { return setupCodeBlocks(s); },
         setupHeadingAnchors: function (s) { return setupHeadingAnchors(s); },
         setupTaskCheckboxes: function (s) { return setupTaskCheckboxes(s); },
@@ -311,243 +330,7 @@
         return wrap;
     }
 
-    // ───────────────────────── Mermaid 可读列宽排版（Mindmap 多列 + Flowchart 纵向切换） ─────────────────────────
-
-    function cleanMindmapLabel(raw) {
-        var s = String(raw || '').trim();
-        if (!s || /^::icon\(/i.test(s) || /^%%/.test(s)) return '';
-        s = s.replace(/^root\s*/i, '');
-        // 保留 [[target]] / [[target|alias]] 双链语法，勿被 [...] 矩形节点正则剥掉外层方括号
-        if (/^\[\[[^\]]+\]\]$/.test(s)) return s;
-        var pairs = [
-            [/^\(\(([\s\S]+)\)\)$/, '$1'],
-            [/^\(\[([\s\S]+)\]\)$/, '$1'],
-            [/^\{\{([\s\S]+)\}\}$/, '$1'],
-            [/^\(([\s\S]+)\)$/, '$1'],
-            [/^\[([\s\S]+)\]$/, '$1'],
-            [/^\{([\s\S]+)\}$/, '$1'],
-            [/^\)\(([\s\S]+)\)\($/, '$1']
-        ];
-        for (var i = 0; i < pairs.length; i++) {
-            var m = pairs[i][0].exec(s);
-            if (m) { s = m[1].trim(); break; }
-        }
-        return s;
-    }
-
-    function parseMindmapSource(src) {
-        var lines = String(src || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
-        var started = false;
-        var nodes = [];
-        var stack = [];
-        for (var i = 0; i < lines.length; i++) {
-            var line = lines[i];
-            if (!started) {
-                if (/^\s*mindmap\b/i.test(line)) started = true;
-                continue;
-            }
-            if (!line.trim() || /^\s*%%/.test(line) || /^\s*::icon\(/.test(line) || /^\s*:::/ .test(line)) continue;
-            var indentMatch = /^(\s*)/.exec(line);
-            var indent = indentMatch ? indentMatch[1].replace(/\t/g, '  ').length : 0;
-            var label = cleanMindmapLabel(line.trim());
-            if (!label) continue;
-            var node = { label: label, relLine: i, indent: indent, children: [] };
-            while (stack.length > 0 && stack[stack.length - 1].indent >= indent) stack.pop();
-            if (stack.length === 0) nodes.push(node);
-            else stack[stack.length - 1].children.push(node);
-            stack.push(node);
-        }
-        return nodes.length > 0 ? nodes[0] : null;
-    }
-
-    function wrapSvgTextLines(text, maxChars) {
-        var s = String(text || '');
-        var out = [];
-        var cur = '';
-        var weight = 0;
-        for (var i = 0; i < s.length; i++) {
-            var ch = s.charAt(i);
-            var w = /[\u3000-\u9fff\uff00-\uffef]/.test(ch) ? 2 : 1;
-            if (weight + w > maxChars * 2 && cur.length > 0) {
-                out.push(cur);
-                cur = ch;
-                weight = w;
-            } else {
-                cur += ch;
-                weight += w;
-            }
-        }
-        if (cur.length > 0) out.push(cur);
-        return out.length > 0 ? out : [''];
-    }
-
-    function countMindmapDescendants(node) {
-        var total = 1;
-        if (node && node.children) {
-            for (var i = 0; i < node.children.length; i++) total += countMindmapDescendants(node.children[i]);
-        }
-        return total;
-    }
-
-    function buildMultiColumnMindmapSvg(src, containerWidth, themeVars) {
-        var tree = parseMindmapSource(src);
-        if (!tree || !tree.children || tree.children.length < 2) return null;
-
-        var tv = themeVars || {};
-        var bg = tv.background || '#FFFFFF';
-        var card = tv.primaryColor || '#F6F8FA';
-        var fg = tv.primaryTextColor || '#1F2328';
-        var border = tv.primaryBorderColor || '#D8DEE4';
-        var lineCol = tv.lineColor || '#8B949E';
-
-        var usableW = Math.max(640, containerWidth || 860);
-        var branches = tree.children;
-        var colW = 264;
-        var gapX = 20;
-        var gapY = 20;
-        var cols = Math.max(2, Math.min(4, Math.min(branches.length, Math.floor((usableW - 24 + gapX) / (colW + gapX)))));
-        var totalW = cols * colW + (cols - 1) * gapX + 32;
-        var rootW = Math.min(totalW - 40, Math.max(220, Math.min(360, tree.label.length * 14 + 48)));
-        var rootLines = wrapSvgTextLines(tree.label, 20);
-        var rootH = Math.max(40, rootLines.length * 20 + 20);
-        var rootX = (totalW - rootW) / 2;
-        var rootY = 18;
-
-        // 计算每个一级分支卡片的垂直高度
-        function measureBranchItems(node, depth, list) {
-            list.push({ node: node, depth: depth, lines: wrapSvgTextLines(node.label, Math.max(10, 15 - depth * 2)) });
-            if (node.children) {
-                for (var i = 0; i < node.children.length; i++)
-                    measureBranchItems(node.children[i], depth + 1, list);
-            }
-        }
-
-        var cards = [];
-        for (var b = 0; b < branches.length; b++) {
-            var items = [];
-            measureBranchItems(branches[b], 0, items);
-            var h = 16;
-            for (var it = 0; it < items.length; it++) {
-                items[it].y = h;
-                items[it].h = Math.max(24, items[it].lines.length * 18 + 8);
-                h += items[it].h + (items[it].depth === 0 ? 6 : 2);
-            }
-            cards.push({ branch: branches[b], items: items, height: h + 10 });
-        }
-
-        // 贪心列排布：保持阅读字号 14px，绝不缩小
-        var colHeights = [];
-        for (var c = 0; c < cols; c++) colHeights.push(rootY + rootH + 34);
-        var placed = [];
-        for (var ci = 0; ci < cards.length; ci++) {
-            var bestCol = ci < cols ? ci : 0;
-            if (ci >= cols) {
-                for (var cc = 1; cc < cols; cc++) {
-                    if (colHeights[cc] < colHeights[bestCol]) bestCol = cc;
-                }
-            }
-            var cx = 16 + bestCol * (colW + gapX);
-            var cy = colHeights[bestCol];
-            placed.push({ x: cx, y: cy, w: colW, card: cards[ci] });
-            colHeights[bestCol] = cy + cards[ci].height + gapY;
-        }
-
-        var totalH = Math.max.apply(null, colHeights) + 8;
-        var svgNs = svgNsUri();
-        var svg = document.createElementNS(svgNs, 'svg');
-        svg.setAttribute('xmlns', svgNs);
-        svg.setAttribute('class', 'mdv-multicolumn-svg');
-        svg.setAttribute('viewBox', '0 0 ' + Math.round(totalW) + ' ' + Math.round(totalH));
-        svg.setAttribute('width', String(Math.round(totalW)));
-        svg.setAttribute('height', String(Math.round(totalH)));
-        svg.style.background = bg;
-
-        function svgEl(tag, attrs, parent) {
-            var el = document.createElementNS(svgNs, tag);
-            for (var k in attrs) {
-                if (Object.prototype.hasOwnProperty.call(attrs, k)) el.setAttribute(k, String(attrs[k]));
-            }
-            if (parent) parent.appendChild(el);
-            return el;
-        }
-
-        // 背景
-        svgEl('rect', { x: 0, y: 0, width: totalW, height: totalH, fill: bg, rx: 8 }, svg);
-
-        // 连接线（根节点 -> 一级分支卡片顶部）
-        var rootCx = totalW / 2;
-        var rootBy = rootY + rootH;
-        for (var p = 0; p < placed.length; p++) {
-            var pc = placed[p];
-            var tx = pc.x + pc.w / 2;
-            var ty = pc.y;
-            var midY = Math.min(rootBy + 18, (rootBy + ty) / 2);
-            svgEl('path', {
-                d: 'M' + rootCx + ',' + rootBy + ' C' + rootCx + ',' + midY + ' ' + tx + ',' + midY + ' ' + tx + ',' + ty,
-                fill: 'none',
-                stroke: lineCol,
-                'stroke-width': 1.5,
-                opacity: 0.7
-            }, svg);
-        }
-
-        // 根节点
-        var rg = svgEl('g', { 'class': 'mdv-mm-node mdv-mm-root', 'data-rel-line': tree.relLine }, svg);
-        svgEl('rect', { x: rootX, y: rootY, width: rootW, height: rootH, rx: 10, fill: card, stroke: border, 'stroke-width': 1.8 }, rg);
-        var rt = svgEl('text', {
-            x: rootCx,
-            y: rootY + 22,
-            'text-anchor': 'middle',
-            'font-size': 15,
-            'font-weight': 600,
-            fill: fg
-        }, rg);
-        for (var rl = 0; rl < rootLines.length; rl++) {
-            var ts = svgEl('tspan', { x: rootCx, dy: rl === 0 ? 0 : 20 }, rt);
-            ts.textContent = rootLines[rl];
-        }
-
-        // 分支卡片
-        for (var k = 0; k < placed.length; k++) {
-            var box = placed[k];
-            var cg = svgEl('g', { 'class': 'mdv-mm-card' }, svg);
-            svgEl('rect', { x: box.x, y: box.y, width: box.w, height: box.card.height, rx: 8, fill: card, stroke: border, 'stroke-width': 1.2 }, cg);
-
-            for (var ii = 0; ii < box.card.items.length; ii++) {
-                var item = box.card.items[ii];
-                var ng = svgEl('g', { 'class': 'mdv-mm-node', 'data-rel-line': item.node.relLine }, cg);
-                var padLeft = 14 + Math.min(4, item.depth) * 14;
-                var tyBase = box.y + item.y + 15;
-                if (item.depth > 0) {
-                    svgEl('circle', { cx: box.x + padLeft - 7, cy: tyBase - 4, r: 2.2, fill: lineCol }, ng);
-                }
-                var txt = svgEl('text', {
-                    x: box.x + padLeft,
-                    y: tyBase,
-                    'font-size': item.depth === 0 ? 14 : 13,
-                    'font-weight': item.depth === 0 ? 600 : 400,
-                    fill: fg
-                }, ng);
-                for (var ln = 0; ln < item.lines.length; ln++) {
-                    var tsp = svgEl('tspan', { x: box.x + padLeft, dy: ln === 0 ? 0 : 18 }, txt);
-                    tsp.textContent = item.lines[ln];
-                }
-                if (item.depth === 0 && box.card.items.length > 1) {
-                    svgEl('line', {
-                        x1: box.x + 12,
-                        y1: box.y + item.y + item.h + 1,
-                        x2: box.x + box.w - 12,
-                        y2: box.y + item.y + item.h + 1,
-                        stroke: border,
-                        'stroke-width': 1,
-                        opacity: 0.7
-                    }, cg);
-                }
-            }
-        }
-
-        return svg;
-    }
+    // ───────────────────────── Mermaid（官方默认渲染 + 懒加载 + 逐图错误隔离） ─────────────────────────
 
     function getSvgNaturalSize(svg) {
         if (!svg) return { width: 800, height: 600 };
@@ -558,18 +341,6 @@
         if (isFinite(wAttr) && wAttr > 0 && isFinite(hAttr) && hAttr > 0) return { width: wAttr, height: hAttr };
         var rect = svg.getBoundingClientRect ? svg.getBoundingClientRect() : { width: 0, height: 0 };
         return { width: rect.width > 0 ? rect.width : 800, height: rect.height > 0 ? rect.height : 600 };
-    }
-
-    function normalizeFlowchartToTd(src) {
-        return String(src || '').replace(/^(\s*(?:flowchart|graph)\s+)(?:LR|RL)\b/im, '$1TD');
-    }
-
-    function isHorizontalFlowchart(src) {
-        return /^\s*(?:flowchart|graph)\s+(?:LR|RL)\b/im.test(String(src || ''));
-    }
-
-    function isMindmapSource(src) {
-        return /^\s*mindmap\b/im.test(String(src || ''));
     }
 
     function rewriteWikiLinksInHtmlNode(el) {
@@ -661,7 +432,7 @@
             var rel = parseInt(lineNode.getAttribute('data-rel-line'), 10);
             if (isFinite(rel)) return baseLine + 1 + rel + 1; // 1-based line in document
         }
-        var labelEl = target && target.closest ? target.closest('.nodeLabel, .label, .node, .mindmap-node, .mdv-mm-node, text') : null;
+        var labelEl = target && target.closest ? target.closest('.nodeLabel, .label, .node, .mindmap-node, text') : null;
         var snippet = labelEl ? (labelEl.textContent || '').trim() : '';
         if (snippet) {
             var lines = String(box.getAttribute('data-src') || '').replace(/\r\n/g, '\n').split('\n');
@@ -678,34 +449,160 @@
         return baseLine + 1;
     }
 
+    var mermaidChain = Promise.resolve();
+    var mermaidConfigInited = false;
+    var mermaidConfigSig = '';
+    var mermaidObserver = null;
+    var mermaidQueue = [];
+    var mermaidDraining = false;
+    var mermaidRenderedInDoc = 0;
+    var diagramsReadySent = false;
+    var mermaidIdleWaiters = [];
+    var pendingDiagramRestore = null;
+
+    function notifyDiagramsReady() {
+        if (pendingDiagramRestore) {
+            var fn = pendingDiagramRestore;
+            pendingDiagramRestore = null;
+            try { fn(); } catch (e) { }
+        }
+    }
+
+    function enqueueMermaidTask(fn) {
+        var run = mermaidChain.then(fn, function () { return fn(); }).catch(function () { return false; });
+        mermaidChain = run.then(function () { }, function () { });
+        return run;
+    }
+
+    function mermaidErrorMessage(err) {
+        var msg = '';
+        if (err && err.message) msg = String(err.message);
+        else if (typeof err === 'string') msg = err;
+        else if (err) { try { msg = String(err); } catch (e) { msg = ''; } }
+        var first = msg.split('\n')[0].trim();
+        return first || '图表渲染失败';
+    }
+
+    function clearMermaidStrayErrorNodes() {
+        try {
+            var stray = document.querySelectorAll('body > svg[id^="d"], body > svg.mermaid-error-icon');
+            for (var i = 0; i < stray.length; i++) {
+                if (stray[i].parentNode) stray[i].parentNode.removeChild(stray[i]);
+            }
+        } catch (e) { }
+    }
+
+    function renderMermaidErrorCard(box, src, err) {
+        var msg = mermaidErrorMessage(err);
+        box.innerHTML = '';
+        box.removeAttribute('data-processed');
+        box.setAttribute('data-mermaid-state', 'error');
+        box.setAttribute('data-mermaid-error', msg);
+        var card = document.createElement('div');
+        card.className = 'mermaid-error';
+        var head = document.createElement('div');
+        head.className = 'mermaid-error-msg';
+        head.textContent = '图表渲染失败：' + msg;
+        card.appendChild(head);
+        var details = document.createElement('details');
+        details.className = 'mermaid-error-details';
+        var summary = document.createElement('summary');
+        summary.textContent = '查看图表源码';
+        details.appendChild(summary);
+        var pre = document.createElement('pre');
+        pre.textContent = String(src || '');
+        details.appendChild(pre);
+        card.appendChild(details);
+        box.appendChild(card);
+        post('pageWarn', 'Mermaid 渲染失败：' + msg);
+    }
+
+    // 默认渲染回归 Mermaid 官方标准：useMaxWidth 等比自适应、方向与用户源码一致、不做自研排版
+    function ensureMermaidConfig() {
+        if (!window.mermaid) return false;
+        var themeId = document.documentElement.getAttribute('data-theme') || '';
+        var dark = isDark();
+        var font = '';
+        try { font = getComputedStyle(document.body).fontFamily; } catch (e) { font = ''; }
+        var sig = themeId + '|' + (dark ? 'd' : 'l') + '|' + font;
+        if (mermaidConfigInited && mermaidConfigSig === sig) return true;
+        mermaidConfigSig = sig;
+        mermaidConfigInited = true;
+        try {
+            window.mermaid.initialize({
+                startOnLoad: false,
+                securityLevel: 'strict',
+                theme: 'base',
+                darkMode: dark,
+                useMaxWidth: true,
+                fontSize: 15,
+                fontFamily: font,
+                flowchart: { useMaxWidth: true },
+                mindmap: { useMaxWidth: true },
+                sequence: { useMaxWidth: true },
+                gantt: { useMaxWidth: true },
+                themeVariables: mermaidTheme()
+            });
+        } catch (e) {
+            return false;
+        }
+        return true;
+    }
+
+    function renderMermaidBox(box) {
+        var src = box.getAttribute('data-src') || '';
+        box.removeAttribute('data-processed');
+        box.removeAttribute('data-layout-mode');
+        box.removeAttribute('data-mermaid-error');
+        box.setAttribute('data-mermaid-state', 'rendering');
+        if (!src.trim()) {
+            renderMermaidErrorCard(box, src, '图表源码为空');
+            return Promise.resolve(false);
+        }
+        if (!window.mermaid) {
+            renderMermaidErrorCard(box, src, 'Mermaid 库未加载');
+            return Promise.resolve(false);
+        }
+        ensureMermaidConfig();
+        box.textContent = src;
+        var run;
+        try {
+            run = window.mermaid.run({ nodes: [box] });
+        } catch (e) {
+            renderMermaidErrorCard(box, src, e);
+            return Promise.resolve(false);
+        }
+        return Promise.resolve(run).then(function () {
+            var svg = box.querySelector('svg');
+            if (!svg) throw new Error('图表未生成 SVG');
+            enhanceMermaidInteractive(box);
+            updateMermaidToolbar(box);
+            bindMermaidLightbox([box]);
+            box.setAttribute('data-mermaid-state', 'done');
+            return true;
+        }).catch(function (err) {
+            clearMermaidStrayErrorNodes();
+            renderMermaidErrorCard(box, src, err);
+            return false;
+        });
+    }
+
     function enhanceMermaidInteractive(box) {
         var svg = box && box.querySelector ? box.querySelector('svg') : null;
         if (!svg) return;
-
-        // 防止 Mermaid 内联 max-width 强行把大图缩成蚂蚁字
-        if (svg.style) {
-            svg.style.maxWidth = 'none';
-            var nat = getSvgNaturalSize(svg);
-            if (nat.width > 0 && nat.height > 0 && !svg.getAttribute('width')) {
-                svg.setAttribute('width', String(Math.round(nat.width)));
-                svg.setAttribute('height', String(Math.round(nat.height)));
-            }
-        }
-
-        // 把图内 [[wikilink]] 转成可点击链接
+        // 不再写内联 max-width / 固定像素宽高：尺寸交给 Mermaid useMaxWidth 与 CSS 等比自适应
         var htmlLabels = svg.querySelectorAll('.nodeLabel, .label, foreignObject div, foreignObject span, foreignObject p');
         for (var i = 0; i < htmlLabels.length; i++) rewriteWikiLinksInHtmlNode(htmlLabels[i]);
         rewriteWikiLinksInSvgText(svg);
     }
 
-    function renderMermaid(scope) {
-        renderOptionalDiagrams(scope);
+    function prepareMermaidBoxes(scope) {
         var blocks = queryScoped(scope, 'pre > code.language-mermaid, pre > code.lang-mermaid');
-        if (blocks.length === 0) return null;
-        var containers = [];
+        var boxes = [];
         for (var i = 0; i < blocks.length; i++) {
             var code = blocks[i];
             var pre = code.parentNode;
+            if (!pre || !pre.parentNode) continue;
             var wrap = document.createElement('div');
             wrap.className = 'mermaid-wrap';
             var div = document.createElement('div');
@@ -715,223 +612,206 @@
             var srcLine = pre.getAttribute('data-source-line');
             if (srcLine !== null) { wrap.setAttribute('data-source-line', srcLine); div.setAttribute('data-source-line', srcLine); }
             div.setAttribute('data-src', code.textContent || '');
-            div.textContent = code.textContent || '';
+            div.setAttribute('data-mermaid-state', 'pending');
+            // 占位容器刻意不放源码文本：源码存 data-src，避免标注文本偏移把图表源码算进正文
             wrap.appendChild(div);
             pre.parentNode.replaceChild(wrap, pre);
-            containers.push(div);
+            boxes.push(div);
         }
-        return runMermaid(containers);
+        return boxes;
     }
 
-    // 切主题时重画：容器已经存在，按 data-src 恢复源码再跑一遍
+    function scheduleMermaidBox(box) {
+        if (!box || !box.isConnected) return;
+        if (box.getAttribute('data-mermaid-state') !== 'pending') return;
+        if (box.getAttribute('data-mermaid-queued') === '1') return;
+        box.setAttribute('data-mermaid-queued', '1');
+        mermaidQueue.push(box);
+        requestMermaidDrain();
+    }
+
+    function requestMermaidDrain() {
+        if (mermaidDraining) return;
+        if (mermaidQueue.length === 0) return;
+        mermaidDraining = true;
+        pumpMermaidQueue();
+    }
+
+    function pumpMermaidQueue() {
+        if (!mermaidDraining) return;
+        var box = mermaidQueue.shift();
+        if (!box) {
+            mermaidDraining = false;
+            onMermaidIdle();
+            return;
+        }
+        var gen = docGen;
+        enqueueMermaidTask(function () {
+            if (gen !== docGen || !box.isConnected) return false;
+            if (box.getAttribute('data-mermaid-state') !== 'pending') return false;
+            var libTask = window.mermaid ? Promise.resolve(true)
+                : loadVendorScript(['mermaid', 'mermaid' + '.min.js'].join('/'));
+            return libTask.then(function (ok) {
+                if (gen !== docGen || !box.isConnected) return false;
+                if (!ok) {
+                    renderMermaidErrorCard(box, box.getAttribute('data-src') || '', 'Mermaid 库加载失败');
+                    if (gen === docGen) mermaidRenderedInDoc++;
+                    return false;
+                }
+                return renderMermaidBox(box).then(function (done) {
+                    if (gen === docGen) mermaidRenderedInDoc++;
+                    return done;
+                });
+            });
+        }).then(function () {
+            if (mermaidDraining) pumpMermaidQueue();
+        });
+    }
+
+    function onMermaidIdle() {
+        if (!diagramsReadySent && mermaidRenderedInDoc > 0) {
+            diagramsReadySent = true;
+            post('perf', 'diagramsReady');
+            notifyDiagramsReady();
+        }
+        var list = mermaidIdleWaiters.slice();
+        mermaidIdleWaiters = [];
+        for (var i = 0; i < list.length; i++) {
+            try { list[i](); } catch (e) { }
+        }
+    }
+
+    function resetMermaidDocState() {
+        mermaidQueue = [];
+        if (mermaidObserver) {
+            try { mermaidObserver.disconnect(); } catch (e) { }
+            mermaidObserver = null;
+        }
+        mermaidRenderedInDoc = 0;
+        diagramsReadySent = false;
+        pendingDiagramRestore = null;
+    }
+
+    function ensureAllMermaidRendered() {
+        if (!root) return Promise.resolve();
+        var boxes = root.querySelectorAll('div.mermaid[data-src]');
+        for (var i = 0; i < boxes.length; i++) {
+            var box = boxes[i];
+            var state = box.getAttribute('data-mermaid-state');
+            if (state === 'done' || state === 'error' || state === 'rendering') continue;
+            if (mermaidObserver) {
+                try { mermaidObserver.unobserve(box.parentNode || box); } catch (e) { }
+            }
+            if (box.getAttribute('data-mermaid-queued') === '1') continue;
+            box.setAttribute('data-mermaid-queued', '1');
+            mermaidQueue.push(box);
+        }
+        requestMermaidDrain();
+        if (!mermaidDraining && mermaidQueue.length === 0) return Promise.resolve();
+        return new Promise(function (resolve) {
+            mermaidIdleWaiters.push(resolve);
+        });
+    }
+
+    function renderMermaid(scope) {
+        renderOptionalDiagrams(scope);
+        var boxes = prepareMermaidBoxes(scope);
+        if (boxes.length === 0) return null;
+        if (exporting) {
+            for (var e = 0; e < boxes.length; e++) {
+                boxes[e].setAttribute('data-mermaid-queued', '1');
+                mermaidQueue.push(boxes[e]);
+            }
+            requestMermaidDrain();
+            return mermaidChain;
+        }
+        var canLazy = typeof window.IntersectionObserver === 'function';
+        if (!canLazy) {
+            for (var i = 0; i < boxes.length; i++) scheduleMermaidBox(boxes[i]);
+            return mermaidChain;
+        }
+        if (!mermaidObserver) {
+            mermaidObserver = new IntersectionObserver(function (entries) {
+                for (var k = 0; k < entries.length; k++) {
+                    var ent = entries[k];
+                    if (!ent.isIntersecting) continue;
+                    var wrap = ent.target;
+                    var box = wrap && wrap.querySelector ? wrap.querySelector('.mermaid') : null;
+                    if (!box) continue;
+                    try { mermaidObserver.unobserve(wrap); } catch (e) { }
+                    scheduleMermaidBox(box);
+                }
+            }, { root: null, rootMargin: '400px 0px', threshold: 0.01 });
+        }
+        for (var m = 0; m < boxes.length; m++) {
+            var host = boxes[m].parentNode || boxes[m];
+            try { mermaidObserver.observe(host); } catch (e) { scheduleMermaidBox(boxes[m]); }
+        }
+        return mermaidChain;
+    }
+
+    // 切主题时重画：仅重画已渲染/已失败的图，懒加载队列中的等待可视区触发
     function rerenderMermaid() {
         var nodes = root.querySelectorAll('div.mermaid[data-src]');
         if (nodes.length === 0) return Promise.resolve();
-        for (var i = 0; i < nodes.length; i++) {
-            nodes[i].removeAttribute('data-processed');
-            nodes[i].removeAttribute('data-layout-mode');
-            nodes[i].textContent = nodes[i].getAttribute('data-src') || '';
+        var list = Array.prototype.slice.call(nodes);
+        var scheduled = false;
+        for (var i = 0; i < list.length; i++) {
+            var box = list[i];
+            var state = box.getAttribute('data-mermaid-state');
+            if (state === 'pending' || state === 'rendering') continue;
+            box.setAttribute('data-mermaid-state', 'pending');
+            box.removeAttribute('data-mermaid-queued');
+            box.removeAttribute('data-processed');
+            if (mermaidObserver) {
+                try { mermaidObserver.unobserve(box.parentNode || box); } catch (e) { }
+            }
+            scheduleMermaidBox(box);
+            scheduled = true;
         }
-        return runMermaid(Array.prototype.slice.call(nodes));
+        return scheduled ? mermaidChain : Promise.resolve();
     }
 
-    var mermaidChain = Promise.resolve();
-
-    function applyReadableMermaidLayout(box, mode) {
-        if (!box) return Promise.resolve();
-        var src = box.getAttribute('data-src') || '';
-        var wrap = ensureMermaidWrapper(box);
-        var containerW = (wrap && wrap.clientWidth) || (root && root.clientWidth) || window.innerWidth || 860;
-        var themeVars = mermaidTheme();
-
-        if (mode === 'multicolumn' && isMindmapSource(src)) {
-            var mmSvg = buildMultiColumnMindmapSvg(src, containerW, themeVars);
-            if (mmSvg) {
-                box.innerHTML = '';
-                box.appendChild(mmSvg);
-                box.setAttribute('data-layout-mode', 'multicolumn');
-                enhanceMermaidInteractive(box);
-                updateMermaidToolbar(box);
-                return Promise.resolve();
-            }
-        }
-
-        if (mode === 'vertical' && isHorizontalFlowchart(src) && window.mermaid) {
-            var tdSrc = normalizeFlowchartToTd(src);
-            box.removeAttribute('data-processed');
-            box.textContent = tdSrc;
-            box.setAttribute('data-layout-mode', 'vertical');
-            return Promise.resolve(window.mermaid.run({ nodes: [box], suppressErrors: true }))
-                .then(function () { enhanceMermaidInteractive(box); updateMermaidToolbar(box); })
-                .catch(function () { });
-        }
-
-        if (window.mermaid) {
-            box.removeAttribute('data-processed');
-            box.textContent = src;
-            box.setAttribute('data-layout-mode', 'original');
-            return Promise.resolve(window.mermaid.run({ nodes: [box], suppressErrors: true }))
-                .then(function () { enhanceMermaidInteractive(box); updateMermaidToolbar(box); })
-                .catch(function () { });
-        }
-        return Promise.resolve();
+    // 提供给 IR 原地预览等外部容器：复用统一初始化与串行队列
+    function renderMermaidInto(el, src) {
+        if (!el) return Promise.resolve(false);
+        el.setAttribute('data-src', src || '');
+        el.setAttribute('data-mermaid-state', 'pending');
+        el.removeAttribute('data-mermaid-queued');
+        el.removeAttribute('data-processed');
+        return enqueueMermaidTask(function () {
+            var libTask = window.mermaid ? Promise.resolve(true)
+                : loadVendorScript(['mermaid', 'mermaid' + '.min.js'].join('/'));
+            return libTask.then(function (ok) {
+                if (!ok) {
+                    renderMermaidErrorCard(el, src || '', 'Mermaid 库未加载');
+                    return false;
+                }
+                return renderMermaidBox(el);
+            });
+        });
     }
 
     function updateMermaidToolbar(box) {
         var wrap = ensureMermaidWrapper(box);
         if (!wrap || exporting) return;
-        var src = box.getAttribute('data-src') || '';
-        var mode = box.getAttribute('data-layout-mode') || 'original';
-        var svg = box.querySelector('svg');
-        var containerW = wrap.clientWidth || (root && root.clientWidth) || window.innerWidth || 860;
-        var nat = getSvgNaturalSize(svg);
-
-        var canMultiCol = isMindmapSource(src) && !!parseMindmapSource(src);
-        var canVertical = isHorizontalFlowchart(src) && (mode === 'vertical' || nat.width > Math.max(containerW * 1.1, 760));
-
         var tb = wrap.querySelector('.mermaid-toolbar');
         if (!tb) {
             tb = document.createElement('div');
             tb.className = 'mermaid-toolbar';
+            var focusBtn = document.createElement('button');
+            focusBtn.type = 'button';
+            focusBtn.className = 'mermaid-tb-btn';
+            focusBtn.textContent = '专注查看';
+            focusBtn.title = '在大图查看器中打开（缩放 / 平移 / 节点搜索 / 矢量导出）';
+            focusBtn.addEventListener('click', function (e) {
+                e.stopPropagation();
+                var curSvg = box.querySelector('svg');
+                if (curSvg && ensureLightboxSingleton()) ensureLightboxSingleton().openSvg(curSvg, box);
+            });
+            tb.appendChild(focusBtn);
             wrap.appendChild(tb);
         }
-        tb.innerHTML = '';
-
-        if (canMultiCol) {
-            var mmBtn = document.createElement('button');
-            mmBtn.type = 'button';
-            mmBtn.className = 'mermaid-tb-btn';
-            mmBtn.textContent = mode === 'multicolumn' ? '原图' : '分栏排版';
-            mmBtn.title = '切换可读多列排版（保持正文字号不缩小）';
-            mmBtn.addEventListener('click', function (e) {
-                e.stopPropagation();
-                applyReadableMermaidLayout(box, mode === 'multicolumn' ? 'original' : 'multicolumn');
-            });
-            tb.appendChild(mmBtn);
-        } else if (canVertical) {
-            var vBtn = document.createElement('button');
-            vBtn.type = 'button';
-            vBtn.className = 'mermaid-tb-btn';
-            vBtn.textContent = mode === 'vertical' ? '原布局' : '纵向列宽';
-            vBtn.title = '切换为纵向可读列宽布局';
-            vBtn.addEventListener('click', function (e) {
-                e.stopPropagation();
-                applyReadableMermaidLayout(box, mode === 'vertical' ? 'original' : 'vertical');
-            });
-            tb.appendChild(vBtn);
-        }
-
-        var focusBtn = document.createElement('button');
-        focusBtn.type = 'button';
-        focusBtn.className = 'mermaid-tb-btn';
-        focusBtn.textContent = '专注查看';
-        focusBtn.title = '在 Focus Mode 中打开（25%-400% 缩放、小地图、节点搜索、矢量导出）';
-        focusBtn.addEventListener('click', function (e) {
-            e.stopPropagation();
-            var curSvg = box.querySelector('svg');
-            if (curSvg && ensureLightboxSingleton()) ensureLightboxSingleton().openSvg(curSvg, box);
-        });
-        tb.appendChild(focusBtn);
-    }
-
-    function postProcessMermaidContainers(containers) {
-        var themeVars = mermaidTheme();
-        for (var i = 0; i < containers.length; i++) {
-            var box = containers[i];
-            if (!box) continue;
-            var src = box.getAttribute('data-src') || '';
-            var wrap = ensureMermaidWrapper(box);
-            var containerW = (wrap && wrap.clientWidth) || (root && root.clientWidth) || window.innerWidth || 860;
-            var svg = box.querySelector('svg');
-            var nat = getSvgNaturalSize(svg);
-
-            // 大 mindmap 自动切换多列可读排版，不整体缩小字号
-            if (isMindmapSource(src) && !box.getAttribute('data-layout-mode')) {
-                var parsed = parseMindmapSource(src);
-                var topBranches = parsed && parsed.children ? parsed.children.length : 0;
-                if (topBranches >= 4 || nat.width > Math.max(containerW * 1.15, 920)) {
-                    var mmSvg = buildMultiColumnMindmapSvg(src, containerW, themeVars);
-                    if (mmSvg) {
-                        box.innerHTML = '';
-                        box.appendChild(mmSvg);
-                        box.setAttribute('data-layout-mode', 'multicolumn');
-                    }
-                }
-            }
-
-            // 超宽横向 flowchart 自动给出纵向可读列宽排版
-            if (isHorizontalFlowchart(src) && !box.getAttribute('data-layout-mode') && window.mermaid) {
-                var nodeCount = svg ? svg.querySelectorAll('.node').length : 0;
-                if (nodeCount >= 6 && nat.width > Math.max(containerW * 1.6, 1100)) {
-                    applyReadableMermaidLayout(box, 'vertical');
-                    continue;
-                }
-            }
-
-            if (!box.getAttribute('data-layout-mode')) box.setAttribute('data-layout-mode', 'original');
-            enhanceMermaidInteractive(box);
-            updateMermaidToolbar(box);
-        }
-        bindMermaidLightbox(containers);
-    }
-
-    function runMermaid(containers) {
-        if (!containers || containers.length === 0) return Promise.resolve();
-        for (var p = 0; p < containers.length; p++) containers[p].removeAttribute('data-processed');
-
-        if (!window.mermaid) {
-            // 即使 Mermaid JS 未加载，大 mindmap 仍可用多列 SVG 直接渲染
-            var fallbackDone = false;
-            var themeVars = mermaidTheme();
-            for (var j = 0; j < containers.length; j++) {
-                var box = containers[j];
-                var src = box.getAttribute('data-src') || '';
-                if (isMindmapSource(src)) {
-                    var mmSvg = buildMultiColumnMindmapSvg(src, (root && root.clientWidth) || 860, themeVars);
-                    if (mmSvg) {
-                        box.innerHTML = '';
-                        box.appendChild(mmSvg);
-                        box.setAttribute('data-layout-mode', 'multicolumn');
-                        enhanceMermaidInteractive(box);
-                        updateMermaidToolbar(box);
-                        fallbackDone = true;
-                        continue;
-                    }
-                }
-                var pre2 = document.createElement('pre');
-                pre2.className = 'mermaid-failed';
-                pre2.textContent = box.textContent;
-                box.parentNode.replaceChild(pre2, box);
-            }
-            if (fallbackDone) bindMermaidLightbox(containers);
-            return Promise.resolve();
-        }
-
-        // 串行队列：快速连续切换主题时避免多次 mermaid.run 并发踩同一个容器
-        mermaidChain = mermaidChain.then(function () {
-            try {
-                window.mermaid.initialize({
-                    startOnLoad: false,
-                    securityLevel: 'strict',
-                    theme: 'base',
-                    darkMode: isDark(),
-                    useMaxWidth: false,
-                    fontSize: 15,
-                    fontFamily: getComputedStyle(document.body).fontFamily,
-                    flowchart: { useMaxWidth: false, wrappingWidth: 260, nodeSpacing: 36, rankSpacing: 48 },
-                    mindmap: { useMaxWidth: false, padding: 14, maxNodeWidth: 220 },
-                    sequence: { useMaxWidth: false },
-                    gantt: { useMaxWidth: false },
-                    themeVariables: mermaidTheme()
-                });
-                return Promise.resolve(window.mermaid.run({ nodes: containers, suppressErrors: true }))
-                    .then(function () { postProcessMermaidContainers(containers); })
-                    .catch(function () { /* 单张图画不出来不影响别的 */ });
-            } catch (e) {
-                return Promise.resolve();
-            }
-        });
-        return mermaidChain;
     }
 
     function bindMermaidLightbox(containers) {
@@ -939,10 +819,11 @@
             var box = containers[i];
             if (!box || box.getAttribute('data-lb') === '1') continue;
             box.setAttribute('data-lb', '1');
-            box.title = '点击进入 Focus Mode / 导出 SVG·PNG·PDF · Ctrl+点击跳源码行';
+            box.title = '点击进入大图查看 / 导出 SVG·PNG·PDF · Ctrl+点击跳源码行';
             (function (el) {
                 el.addEventListener('click', function (ev) {
                     if (ev.target && ev.target.closest && ev.target.closest('.mermaid-toolbar')) return;
+                    if (ev.target && ev.target.closest && ev.target.closest('.mermaid-error')) return;
 
                     // Ctrl/⌘ + 点击节点 -> 跳到对应源码行
                     if (ev.ctrlKey || ev.metaKey) {
@@ -1556,20 +1437,121 @@
         }
     }
 
-    // 单例灯箱 & Diagram Focus Mode：支持 25%-400% 缩放、平移、小地图、节点搜索与 SVG / 2x PNG / 矢量 PDF 导出。
+    // 单例灯箱 & Diagram Focus Mode：SVG 大图复用 svg-pan-zoom（BSD-2-Clause）做平移/缩放/适配，
+    // 克隆体统一加 lb- 前缀重写 id / CSS 选择器 / url(#id) / href，消除与正文 SVG 的同 DOM ID 与样式污染。
     var lightboxApi = null;
+    var svgPanZoomVendorPath = 'svg-pan-zoom/svg-pan-zoom.min.js';
+    var svgPanZoomLoadPromise = null;
+
+    function loadSvgPanZoom() {
+        if (window.svgPanZoom) return Promise.resolve(true);
+        if (svgPanZoomLoadPromise) return svgPanZoomLoadPromise;
+        svgPanZoomLoadPromise = loadVendorScript(svgPanZoomVendorPath).then(function (ok) {
+            if (!ok) svgPanZoomLoadPromise = null;
+            return !!(ok && window.svgPanZoom);
+        });
+        return svgPanZoomLoadPromise;
+    }
+
+    // 克隆 SVG 的 ID 与引用统一加前缀，避免和正文 SVG 的 <style> / id 冲突
+    function prefixSvgCloneIds(rootSvg, prefix) {
+        if (!rootSvg || !rootSvg.querySelectorAll) return;
+        var idMap = {};
+        var all = [rootSvg].concat(Array.prototype.slice.call(rootSvg.querySelectorAll('*')));
+        for (var i = 0; i < all.length; i++) {
+            var id = all[i].getAttribute ? all[i].getAttribute('id') : null;
+            if (id && !Object.prototype.hasOwnProperty.call(idMap, id)) {
+                idMap[id] = prefix + id;
+            }
+        }
+        var hasIds = false;
+        for (var k in idMap) { if (Object.prototype.hasOwnProperty.call(idMap, k)) { hasIds = true; break; } }
+        if (!hasIds) return;
+
+        for (var n = 0; n < all.length; n++) {
+            var el = all[n];
+            var oldId = el.getAttribute ? el.getAttribute('id') : null;
+            if (oldId && idMap[oldId]) el.setAttribute('id', idMap[oldId]);
+        }
+
+        function rewriteUrlRefs(text) {
+            return String(text).replace(/url\(\s*(['"]?)#([^)'"\s]+)\1\s*\)/g, function (m, q, ref) {
+                return idMap[ref] ? ('url(' + (q || '') + '#' + idMap[ref] + (q || '') + ')') : m;
+            });
+        }
+        function rewriteCss(text) {
+            var s = rewriteUrlRefs(text);
+            return s.replace(/#([A-Za-z_][\w:-]*)/g, function (m, ref) {
+                return idMap[ref] ? ('#' + idMap[ref]) : m;
+            });
+        }
+        function rewriteAriaList(value) {
+            return String(value).split(/\s+/).map(function (tok) {
+                return idMap[tok] ? idMap[tok] : tok;
+            }).join(' ');
+        }
+
+        for (var j = 0; j < all.length; j++) {
+            var node = all[j];
+            var tag = (node.tagName || '').toLowerCase();
+            if (tag === 'style') {
+                node.textContent = rewriteCss(node.textContent || '');
+                continue;
+            }
+            if (!node.attributes) continue;
+            var attrs = Array.prototype.slice.call(node.attributes);
+            for (var a = 0; a < attrs.length; a++) {
+                var attr = attrs[a];
+                var name = String(attr.name).toLowerCase();
+                if (name === 'id') continue;
+                var val = attr.value;
+                if (!val || val.indexOf('#') < 0) continue;
+                if (name === 'href' || name === 'xlink:href') {
+                    if (val.charAt(0) === '#' && idMap[val.slice(1)]) {
+                        node.setAttribute(attr.name, '#' + idMap[val.slice(1)]);
+                    }
+                } else if (name === 'aria-labelledby' || name === 'aria-describedby') {
+                    node.setAttribute(attr.name, rewriteAriaList(val));
+                } else if (val.indexOf('url(') >= 0) {
+                    node.setAttribute(attr.name, rewriteUrlRefs(val));
+                }
+            }
+        }
+    }
+
+    function parseSvgXmlToElement(xml) {
+        if (!xml) return null;
+        try {
+            if (window.DOMParser) {
+                var doc = new DOMParser().parseFromString(xml, 'image/svg+xml');
+                var docEl = doc && doc.documentElement;
+                if (docEl && String(docEl.nodeName).toLowerCase() === 'svg') {
+                    return document.importNode(docEl, true);
+                }
+            }
+        } catch (e) { }
+        try {
+            var holder = document.createElement('div');
+            holder.innerHTML = xml;
+            return holder.querySelector('svg');
+        } catch (e2) {
+            return null;
+        }
+    }
 
     function ensureLightboxSingleton() {
         if (lightboxApi) return lightboxApi;
 
         var overlay = null, imgStage = null, svgStage = null, svgActions = null;
         var zoomBar = null, zoomPctEl = null, searchBox = null, searchInput = null, searchCountEl = null;
-        var minimapEl = null, minimapVp = null, minimapSvgHost = null, minimapDragging = false;
         var currentSvgXml = '', currentSvgSize = { width: 800, height: 600 }, currentSourceBox = null;
         var mode = 'img'; // 'img' | 'svg'
         var scale = 1, dragging = false, moved = false;
         var startX = 0, startY = 0, originX = 0, originY = 0, offsetX = 0, offsetY = 0;
         var searchMatches = [], searchIndex = -1;
+        var panZoom = null;
+        var openSeq = 0;
+        var svgDragStart = null, svgDragged = false;
 
         function ensureDom() {
             if (overlay) return;
@@ -1681,11 +1663,13 @@
             savePngBtn.textContent = '保存 PNG';
             savePngBtn.addEventListener('click', function (e) {
                 e.stopPropagation();
-                var svg = svgStage ? svgStage.querySelector('svg') : null;
-                if (!svg) return;
+                // 始终从干净的 currentSvgXml 重新解析栅格化，避免把 svg-pan-zoom 的 viewport/矩阵带进导出
+                if (!currentSvgXml) return;
+                var cleanSvg = parseSvgXmlToElement(currentSvgXml);
+                if (!cleanSvg) return;
                 savePngBtn.disabled = true;
                 savePngBtn.textContent = '生成中…';
-                svgToPngDataUrl(svg, 2, cssVar('--bg', '#FFFFFF')).then(function (dataUrl) {
+                svgToPngDataUrl(cleanSvg, 2, cssVar('--bg', '#FFFFFF')).then(function (dataUrl) {
                     savePngBtn.disabled = false;
                     savePngBtn.textContent = '保存 PNG';
                     var comma = dataUrl ? dataUrl.indexOf(',') : -1;
@@ -1738,8 +1722,18 @@
             svgStage = document.createElement('div');
             svgStage.className = 'lightbox-svg-stage';
             svgStage.style.display = 'none';
+            svgStage.addEventListener('mousedown', function (e) {
+                if (mode !== 'svg' || !panZoom) return;
+                svgDragStart = { x: e.clientX, y: e.clientY };
+                svgDragged = false;
+            });
+            window.addEventListener('mousemove', function (e) {
+                if (!svgDragStart || mode !== 'svg') return;
+                if (Math.abs(e.clientX - svgDragStart.x) > 4 || Math.abs(e.clientY - svgDragStart.y) > 4) svgDragged = true;
+            });
+            window.addEventListener('mouseup', function () { svgDragStart = null; });
             svgStage.addEventListener('click', function (e) {
-                if (moved) return;
+                if (svgDragged) { svgDragged = false; return; }
                 if (e.ctrlKey || e.metaKey) {
                     if (currentSourceBox) {
                         e.preventDefault();
@@ -1758,25 +1752,9 @@
             });
             overlay.appendChild(svgStage);
 
-            // 右下角小地图（仅 SVG Focus Mode 显示）
-            minimapEl = document.createElement('div');
-            minimapEl.className = 'lightbox-minimap';
-            minimapSvgHost = document.createElement('div');
-            minimapSvgHost.style.cssText = 'width:100%;height:100%;display:flex;align-items:center;justify-content:center;';
-            minimapVp = document.createElement('div');
-            minimapVp.className = 'lightbox-minimap-vp';
-            minimapEl.appendChild(minimapSvgHost);
-            minimapEl.appendChild(minimapVp);
-            minimapEl.addEventListener('mousedown', function (e) {
-                e.stopPropagation();
-                minimapDragging = true;
-                panFromMinimap(e);
-            });
-            overlay.appendChild(minimapEl);
-
             var hint = document.createElement('div');
             hint.className = 'lightbox-hint';
-            hint.textContent = '滚轮缩放(25%–400%) · 拖动平移 · 右下角小地图导航 · Ctrl+F 搜索节点 · 双击还原 · Esc 关闭';
+            hint.textContent = '滚轮以光标为中心缩放(25%–400%) · 拖拽平移 · 适应窗口 · Ctrl+F 搜索节点 · Esc 关闭';
             overlay.appendChild(hint);
             document.body.appendChild(overlay);
 
@@ -1785,16 +1763,19 @@
                 if (e.target === overlay) close();
             });
             overlay.addEventListener('wheel', function (e) {
+                if (mode !== 'img') return; // SVG 大图由 svg-pan-zoom 接管
                 e.preventDefault();
                 e.stopPropagation();
-                zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15);
+                setScale(scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15));
             }, { passive: false });
             overlay.addEventListener('dblclick', function (e) {
-                if (e.target && e.target.closest && e.target.closest('.lightbox-search, .lightbox-actions, .lightbox-minimap')) return;
-                reset();
+                if (e.target && e.target.closest && e.target.closest('.lightbox-search, .lightbox-actions')) return;
+                if (mode === 'svg') fitToViewport();
+                else reset();
             });
             overlay.addEventListener('mousedown', function (e) {
-                if (e.target && e.target.closest && e.target.closest('.lightbox-actions, .lightbox-search, .lightbox-minimap')) return;
+                if (mode !== 'img') return; // SVG 大图拖拽平移交给 svg-pan-zoom
+                if (e.target && e.target.closest && e.target.closest('.lightbox-actions, .lightbox-search')) return;
                 dragging = true;
                 moved = false;
                 startX = e.clientX; startY = e.clientY;
@@ -1802,8 +1783,7 @@
                 overlay.classList.add('dragging');
             });
             window.addEventListener('mousemove', function (e) {
-                if (minimapDragging) { panFromMinimap(e); return; }
-                if (!dragging) return;
+                if (mode !== 'img' || !dragging) return;
                 var dx = e.clientX - startX;
                 var dy = e.clientY - startY;
                 if (Math.abs(dx) > 4 || Math.abs(dy) > 4) moved = true;
@@ -1813,7 +1793,6 @@
             });
             window.addEventListener('mouseup', function () {
                 dragging = false;
-                minimapDragging = false;
                 if (overlay) overlay.classList.remove('dragging');
             });
             overlay.addEventListener('dragstart', function (e) { e.preventDefault(); });
@@ -1830,73 +1809,88 @@
                 else if (e.key === '-' || e.key === '_') { e.preventDefault(); setScale(scale / 1.2); }
                 else if (e.key === '0') { e.preventDefault(); reset(); }
             }, true);
+            window.addEventListener('resize', function () {
+                if (!isOpen() || mode !== 'svg') return;
+                if (panZoom) {
+                    try {
+                        panZoom.resize();
+                        panZoom.fit();
+                        panZoom.center();
+                        syncZoomFromCtm();
+                    } catch (err) { }
+                } else {
+                    fitToViewport();
+                }
+            });
         }
 
         function activeStage() {
             return mode === 'svg' ? svgStage : imgStage;
         }
 
-        function updateMinimap() {
-            if (!minimapEl || !minimapVp || mode !== 'svg') return;
-            var mmW = 180, mmH = 120;
-            var viewW = Math.max(1, window.innerWidth || 1200);
-            var viewH = Math.max(1, window.innerHeight || 800);
-            var contentW = Math.max(1, currentSvgSize.width * scale);
-            var contentH = Math.max(1, currentSvgSize.height * scale);
-
-            var fracW = Math.min(1, viewW / contentW);
-            var fracH = Math.min(1, viewH / contentH);
-            var vpW = Math.max(14, Math.round(mmW * fracW));
-            var vpH = Math.max(12, Math.round(mmH * fracH));
-            var centerX = 0.5 - (offsetX / contentW);
-            var centerY = 0.5 - (offsetY / contentH);
-            var left = Math.max(0, Math.min(mmW - vpW, Math.round(centerX * mmW - vpW / 2)));
-            var top = Math.max(0, Math.min(mmH - vpH, Math.round(centerY * mmH - vpH / 2)));
-
-            minimapVp.style.width = vpW + 'px';
-            minimapVp.style.height = vpH + 'px';
-            minimapVp.style.left = left + 'px';
-            minimapVp.style.top = top + 'px';
+        function updateZoomUi() {
+            if (zoomPctEl) zoomPctEl.textContent = Math.round(scale * 100) + '%';
         }
 
-        function panFromMinimap(e) {
-            if (!minimapEl) return;
-            var rect = minimapEl.getBoundingClientRect ? minimapEl.getBoundingClientRect() : { left: 0, top: 0, width: 180, height: 120 };
-            var nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
-            var ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
-            offsetX = (0.5 - nx) * currentSvgSize.width * scale;
-            offsetY = (0.5 - ny) * currentSvgSize.height * scale;
-            applyTransform();
+        function destroyPanZoom() {
+            if (panZoom) {
+                try { panZoom.destroy(); } catch (e) { }
+                panZoom = null;
+            }
         }
 
         function applyTransform() {
+            updateZoomUi();
+            if (mode === 'svg' && panZoom) return; // 由 svg-pan-zoom 更新 viewport 矩阵
             var target = activeStage();
             if (target) target.style.transform = 'translate(' + offsetX + 'px,' + offsetY + 'px) scale(' + scale + ')';
-            if (zoomPctEl) zoomPctEl.textContent = Math.round(scale * 100) + '%';
-            updateMinimap();
         }
 
         function setScale(nextScale) {
             var minS = mode === 'svg' ? 0.25 : 0.2;
             var maxS = mode === 'svg' ? 4.0 : 8.0;
-            scale = Math.max(minS, Math.min(maxS, nextScale));
+            var clamped = Math.max(minS, Math.min(maxS, Number(nextScale) || minS));
+            if (mode === 'svg' && panZoom) {
+                // zoomBy 相对当前 CTM 缩放；目标值用绝对缩放换算
+                var cur = getCtmZoom() || 1;
+                try { panZoom.zoomBy(clamped / cur); } catch (e) { }
+                scale = clamped;
+                updateZoomUi();
+                setTimeout(syncZoomFromCtm, 0);
+                return;
+            }
+            scale = clamped;
             applyTransform();
-        }
-
-        function zoom(factor) {
-            setScale(scale * factor);
         }
 
         function fitToViewport() {
             if (mode !== 'svg') { reset(); return; }
-            var vw = Math.max(200, (window.innerWidth || 1200) - 80);
-            var vh = Math.max(200, (window.innerHeight || 800) - 140);
+            if (panZoom) {
+                try {
+                    panZoom.resize();
+                    panZoom.fit();
+                    panZoom.center();
+                    syncZoomFromCtm();
+                } catch (e) { }
+                return;
+            }
+            var vw = Math.max(200, (window.innerWidth || 1200) * 0.92);
+            var vh = Math.max(200, (window.innerHeight || 800) * 0.84);
             var s = Math.min(vw / Math.max(1, currentSvgSize.width), vh / Math.max(1, currentSvgSize.height), 1.0);
             offsetX = 0; offsetY = 0;
             setScale(s);
         }
 
         function reset() {
+            if (mode === 'svg' && panZoom) {
+                try {
+                    panZoom.reset();
+                    panZoom.fit();
+                    panZoom.center();
+                    syncZoomFromCtm();
+                } catch (e) { }
+                return;
+            }
             scale = 1; offsetX = 0; offsetY = 0;
             applyTransform();
         }
@@ -1916,11 +1910,11 @@
                 if (searchCountEl) searchCountEl.textContent = '0/0';
                 return;
             }
-            var candidates = svgStage.querySelectorAll('.node, .mindmap-node, .mdv-mm-node, .cluster, text');
+            var candidates = svgStage.querySelectorAll('.node, .mindmap-node, .cluster, text');
             var seen = [];
             for (var i = 0; i < candidates.length; i++) {
                 var el = candidates[i];
-                if (el.tagName === 'text' && el.closest && el.closest('.node, .mindmap-node, .mdv-mm-node')) continue;
+                if (el.tagName === 'text' && el.closest && el.closest('.node, .mindmap-node')) continue;
                 var txt = (el.textContent || '').trim().toLowerCase();
                 if (!txt || txt.indexOf(q) < 0) continue;
                 if (seen.indexOf(el) >= 0) continue;
@@ -1942,15 +1936,26 @@
                 searchMatches[i].classList.toggle('lightbox-node-active', i === idx);
             if (searchCountEl) searchCountEl.textContent = (idx + 1) + '/' + searchMatches.length;
             var el = searchMatches[idx];
-            if (el && el.getBoundingClientRect) {
-                var r = el.getBoundingClientRect();
-                var vw = window.innerWidth || 1200;
-                var vh = window.innerHeight || 800;
-                if (r.width > 0 || r.height > 0) {
-                    offsetX += (vw / 2) - (r.left + r.width / 2);
-                    offsetY += (vh / 2) - (r.top + r.height / 2);
-                    applyTransform();
-                }
+            if (!el || !el.getBoundingClientRect) return;
+            if (panZoom) {
+                try {
+                    var elRect = el.getBoundingClientRect();
+                    var stageRect = svgStage.getBoundingClientRect();
+                    if (elRect.width > 0 || elRect.height > 0) {
+                        var dx = (stageRect.left + stageRect.width / 2) - (elRect.left + elRect.width / 2);
+                        var dy = (stageRect.top + stageRect.height / 2) - (elRect.top + elRect.height / 2);
+                        panZoom.panBy({ x: dx, y: dy });
+                    }
+                } catch (e) { }
+                return;
+            }
+            var r = el.getBoundingClientRect();
+            var vw = window.innerWidth || 1200;
+            var vh = window.innerHeight || 800;
+            if (r.width > 0 || r.height > 0) {
+                offsetX += (vw / 2) - (r.left + r.width / 2);
+                offsetY += (vh / 2) - (r.top + r.height / 2);
+                applyTransform();
             }
         }
 
@@ -1960,61 +1965,139 @@
             focusMatch(searchIndex);
         }
 
+        // svg-pan-zoom 的 getZoom() 是"相对 fit 基线"的缩放（fit 后恒为 1），
+        // 与用户直觉的绝对缩放不符。UI 统一以 viewport CTM（真实绝对缩放）为准。
+        function getCtmZoom() {
+            try {
+                var vp = svgStage && svgStage.querySelector('.svg-pan-zoom_viewport');
+                if (vp && vp.getCTM) {
+                    var m = vp.getCTM();
+                    if (m && isFinite(m.a) && m.a > 0) return m.a;
+                }
+            } catch (e) { }
+            return 0;
+        }
+
+        function syncZoomFromCtm() {
+            var z = getCtmZoom();
+            if (z > 0) scale = Math.max(0.25, Math.min(4, z));
+            updateZoomUi();
+        }
+
+        function initPanZoom(svgEl) {
+            destroyPanZoom();
+            try {
+                panZoom = window.svgPanZoom(svgEl, {
+                    viewportSelector: '.svg-pan-zoom_viewport',
+                    panEnabled: true,
+                    controlIconsEnabled: false,
+                    zoomEnabled: true,
+                    dblClickZoomEnabled: false,
+                    mouseWheelZoomEnabled: true,
+                    preventMouseEventsDefault: true,
+                    zoomScaleSensitivity: 0.25,
+                    minZoom: 0.25,
+                    maxZoom: 4,
+                    fit: true,
+                    center: true,
+                    contain: true,
+                    responsive: false,
+                    onZoom: function () { syncZoomFromCtm(); }
+                });
+                panZoom.resize();
+                panZoom.fit();
+                panZoom.center();
+                svgStage.style.transform = '';
+                // 程序化 fit 不触发 onZoom，且 CTM 在下一帧才落定：延后一帧同步缩放显示
+                syncZoomFromCtm();
+                if (typeof window.requestAnimationFrame === 'function') {
+                    window.requestAnimationFrame(function () { window.requestAnimationFrame(syncZoomFromCtm); });
+                } else {
+                    setTimeout(syncZoomFromCtm, 32);
+                }
+            } catch (e) {
+                destroyPanZoom();
+                post('pageWarn', 'svg-pan-zoom 初始化失败：' + mermaidErrorMessage(e));
+            }
+        }
+
         function openImage(img) {
             ensureDom();
+            openSeq++;
+            destroyPanZoom();
             mode = 'img';
             currentSvgXml = '';
             currentSourceBox = null;
             svgStage.style.display = 'none';
             svgStage.innerHTML = '';
+            svgStage.style.transform = '';
             svgActions.style.display = 'none';
             if (zoomBar) zoomBar.style.display = 'none';
             if (searchBox) searchBox.style.display = 'none';
-            if (minimapEl) minimapEl.style.display = 'none';
             imgStage.style.display = '';
             imgStage.src = img.currentSrc || img.src;
             imgStage.alt = img.alt || '';
-            reset();
+            scale = 1; offsetX = 0; offsetY = 0;
+            applyTransform();
             overlay.classList.add('on');
         }
 
         function openSvg(svgEl, sourceBox) {
             ensureDom();
+            var seq = ++openSeq;
+            destroyPanZoom();
             mode = 'svg';
             currentSourceBox = sourceBox || null;
             currentSvgSize = getSvgNaturalSize(svgEl);
-            var clone = svgEl.cloneNode(true);
+
+            // 先固化不含 viewport 包装/矩阵的干净 SVG 序列化结果，后续导出只认它
+            var cleanClone = svgEl.cloneNode(true);
+            cleanClone.removeAttribute('style');
             var svgNs = svgEl.namespaceURI || svgNsUri();
-            if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', svgNs);
-            if (!clone.getAttribute('width')) clone.setAttribute('width', String(Math.round(currentSvgSize.width)));
-            if (!clone.getAttribute('height')) clone.setAttribute('height', String(Math.round(currentSvgSize.height)));
-            currentSvgXml = new XMLSerializer().serializeToString(clone);
+            if (!cleanClone.getAttribute('xmlns')) cleanClone.setAttribute('xmlns', svgNs);
+            if (!cleanClone.getAttribute('viewBox')) {
+                cleanClone.setAttribute('viewBox', '0 0 ' + Math.max(1, Math.round(currentSvgSize.width)) + ' ' + Math.max(1, Math.round(currentSvgSize.height)));
+            }
+            cleanClone.setAttribute('width', String(Math.round(currentSvgSize.width)));
+            cleanClone.setAttribute('height', String(Math.round(currentSvgSize.height)));
+            currentSvgXml = new XMLSerializer().serializeToString(cleanClone);
 
             imgStage.style.display = 'none';
             imgStage.removeAttribute('src');
+            imgStage.alt = '';
+            imgStage.style.transform = '';
+
+            // 展示用副本从干净 XML 重新解析并加 lb- 前缀，避免和正文 SVG 同 ID / 同 <style> 选择器冲突
+            var display = parseSvgXmlToElement(currentSvgXml) || cleanClone;
+            prefixSvgCloneIds(display, 'lb-');
+            display.setAttribute('width', '100%');
+            display.setAttribute('height', '100%');
+            if (display.style) {
+                display.style.maxWidth = 'none';
+                display.style.maxHeight = 'none';
+            }
+
             svgStage.innerHTML = '';
-            svgStage.appendChild(clone);
+            svgStage.appendChild(display);
             svgStage.style.display = '';
+            svgStage.style.transform = '';
             svgActions.style.display = 'inline-flex';
             if (zoomBar) zoomBar.style.display = 'inline-flex';
             if (searchBox) searchBox.style.display = 'inline-flex';
             if (searchInput) searchInput.value = '';
             runNodeSearch('');
 
-            // 小地图缩略图
-            if (minimapEl && minimapSvgHost) {
-                var mmClone = clone.cloneNode(true);
-                mmClone.removeAttribute('width');
-                mmClone.removeAttribute('height');
-                mmClone.style.maxWidth = '100%';
-                mmClone.style.maxHeight = '100%';
-                minimapSvgHost.innerHTML = '';
-                minimapSvgHost.appendChild(mmClone);
-                minimapEl.style.display = 'flex';
-            }
-
-            reset();
+            // 先静态自适应展示，随后按需加载 svg-pan-zoom 升级为交互式平移缩放
+            scale = 1; offsetX = 0; offsetY = 0;
+            fitToViewport();
             overlay.classList.add('on');
+
+            loadSvgPanZoom().then(function (ok) {
+                if (seq !== openSeq || mode !== 'svg' || !overlay || !overlay.classList.contains('on')) return;
+                if (!ok || !display.isConnected) return;
+                if (typeof display.getCTM !== 'function' || typeof display.createSVGMatrix !== 'function') return;
+                initPanZoom(display);
+            });
         }
 
         function isOpen() {
@@ -2023,16 +2106,26 @@
 
         function close() {
             if (!overlay) return;
+            openSeq++;
+            destroyPanZoom();
             overlay.classList.remove('on');
+            overlay.classList.remove('dragging');
             imgStage.removeAttribute('src');
             imgStage.alt = '';
+            imgStage.style.transform = '';
             svgStage.innerHTML = '';
-            if (minimapSvgHost) minimapSvgHost.innerHTML = '';
+            svgStage.style.transform = '';
+            svgStage.style.display = 'none';
             currentSvgXml = '';
             currentSourceBox = null;
             clearSearchHighlight();
             searchMatches = [];
             searchIndex = -1;
+            if (searchInput) searchInput.value = '';
+            dragging = false;
+            moved = false;
+            svgDragStart = null;
+            svgDragged = false;
         }
 
         lightboxApi = {
@@ -2042,6 +2135,7 @@
             isOpen: isOpen,
             setScale: setScale,
             getScale: function () { return scale; },
+            fit: fitToViewport,
             searchNodes: runNodeSearch,
             getMatchCount: function () { return searchMatches.length; }
         };
@@ -2259,6 +2353,7 @@
             restoreDetach = null;
             detach();
         }
+        pendingDiagramRestore = null;
     }
 
     function scrollToSourceAnchor(sourceLine, sourceLineOffset) {
@@ -2308,6 +2403,9 @@
         };
 
         apply();
+        // 图表懒渲染会在 900ms 校正窗口之后异步撑高页面：在首次 diagramsReady 时再校正一次，
+        // 仍受 cancelRestore / 用户滚动取消保护
+        pendingDiagramRestore = apply;
         restoreTimers.push(setTimeout(apply, 260));
         restoreTimers.push(setTimeout(function () {
             apply();
@@ -2322,6 +2420,7 @@
         var stop = function () {
             for (var i = 0; i < restoreTimers.length; i++) clearTimeout(restoreTimers[i]);
             restoreTimers = [];
+            pendingDiagramRestore = null;
             var detach = restoreDetach;
             restoreDetach = null;
             if (detach) detach();
@@ -2382,6 +2481,7 @@
     function resetTransientDocState() {
         docGen++;
         cancelRestore();
+        resetMermaidDocState();
         if (M.extras) M.extras.stopAutoScroll(false);
         if (M.extras) M.extras.closeSlideshow(true);
         if (M.extras) M.extras.resetSpeech();
@@ -2529,7 +2629,6 @@
 
         var hasVendor = !!vendorBaseUrl();
         var needMath = hasVendor && !window.katex && (!!data.needMath || !!root.querySelector('.math'));
-        var needMermaid = hasVendor && !window.mermaid && (!!data.needMermaid || !!root.querySelector('pre > code.language-mermaid, pre > code.lang-mermaid'));
         var needHljs = hasVendor && !window.hljs && (!!data.needHighlight || !!root.querySelector('pre > code[class*="language-"], pre > code[class*="lang-"]'));
         var pending = [];
 
@@ -2553,16 +2652,8 @@
 
         setupHeadingAnchors();
 
-        if (needMermaid) {
-            pending.push(
-                loadVendorScript(['mermaid', 'mermaid' + '.min.js'].join('/')).then(function () {
-                    if (gen === docGen) return renderMermaid();
-                })
-            );
-        } else {
-            var mermaidReady = renderMermaid();
-            if (mermaidReady && typeof mermaidReady.then === 'function') pending.push(mermaidReady);
-        }
+        // 图表不再阻塞 ready：占位容器先同步替换，可视区内（IntersectionObserver）再懒加载渲染
+        renderMermaid();
 
         wrapTables();
         markFailedImages();
@@ -3188,6 +3279,10 @@
                 blockPreview: blockPreview
             });
         },
+        // 导出 / 打印 / 复制前强制渲染全部离屏懒加载图表
+        ensureAllMermaidRendered: function () {
+            return ensureAllMermaidRendered();
+        },
         mountDiagramPdfStage: function (svgXml, width, height) {
             var old = document.getElementById('diagram-pdf-stage');
             if (old && old.parentNode) old.parentNode.removeChild(old);
@@ -3662,7 +3757,6 @@
         var body = document.body;
         var hasVendor = !!vendorBaseUrl();
         var lazyMath = hasVendor && !window.katex && body && body.getAttribute('data-need-math') === '1';
-        var lazyMermaid = hasVendor && !window.mermaid && body && body.getAttribute('data-need-mermaid') === '1';
         var lazyHljs = hasVendor && !window.hljs && body && body.getAttribute('data-need-hljs') === '1';
         var pending = [];
 
@@ -3672,10 +3766,8 @@
         setupHeadingAnchors();
         setupTaskCheckboxes();
         // mermaid 要在 setupCodeBlocks 之后（它会把 mermaid 代码块整个换掉）。
-        if (!lazyMermaid) {
-            var mermaidReady = renderMermaid();
-            if (mermaidReady && typeof mermaidReady.then === 'function') pending.push(mermaidReady);
-        }
+        // 图表走懒渲染，不进入 pending，避免阻塞纯文本 ready；批次完成由 perf diagramsReady 通知
+        renderMermaid();
         wrapTables();
         markFailedImages();
         setupLightbox();
@@ -3747,6 +3839,8 @@
             });
             document.addEventListener('keydown', forwardShortcut, true);
             window.addEventListener('wheel', forwardWheel, { passive: false });
+            // 浏览器打印前强制渲染全部离屏图表，避免出现未渲染占位
+            window.addEventListener('beforeprint', function () { ensureAllMermaidRendered(); });
             document.addEventListener('mousedown', function (e) {
                 if (!M.extras) return;
                 if (!M.extras.bubbleContains(e.target)) M.extras.hideBubble();
@@ -3785,13 +3879,6 @@
             pending.push(
                 loadVendorScript(['vditor', 'dist', 'js', 'katex', 'katex' + '.min.js'].join('/')).then(function () {
                     if (initGen === docGen) renderMath();
-                })
-            );
-        }
-        if (lazyMermaid) {
-            pending.push(
-                loadVendorScript(['mermaid', 'mermaid' + '.min.js'].join('/')).then(function () {
-                    if (initGen === docGen) return renderMermaid();
                 })
             );
         }

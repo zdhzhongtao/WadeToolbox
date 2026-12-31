@@ -395,6 +395,7 @@ namespace MdViewer
 
             try
             {
+                await EnsureDiagramsReadyAsync();
                 await WaitForImagesAsync();
                 // 记下当前滚动位置：切换 capturing / 手机版式会改变布局高度，导出结束后要还原阅读位置
                 await _web.ExecuteScriptAsync("window.__mdviewerExportScrollY = window.scrollY || 0");

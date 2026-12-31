@@ -135,19 +135,20 @@ namespace MdViewer
             try
             {
                 StartupPerf.Mark("CtlCreateStart");
-                // 若用户刚关闭旧实例后在 1 秒内再次双击文档，旧 msedgewebview2 进程可能仍在释放目录锁
-                // 导致首次 CreateCoreWebView2ControllerAsync 抛 E_ABORT；短暂退避重试一次即可无缝恢复。
-                for (int attempt = 0; attempt < 2; attempt++)
+                // 若用户刚关闭旧实例后在 1 秒内再次双击文档，或系统资源紧张，旧 msedgewebview2 进程可能仍在释放目录锁
+                // 导致 CreateCoreWebView2ControllerAsync 抛 0x800700AA / E_ABORT；指数退避重试 3 次（250/500/1000ms）无缝恢复。
+                const int maxControllerAttempts = 4;
+                for (int attempt = 0; attempt < maxControllerAttempts; attempt++)
                 {
                     try
                     {
                         controller = await env.CreateCoreWebView2ControllerAsync(targetHwnd);
                         break;
                     }
-                    catch (System.Runtime.InteropServices.COMException) when (attempt == 0)
+                    catch (System.Runtime.InteropServices.COMException ex) when (attempt < maxControllerAttempts - 1 && IsTransientControllerError(ex.HResult))
                     {
                         StartupPerf.Mark("CtlRetry");
-                        await Task.Delay(350);
+                        await Task.Delay(250 << attempt);
                         if (_disposed) return null;
                     }
                 }
@@ -184,6 +185,14 @@ namespace MdViewer
                 if (parkingHwnd != IntPtr.Zero) WebViewSurface.DestroyParkingWindow(parkingHwnd);
                 throw;
             }
+        }
+
+        /// <summary>资源忙 / 中止类瞬时错误：仅这些错误值得退避重试，权限等其他 COM 错误直接上抛。</summary>
+        private static bool IsTransientControllerError(int hresult)
+        {
+            const int ERROR_BUSY = unchecked((int)0x800700AA);
+            const int E_ABORT = unchecked((int)0x80004004);
+            return hresult == ERROR_BUSY || hresult == E_ABORT;
         }
 
         public void SetBackground(Color color)
@@ -231,6 +240,24 @@ namespace MdViewer
             return View.CoreWebView2.ExecuteScriptAsync(script);
         }
 
+        /// <summary>
+        /// 失活 / 最小化时把 WebView 内存目标降到 Low（脚本仍可继续，不阻塞交互恢复），
+        /// 重新激活时恢复 Normal。
+        /// </summary>
+        public void SetMemoryUsageTargetLevel(bool low)
+        {
+            if (!IsReady) return;
+            try
+            {
+                CoreWebView2 core = View.CoreWebView2;
+                if (core == null) return;
+                core.MemoryUsageTargetLevel = low
+                    ? CoreWebView2MemoryUsageTargetLevel.Low
+                    : CoreWebView2MemoryUsageTargetLevel.Normal;
+            }
+            catch (Exception) { }
+        }
+
         /// <summary>窗口最小化后台闲置时挂起 Chromium 渲染进程以降低内存与 CPU 占用。</summary>
         public async Task<bool> TrySuspendAsync()
         {
@@ -239,7 +266,9 @@ namespace MdViewer
             {
                 CoreWebView2 core = View.CoreWebView2;
                 if (core == null || core.IsSuspended) return true;
-                return await core.TrySuspendAsync();
+                bool ok = await core.TrySuspendAsync();
+                try { core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low; } catch (Exception) { }
+                return ok;
             }
             catch (Exception)
             {
@@ -255,6 +284,10 @@ namespace MdViewer
             {
                 CoreWebView2 core = View.CoreWebView2;
                 if (core != null && core.IsSuspended) core.Resume();
+                if (core != null)
+                {
+                    try { core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal; } catch (Exception) { }
+                }
             }
             catch (Exception) { }
         }

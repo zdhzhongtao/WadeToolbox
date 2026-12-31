@@ -360,13 +360,11 @@
     function enhanceInsertedNodes(nodes) {
         if (!nodes || nodes.length === 0) return;
         var needMath = false;
-        var needMermaid = false;
         var needHljs = false;
 
         for (var i = 0; i < nodes.length; i++) {
             var n = nodes[i];
             if (!window.katex && (n.classList && n.classList.contains('math') || (n.querySelector && n.querySelector('.math')))) needMath = true;
-            if (!window.mermaid && n.querySelector && n.querySelector('pre > code.language-mermaid, pre > code.lang-mermaid')) needMermaid = true;
             if (!window.hljs && n.querySelector && n.querySelector('pre > code[class*="language-"]')) needHljs = true;
         }
 
@@ -387,13 +385,8 @@
             for (var c = 0; c < nodes.length; c++) M.setupCodeBlocks(nodes[c]);
         }
 
-        if (needMermaid) {
-            loadVendorScript(['mermaid', 'mermaid' + '.min.js'].join('/')).then(function () {
-                for (var j = 0; j < nodes.length; j++) if (nodes[j].isConnected) M.renderMermaid(nodes[j]);
-            });
-        } else {
-            for (var d = 0; d < nodes.length; d++) M.renderMermaid(nodes[d]);
-        }
+        // 图表走正文统一懒加载与串行队列（M.renderMermaid 内部按需加载库并加入 mermaidChain）
+        for (var d = 0; d < nodes.length; d++) M.renderMermaid(nodes[d]);
 
         for (var t = 0; t < nodes.length; t++) {
             M.wrapTables(nodes[t]);
@@ -997,56 +990,30 @@
         clearTimeout(inlinePreviewMermaidTimer);
         var seq = ++inlinePreviewSeq;
         inlinePreviewMermaidTimer = setTimeout(function () {
-            if (seq !== inlinePreviewSeq) return;
-            if (M.isMindmapSource && M.isMindmapSource(code) && M.buildMultiColumnMindmapSvg) {
-                var mmSvg = M.buildMultiColumnMindmapSvg(code, 540, M.mermaidTheme ? M.mermaidTheme() : {});
-                if (mmSvg && inlinePreviewBody) {
-                    inlinePreviewBody.innerHTML = '';
-                    inlinePreviewBody.appendChild(mmSvg);
-                    mmSvg.addEventListener('click', function () {
-                        var lb = M.getLightboxApi ? M.getLightboxApi() : null;
-                        if (lb && lb.openSvg) lb.openSvg(mmSvg, null);
-                    });
-                    return;
-                }
+            if (seq !== inlinePreviewSeq || !inlinePreviewBody) return;
+            if (!M.renderMermaidInto) {
+                inlinePreviewBody.innerHTML = '<div class="ir-ip-err">图表模块未就绪</div>';
+                return;
             }
-            function draw() {
+            var holder = document.createElement('div');
+            holder.className = 'mermaid';
+            inlinePreviewBody.innerHTML = '';
+            inlinePreviewBody.appendChild(holder);
+            // 复用正文统一初始化入口并纳入 mermaidChain 串行队列，isolated 预览不改正文图表配色
+            M.renderMermaidInto(holder, code).then(function (ok) {
                 if (seq !== inlinePreviewSeq || !inlinePreviewBody) return;
-                if (!window.mermaid) {
-                    inlinePreviewBody.innerHTML = '<div class="ir-ip-err">Mermaid 库未就绪</div>';
+                if (!ok) {
+                    inlinePreviewBody.innerHTML = '<div class="ir-ip-err">图表语法待完善…</div>';
                     return;
                 }
-                var holder = document.createElement('div');
-                holder.className = 'mermaid';
-                holder.textContent = code;
-                inlinePreviewBody.innerHTML = '';
-                inlinePreviewBody.appendChild(holder);
-                try {
-                    window.mermaid.initialize({
-                        startOnLoad: false,
-                        securityLevel: 'strict',
-                        theme: 'base',
-                        darkMode: M.isDark(),
-                        useMaxWidth: false,
-                        themeVariables: M.mermaidTheme ? M.mermaidTheme() : {}
+                var svg = holder.querySelector('svg');
+                if (svg) {
+                    svg.addEventListener('click', function () {
+                        var lb = M.getLightboxApi ? M.getLightboxApi() : null;
+                        if (lb && lb.openSvg) lb.openSvg(svg, null);
                     });
-                    Promise.resolve(window.mermaid.run({ nodes: [holder], suppressErrors: true })).then(function () {
-                        var svg = holder.querySelector('svg');
-                        if (svg) {
-                            svg.addEventListener('click', function () {
-                                var lb = M.getLightboxApi ? M.getLightboxApi() : null;
-                                if (lb && lb.openSvg) lb.openSvg(svg, null);
-                            });
-                        }
-                    }).catch(function () {
-                        inlinePreviewBody.innerHTML = '<div class="ir-ip-err">图表语法待完善…</div>';
-                    });
-                } catch (e) {
-                    inlinePreviewBody.innerHTML = '<div class="ir-ip-err">图表语法待完善…</div>';
                 }
-            }
-            if (window.mermaid) draw();
-            else loadVendorScript(['mermaid', 'mermaid' + '.min.js'].join('/')).then(draw);
+            });
         }, 350);
     }
 

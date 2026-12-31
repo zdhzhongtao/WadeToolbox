@@ -124,6 +124,7 @@ namespace MdViewer
         }
 
         private System.Windows.Threading.DispatcherTimer _idleSuspendTimer;
+        private System.Windows.Threading.DispatcherTimer _inactiveSuspendTimer;
 
         private void Window_StateChanged(object sender, EventArgs e)
         {
@@ -138,6 +139,7 @@ namespace MdViewer
 
             if (WindowState == WindowState.Minimized)
             {
+                if (_web != null && _web.IsReady) _web.SetMemoryUsageTargetLevel(true);
                 ScheduleIdleSuspend();
             }
             else
@@ -171,7 +173,33 @@ namespace MdViewer
         private void CancelIdleSuspendAndResume()
         {
             if (_idleSuspendTimer != null) _idleSuspendTimer.Stop();
+            if (_inactiveSuspendTimer != null) _inactiveSuspendTimer.Stop();
             if (_web != null && _web.IsReady) _web.Resume();
+            if (_web != null && _web.IsReady) _web.SetMemoryUsageTargetLevel(false);
+        }
+
+        /// <summary>窗口非活动持续 3 分钟且无未保存编辑 / 朗读 / 放映 / 自动滚动 / 后台任务时挂起渲染进程。</summary>
+        private void ScheduleInactiveSuspend()
+        {
+            if (_web == null || !_web.IsReady) return;
+            if (_inactiveSuspendTimer == null)
+            {
+                _inactiveSuspendTimer = new System.Windows.Threading.DispatcherTimer
+                {
+                    Interval = TimeSpan.FromMinutes(3)
+                };
+                _inactiveSuspendTimer.Tick += async (s, e) =>
+                {
+                    _inactiveSuspendTimer.Stop();
+                    if (IsActive || WindowState == WindowState.Minimized) return;
+                    if (_busy || _editDirty || _speakState != "stopped") return;
+                    if (_slideshowActive || _autoScrollSpeed > 0) return;
+                    if (_web != null && _web.IsReady)
+                        await _web.TrySuspendAsync();
+                };
+            }
+            _inactiveSuspendTimer.Stop();
+            _inactiveSuspendTimer.Start();
         }
 
         private void Window_Activated(object sender, EventArgs e)
@@ -183,6 +211,8 @@ namespace MdViewer
         private void Window_Deactivated(object sender, EventArgs e)
         {
             _compactAltPending = false;
+            if (_web != null && _web.IsReady) _web.SetMemoryUsageTargetLevel(true);
+            ScheduleInactiveSuspend();
             SyncWindowBorderVisual(false);
         }
 

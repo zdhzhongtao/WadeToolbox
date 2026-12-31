@@ -2,6 +2,12 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:local="clr-namespace:MdViewer">
 
+    <!-- 语义圆角 token：卡片/主按钮 8（嵌套内层高光 7 = 8 - 1）、常规控件 6、徽标/状态链接/复选框 4 -->
+    <CornerRadius x:Key="RadiusCard">8</CornerRadius>
+    <CornerRadius x:Key="RadiusCardInner">7</CornerRadius>
+    <CornerRadius x:Key="RadiusControl">6</CornerRadius>
+    <CornerRadius x:Key="RadiusSmall">4</CornerRadius>
+
     <!-- ================= 键盘焦点 ================= -->
     <!-- 统一焦点框：1.5px 强调色内缩圆角边框，替代 WPF 默认虚线框；只作用于可聚焦控件，不改 Tab 顺序 -->
     <Style x:Key="AccentFocusVisual">
@@ -9,7 +15,7 @@
             <Setter.Value>
                 <ControlTemplate>
                     <Border BorderBrush="{DynamicResource ThemeAccent}" BorderThickness="1.5"
-                            CornerRadius="6" Margin="1" SnapsToDevicePixels="True" />
+                            CornerRadius="{StaticResource RadiusControl}" Margin="1" SnapsToDevicePixels="True" />
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
@@ -60,7 +66,7 @@
         <Setter Property="Background" Value="{DynamicResource ThemeCardBg}" />
         <Setter Property="BorderBrush" Value="{DynamicResource ThemeCardBorder}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="CornerRadius" Value="{StaticResource RadiusCard}" />
         <Setter Property="Padding" Value="16" />
     </Style>
 
@@ -78,10 +84,10 @@
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Grid>
-                        <Border x:Name="Bd" CornerRadius="8" Background="{TemplateBinding Background}"
+                        <Border x:Name="Bd" CornerRadius="{StaticResource RadiusCard}" Background="{TemplateBinding Background}"
                                 SnapsToDevicePixels="True" />
                         <!-- 悬停高亮单独一层做淡入，比直接换底色柔和 -->
-                        <Border x:Name="Hl" CornerRadius="8" Opacity="0"
+                        <Border x:Name="Hl" CornerRadius="{StaticResource RadiusCard}" Opacity="0"
                                 Background="{DynamicResource ThemeButtonAccentHover}" />
                         <ContentPresenter Margin="{TemplateBinding Padding}"
                                           HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -140,10 +146,10 @@
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Grid>
-                        <Border x:Name="Bd" CornerRadius="8" Background="{TemplateBinding Background}"
+                        <Border x:Name="Bd" CornerRadius="{StaticResource RadiusCard}" Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
                                 SnapsToDevicePixels="True" />
-                        <Border x:Name="Hl" CornerRadius="7" Margin="1" Opacity="0"
+                        <Border x:Name="Hl" CornerRadius="{StaticResource RadiusCardInner}" Margin="1" Opacity="0"
                                 Background="{DynamicResource ThemeHoverBg}" />
                         <ContentPresenter Margin="{TemplateBinding Padding}"
                                           HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -196,7 +202,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Grid>
-                        <Border x:Name="Bd" CornerRadius="8" Background="{TemplateBinding Background}"
+                        <Border x:Name="Bd" CornerRadius="{StaticResource RadiusCard}" Background="{TemplateBinding Background}"
                                 SnapsToDevicePixels="True" />
                         <ContentPresenter Margin="{TemplateBinding Padding}"
                                           HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -245,7 +251,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="TextBox">
-                    <Border x:Name="Bd" CornerRadius="6" Background="{TemplateBinding Background}"
+                    <Border x:Name="Bd" CornerRadius="{StaticResource RadiusControl}" Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
                         <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}"
                                       VerticalAlignment="Center" />
@@ -293,7 +299,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="TextBox">
-                    <Border x:Name="Bd" CornerRadius="6"
+                    <Border x:Name="Bd" CornerRadius="{StaticResource RadiusControl}"
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
@@ -337,7 +343,7 @@
                                     Visibility="Visible">
                                 <Button.Template>
                                     <ControlTemplate TargetType="Button">
-                                        <Border x:Name="ClearBd" CornerRadius="4" Background="{TemplateBinding Background}">
+                                        <Border x:Name="ClearBd" CornerRadius="{StaticResource RadiusSmall}" Background="{TemplateBinding Background}">
                                             <Path Width="9" Height="9" Stretch="Uniform"
                                                   HorizontalAlignment="Center" VerticalAlignment="Center"
                                                   Stroke="{TemplateBinding Foreground}" StrokeThickness="1.5"
@@ -411,7 +417,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ListBoxItem">
-                    <Border x:Name="Bd" Background="Transparent" CornerRadius="6"
+                    <Border x:Name="Bd" Background="Transparent" CornerRadius="{StaticResource RadiusControl}"
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter VerticalAlignment="Center" />
                     </Border>
@@ -463,7 +469,7 @@
                                 <Thumb>
                                     <Thumb.Template>
                                         <ControlTemplate TargetType="Thumb">
-                                            <Border x:Name="Bd" CornerRadius="3"
+                                            <Border x:Name="Bd" CornerRadius="{StaticResource RadiusSmall}"
                                                     Background="{DynamicResource ThemeScrollThumb}" />
                                             <ControlTemplate.Triggers>
                                                 <Trigger Property="IsMouseOver" Value="True">
@@ -527,7 +533,7 @@
         <Setter Property="Background" Value="{DynamicResource ThemeHoverBg}" />
         <Setter Property="BorderBrush" Value="{DynamicResource ThemeDivider}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="CornerRadius" Value="{StaticResource RadiusControl}" />
         <Setter Property="Padding" Value="9,4" />
         <Setter Property="Margin" Value="4" />
     </Style>
@@ -561,7 +567,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="6"
+                    <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="{StaticResource RadiusControl}"
                             SnapsToDevicePixels="True">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
@@ -594,7 +600,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="4"
+                    <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="{StaticResource RadiusSmall}"
                             Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
@@ -627,7 +633,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="5"
+                    <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="{StaticResource RadiusControl}"
                             SnapsToDevicePixels="True">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
@@ -663,7 +669,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ToggleButton">
-                    <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="5"
+                    <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="{StaticResource RadiusControl}"
                             SnapsToDevicePixels="True">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
@@ -702,7 +708,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="Bd" CornerRadius="6" Background="{TemplateBinding Background}"
+                    <Border x:Name="Bd" CornerRadius="{StaticResource RadiusControl}" Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
                             Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
                         <ContentPresenter TextElement.Foreground="{TemplateBinding Foreground}"
@@ -732,7 +738,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="MenuItem">
                     <Grid>
-                        <Border x:Name="Bd" Background="Transparent" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                        <Border x:Name="Bd" Background="Transparent" CornerRadius="{StaticResource RadiusControl}" Padding="{TemplateBinding Padding}">
                             <TextBlock Text="{TemplateBinding Header}" VerticalAlignment="Center"
                                        Foreground="{TemplateBinding Foreground}" />
                         </Border>

@@ -784,25 +784,44 @@ body.for-export #wiki-backlinks { display: none !important; }
 .mermaid-wrap {
     position: relative;
     margin: 1.4em 0;
+    /* 顶部预留 28px 给悬停工具条，避免遮挡图表右上角节点 */
+    padding-top: 28px;
 }
 
 .mermaid {
     margin: 1.4em 0;
     text-align: center;
-    overflow-x: auto;
     padding: 8px 0;
 }
 
 .mermaid-wrap > .mermaid {
     margin: 0;
+    padding: 0;
+    overflow-x: hidden;
 }
 
-.mermaid svg { max-width: none; height: auto; cursor: zoom-in; }
+/* 默认渲染回归 Mermaid 官方标准：按容器宽度等比自适应，不出现横向滚动条 */
+.mermaid svg {
+    display: block;
+    margin: 0 auto;
+    max-width: 100% !important;
+    width: 100%;
+    height: auto !important;
+    cursor: zoom-in;
+}
+
+/* 保险层：mermaid 对渲染期间的 transition 极其敏感（dagre 测量失真 → viewBox 膨胀）。
+   全局禁掉图表内容上的 transition / animation，不影响正文其余交互。 */
+svg foreignObject,
+svg foreignObject * {
+    transition: none !important;
+    animation: none !important;
+}
 
 .mermaid-toolbar {
     position: absolute;
-    top: 6px;
-    right: 8px;
+    top: 2px;
+    right: 0;
     display: flex;
     gap: 5px;
     opacity: 0;
@@ -843,15 +862,48 @@ body.for-export #wiki-backlinks { display: none !important; }
     cursor: pointer !important;
 }
 
-.mdv-multicolumn-svg {
-    display: block;
-    margin: 0 auto;
-    max-width: none;
-    cursor: zoom-in;
+/* 单图渲染失败：错误卡片（首行错误 + 折叠源码），不波及同页其他图 */
+.mermaid-error {
+    border: 1px solid var(--line);
+    border-left: 3px solid #D1242F;
+    border-radius: 6px;
+    background: var(--card);
+    padding: 10px 12px;
+    text-align: left;
+    cursor: default;
 }
 
-.mdv-mm-node { cursor: pointer; }
-.mdv-mm-node:hover > rect { stroke: var(--accent); }
+.mermaid-error-msg {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--fg);
+    word-break: break-word;
+}
+
+.mermaid-error-details {
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--fg-muted-aa);
+}
+
+.mermaid-error-details summary {
+    cursor: pointer;
+    user-select: none;
+}
+
+.mermaid-error-details pre {
+    margin: 6px 0 0;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: var(--bg);
+    color: var(--fg);
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-family: var(--font-code);
+    font-size: 12px;
+    line-height: 1.5;
+}
 
 /* 库没加载出来时把源码还回去，至少能看 */
 pre.mermaid-failed {
@@ -971,20 +1023,31 @@ img.zoomable { cursor: zoom-in; }
     user-select: none;
     transition: transform .06s linear;
 }
+/* SVG 大图舞台：明确视口尺寸，内部 svg 铺满，由 svg-pan-zoom 在 SVG 内用 CTM 矩阵驱动 */
 .lightbox-svg-stage {
-    max-width: 92vw;
-    max-height: 86vh;
-    padding: 20px;
+    width: 92vw;
+    height: 84vh;
+    padding: 0;
     background: var(--bg);
     border-radius: 8px;
     box-shadow: 0 12px 48px rgba(0, 0, 0, .5);
+    overflow: hidden;
     transform-origin: center center;
     user-select: none;
-    transition: transform .06s linear;
+    display: flex;
+    align-items: center;
+    justify-content: center;
 }
-.lightbox-svg-stage svg { max-width: 86vw; max-height: 80vh; height: auto; display: block; }
-.lightbox.dragging .lightbox-img,
-.lightbox.dragging .lightbox-svg-stage { transition: none; }
+.lightbox-svg-stage svg {
+    width: 100%;
+    height: 100%;
+    max-width: none !important;
+    max-height: none !important;
+    display: block;
+    cursor: grab;
+}
+.lightbox-svg-stage svg:active { cursor: grabbing; }
+.lightbox.dragging .lightbox-img { transition: none; }
 
 .lightbox-actions {
     position: absolute;
@@ -1037,36 +1100,6 @@ img.zoomable { cursor: zoom-in; }
     min-width: 34px;
     text-align: center;
     font-variant-numeric: tabular-nums;
-}
-.lightbox-minimap {
-    position: absolute;
-    right: 20px;
-    bottom: 44px;
-    width: 180px;
-    height: 120px;
-    display: none;
-    align-items: center;
-    justify-content: center;
-    background: rgba(15, 23, 42, .78);
-    border: 1px solid rgba(255, 255, 255, .26);
-    border-radius: 8px;
-    overflow: hidden;
-    cursor: crosshair;
-    z-index: 3;
-}
-.lightbox-minimap svg {
-    max-width: 100%;
-    max-height: 100%;
-    pointer-events: none;
-    opacity: .9;
-}
-.lightbox-minimap-vp {
-    position: absolute;
-    border: 2px solid var(--lightbox-accent);
-    background: rgba(59, 130, 246, .16);
-    border-radius: 2px;
-    pointer-events: none;
-    box-sizing: border-box;
 }
 .lightbox-node-match {
     outline: 2px solid #F59E0B;
@@ -1921,7 +1954,12 @@ body.mode-ir #source.ir-fallback-source {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after {
+    /* 必须排除 svg 子树：任何作用于 svg 内容的 transition 都会破坏 mermaid 的
+       dagre 尺寸测量 —— viewBox 膨胀数倍、图缩在角落、下方大面积空白。
+       测量发生在 mermaid 自建的 body 临时沙箱里，无法用 .mermaid 容器选择器覆盖。 */
+    *:not(svg):not(svg *),
+    *:not(svg):not(svg *)::before,
+    *:not(svg):not(svg *)::after {
         animation-duration: 0.01ms !important;
         transition-duration: 0.01ms !important;
         scroll-behavior: auto !important;

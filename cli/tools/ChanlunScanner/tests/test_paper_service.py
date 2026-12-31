@@ -13,6 +13,7 @@ from pathlib import Path
 import _path  # noqa: F401
 
 from chanlunascan.paper_trading import db as db_mod
+from chanlunascan.paper_trading.market import DataFrameDayStream
 from chanlunascan.paper_trading.service import PaperService
 from chanlunascan.paper_trading.synthetic import (
     generate_synthetic_panel,
@@ -35,8 +36,9 @@ class PaperServiceTest(unittest.TestCase):
         self._tmp.cleanup()
 
     def _create(self, **overrides) -> str:
+        name = overrides.pop("name", "unit-demo")
         job = self.svc.create_job(
-            name="unit-demo",
+            name=name,
             universe=["600000", "600001", "600002"],
             initial_cash=1_000_000,
             start_date="2024-01-02",
@@ -192,6 +194,150 @@ class PaperServiceTest(unittest.TestCase):
             "WHERE job_id=? AND param_key='market_source'", (jid,)).fetchone()
         self.assertIsNotNone(source)
         con.close()
+
+    def test_streaming_daily_matches_batch_daily(self):
+        batch_id = self._create(name="batch-daily")
+        stream_id = self._create(name="stream-daily")
+        batch = self.svc.start_job(
+            batch_id, df=self.df, events=self.events,
+            start="2024-01-02", end="2024-12-31",
+            engine_name="daily", market_meta={"source": "unit-batch"})
+        stream_source = DataFrameDayStream(self.df)
+        streamed = self.svc.start_job(
+            stream_id, start="2024-01-02", end="2024-12-31",
+            engine_name="daily", market_meta={"source": "unit-stream"},
+            stream_source=stream_source)
+
+        self.assertTrue(streamed["streaming"])
+        self.assertEqual(
+            batch["counts"]["fills"], streamed["counts"]["fills"])
+        self.assertEqual(
+            batch["counts"]["equity"], streamed["counts"]["equity"])
+
+        def ledger_snapshot(job_id):
+            con = sqlite3.connect(self.db)
+            try:
+                equity = con.execute(
+                    "SELECT trade_date,cash,market_value,equity,"
+                    "position_count FROM equity_snapshots "
+                    "WHERE job_id=? ORDER BY trade_date", (job_id,)).fetchall()
+                fills = con.execute(
+                    """
+                    SELECT f.fill_date,o.wind_code,o.side,f.shares,
+                           f.fill_price,f.commission,f.stamp_tax
+                    FROM fills f JOIN orders o ON o.id=f.order_id
+                    WHERE f.job_id=? ORDER BY f.fill_date,o.wind_code,o.side
+                    """, (job_id,)).fetchall()
+                return equity, fills
+            finally:
+                con.close()
+
+        batch_equity, batch_fills = ledger_snapshot(batch_id)
+        stream_equity, stream_fills = ledger_snapshot(stream_id)
+        self.assertEqual(batch_equity, stream_equity)
+        self.assertEqual(batch_fills, stream_fills)
+
+    def test_streaming_crash_resume_uses_watermark_and_warmup(self):
+        baseline_id = self._create(name="stream-baseline")
+        crash_id = self._create(name="stream-crash-resume")
+        baseline = self.svc.start_job(
+            baseline_id, start="2024-01-02", end="2024-12-31",
+            engine_name="daily",
+            stream_source=DataFrameDayStream(self.df))
+
+        with self.assertRaises(RuntimeError):
+            self.svc.start_job(
+                crash_id, start="2024-01-02", end="2024-12-31",
+                engine_name="daily", crash_after_days=20,
+                stream_source=DataFrameDayStream(self.df))
+
+        con = sqlite3.connect(self.db)
+        watermark = con.execute(
+            "SELECT MAX(trade_date) FROM equity_snapshots WHERE job_id=?",
+            (crash_id,)).fetchone()[0]
+        con.close()
+        self.assertIsNotNone(watermark)
+
+        resumed = self.svc.resume_job(
+            crash_id, engine_name="daily",
+            stream_source=DataFrameDayStream(self.df))
+        self.assertEqual(resumed["status"], "completed")
+        self.assertEqual(resumed["watermark"], str(self.df["trade_date"].max()))
+
+        def snapshot(job_id):
+            con = sqlite3.connect(self.db)
+            try:
+                equity = con.execute(
+                    "SELECT trade_date,cash,market_value,equity,"
+                    "position_count FROM equity_snapshots "
+                    "WHERE job_id=? ORDER BY trade_date", (job_id,)).fetchall()
+                fills = con.execute(
+                    """
+                    SELECT f.fill_date,o.wind_code,o.side,f.shares,
+                           f.fill_price,f.commission,f.stamp_tax
+                    FROM fills f JOIN orders o ON o.id=f.order_id
+                    WHERE f.job_id=? ORDER BY f.fill_date,o.wind_code,o.side
+                    """, (job_id,)).fetchall()
+                signals = con.execute(
+                    "SELECT wind_code,signal_date,kind FROM signal_events "
+                    "WHERE job_id=? ORDER BY signal_date,wind_code,kind",
+                    (job_id,)).fetchall()
+                return equity, fills, signals
+            finally:
+                con.close()
+
+        base = snapshot(baseline_id)
+        recovered = snapshot(crash_id)
+        self.assertEqual(base[0], recovered[0])
+        self.assertEqual(base[1], recovered[1])
+        self.assertEqual(base[2], recovered[2])
+
+    def test_reset_archives_ledger_and_allows_full_rerun(self):
+        jid = self._create(name="reset-demo")
+        first = self.svc.start_job(
+            jid, df=self.df, events=self.events,
+            start="2024-01-02", end="2024-12-31", engine_name="daily")
+        self.assertGreater(first["counts"]["orders"], 0)
+        con = sqlite3.connect(self.db)
+        orders_before = con.execute(
+            "SELECT COUNT(*) FROM orders WHERE job_id=?", (jid,)).fetchone()[0]
+        con.close()
+
+        with self.assertRaises(ValueError):
+            self.svc.reset_job_ledger(jid, "WRONG-CONFIRM")
+
+        result = self.svc.reset_job_ledger(jid, "reset-demo")
+        self.assertTrue(result["archive_path"].endswith(".sqlite"))
+        self.assertEqual(result["deleted_counts"]["orders"], orders_before)
+
+        con = sqlite3.connect(self.db)
+        for table in ("orders", "fills", "cash_ledger", "positions",
+                      "equity_snapshots", "signal_events"):
+            self.assertEqual(
+                con.execute(
+                    f"SELECT COUNT(*) FROM {table} WHERE job_id=?",
+                    (jid,)).fetchone()[0], 0)
+        job = con.execute(
+            "SELECT status,last_trade_date,last_run_id FROM paper_jobs WHERE id=?",
+            (jid,)).fetchone()
+        self.assertEqual(job[0], "draft")
+        self.assertIsNone(job[1])
+        self.assertIsNone(job[2])
+        con.close()
+
+        archive = sqlite3.connect(result["archive_path"])
+        self.assertGreater(
+            archive.execute(
+                "SELECT COUNT(*) FROM orders WHERE job_id=?", (jid,)).fetchone()[0],
+            0)
+        archive.close()
+
+        rerun = self.svc.start_job(
+            jid, df=self.df, events=self.events,
+            start="2024-01-02", end="2024-12-31", engine_name="daily")
+        self.assertEqual(rerun["status"], "completed")
+        self.assertEqual(
+            rerun["counts"]["equity"], self.df["trade_date"].nunique())
 
     def test_liquidity_rejection(self):
         jid = self._create(liquidity={

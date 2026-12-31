@@ -111,12 +111,18 @@ def ma_cross_events(
     events: list[dict] = []
     for code, g in df.groupby("wind_code", sort=True):
         g = g.sort_values("trade_date")
-        close = g["close"].astype(float)
-        ma_f = close.rolling(fast, min_periods=fast).mean()
-        ma_s = close.rolling(slow, min_periods=slow).mean()
-        diff = (ma_f - ma_s).to_numpy()
+        close = g["close"].to_numpy(dtype="float64")
         dates = g["trade_date"].to_numpy()
-        price = close.to_numpy()
+        price = close
+        ma_f = np.full(len(close), np.nan, dtype="float64")
+        ma_s = np.full(len(close), np.nan, dtype="float64")
+        if len(close) >= fast:
+            ma_f[fast - 1:] = np.lib.stride_tricks.sliding_window_view(
+                close, fast).mean(axis=1)
+        if len(close) >= slow:
+            ma_s[slow - 1:] = np.lib.stride_tricks.sliding_window_view(
+                close, slow).mean(axis=1)
+        diff = ma_f - ma_s
         for i in range(1, len(diff)):
             if pd.isna(diff[i]) or pd.isna(diff[i - 1]):
                 continue

@@ -27,7 +27,9 @@ import pandas as pd
 from ..strategy_lab.adapter import BacktestRequest, run_backtest
 from . import db as db_mod
 from .daily import DailyPaperEngine
+from .market import DataFrameDayStream
 from .reports import build_reports, metrics_json
+from .signals import IncrementalMaCrossSignals
 from .synthetic import ma_cross_events
 
 _NS = uuid.UUID("1b5c7a9e-3f2d-4a6b-8c1e-9d0f2a4b6c8d")
@@ -296,7 +298,8 @@ class PaperService:
                   data_source: Optional[Any] = None,
                   engine_name: str = "strict",
                   market_meta: Optional[dict[str, str]] = None,
-                  crash_after_days: Optional[int] = None) -> dict[str, Any]:
+                  crash_after_days: Optional[int] = None,
+                  stream_source: Optional[Any] = None) -> dict[str, Any]:
         """启动/重跑任务。``data_source`` 为可选可调用对象，返回 ``(df, events)``。
 
         ``engine_name="daily"`` 使用逐日状态机（T+1/部分成交/挂单跨日恢复），
@@ -309,7 +312,8 @@ class PaperService:
             return self._run_daily(
                 job, df=df, events=events, start=start, end=end,
                 trigger=trigger, data_source=data_source, resume=False,
-                market_meta=market_meta, crash_after_days=crash_after_days)
+                market_meta=market_meta, crash_after_days=crash_after_days,
+                stream_source=stream_source)
         return self._run(job, df=df, events=events, master=master,
                          start=start, end=end, trigger=trigger,
                          data_source=data_source, resume=False)
@@ -321,7 +325,8 @@ class PaperService:
                    data_source: Optional[Any] = None,
                    engine_name: str = "strict",
                    market_meta: Optional[dict[str, str]] = None,
-                   crash_after_days: Optional[int] = None) -> dict[str, Any]:
+                   crash_after_days: Optional[int] = None,
+                   stream_source: Optional[Any] = None) -> dict[str, Any]:
         """续跑。daily 引擎从账本/挂单重建状态并按日幂等重放；strict 沿用
         窗口级 checkpoint + 幂等去重。"""
         job = self._job_or_raise(job_id)
@@ -331,7 +336,8 @@ class PaperService:
             return self._run_daily(
                 job, df=df, events=events, start=start, end=end,
                 trigger="resume", data_source=data_source, resume=True,
-                market_meta=market_meta, crash_after_days=crash_after_days)
+                market_meta=market_meta, crash_after_days=crash_after_days,
+                stream_source=stream_source)
         return self._run(job, df=df, events=events, master=master,
                          start=start, end=end, trigger="resume",
                          data_source=data_source, resume=True)
@@ -340,15 +346,23 @@ class PaperService:
     # 运行与幂等持久化
     # ------------------------------------------------------------------ #
 
-    def _resolve_data(self, job: sqlite3.Row, df, events, master,
-                      start, end, data_source):
-        params = {r["param_key"]: json.loads(r["param_value"])
-                  for r in self.con.execute(
-                      "SELECT param_key,param_value FROM job_parameters WHERE job_id=?",
-                      (job["id"],))}
+    def _job_parameters(self, job_id: str) -> dict[str, Any]:
+        return {r["param_key"]: json.loads(r["param_value"])
+                for r in self.con.execute(
+                    "SELECT param_key,param_value FROM job_parameters WHERE job_id=?",
+                    (job_id,))}
+
+    def _resolve_range(self, job: sqlite3.Row, start: Optional[str],
+                        end: Optional[str]) -> tuple[Optional[str], Optional[str], dict]:
+        params = self._job_parameters(job["id"])
         dr = params.get("date_range", {}) if isinstance(params.get("date_range"), dict) else {}
         start = start or dr.get("start")
         end = end or dr.get("end")
+        return start, end, params
+
+    def _resolve_data(self, job: sqlite3.Row, df, events, master,
+                      start, end, data_source):
+        start, end, params = self._resolve_range(job, start, end)
         if data_source is not None:
             df, events = data_source(job, start, end)
         if df is None or len(df) == 0:
@@ -540,11 +554,48 @@ class PaperService:
                 c["equity"] += cur.rowcount
         return c
 
+    def _settle_daily_day(
+        self, *, job_id: str, run_id: str, ts: str, engine: DailyPaperEngine,
+        date: str, bars_df: Optional[pd.DataFrame], next_date: Optional[str],
+        events_today: pd.DataFrame, totals: dict[str, int], peak_equity: float,
+        crash_after_days: Optional[int], day_index: int,
+    ) -> float:
+        bars: dict[str, dict[str, float]] = {}
+        if bars_df is not None and not bars_df.empty:
+            for row in bars_df.itertuples(index=False):
+                bars[row.wind_code] = {
+                    "open": float(row.open), "close": float(row.close),
+                    "amount": float(getattr(row, "amount", 0.0) or 0.0),
+                    "liquidity_status": getattr(
+                        row, "liquidity_status", "wind_amount"),
+                }
+        day = engine.step(date, bars, events_today, next_date)
+        peak_equity = max(
+            peak_equity, day.equity["equity"] if day.equity else 0.0)
+        if day.equity and peak_equity > 0:
+            day.equity["drawdown"] = round(
+                day.equity["equity"] / peak_equity - 1.0, 6)
+        c = self._persist_day(job_id, day, ts)
+        for k in ("orders", "fills", "cash_ledger", "positions", "equity"):
+            totals[k] += c[k]
+        totals["rejected"] += day.rejected_count
+        totals["filled"] += day.filled_count
+        self.con.execute(
+            "UPDATE job_runs SET heartbeat_at=?,trade_date=?,success_count=?,"
+            "failed_count=? WHERE id=?",
+            (_now(), date, totals["filled"], totals["rejected"], run_id))
+        self.con.commit()
+        if crash_after_days and (day_index + 1) >= int(crash_after_days):
+            raise RuntimeError(
+                f"[crash-sim] 已提交 {day_index + 1} 个交易日后模拟进程崩溃")
+        return peak_equity
+
     def _run_daily(self, job: sqlite3.Row, *, df: Optional[pd.DataFrame],
                    events: Optional[pd.DataFrame], start: Optional[str],
                    end: Optional[str], trigger: str, data_source: Optional[Any],
                    resume: bool, market_meta: Optional[dict[str, str]],
-                   crash_after_days: Optional[int]) -> dict[str, Any]:
+                   crash_after_days: Optional[int],
+                   stream_source: Optional[Any] = None) -> dict[str, Any]:
         job_id = job["id"]
         requested_start = start
         ts = _now()
@@ -563,12 +614,18 @@ class PaperService:
         self.con.commit()
 
         try:
-            df, events, _master, start, end, params = self._resolve_data(
-                job, df, events, None, start, end, data_source)
-            if df is None or df.empty:
-                raise ValueError("daily 引擎需要非空行情 DataFrame")
-            if events is None or events.empty:
-                events = ma_cross_events(df)
+            streaming = stream_source is not None
+            if streaming:
+                start, end, params = self._resolve_range(job, start, end)
+                df = None
+                events = None
+            else:
+                df, events, _master, start, end, params = self._resolve_data(
+                    job, df, events, None, start, end, data_source)
+                if df is None or df.empty:
+                    raise ValueError("daily 引擎需要非空行情 DataFrame")
+                if events is None or events.empty:
+                    events = ma_cross_events(df)
 
             watermark = self._daily_watermark(job_id)
             if watermark:
@@ -580,6 +637,10 @@ class PaperService:
                     raise ValueError(
                         f"daily 增量续跑只能从已结算 checkpoint {watermark} 之后开始；"
                         "如需重算历史窗口，请先重置任务账本。")
+                if streaming and resume and watermark:
+                    set_after = getattr(stream_source, "set_after_date", None)
+                    if callable(set_after):
+                        set_after(watermark)
 
             costs = params.get("costs", DEFAULT_COSTS)
             liquidity = params.get("liquidity", DEFAULT_LIQUIDITY)
@@ -612,68 +673,101 @@ class PaperService:
                 lot_size=int(portfolio.get("lot_size", job["lot_size"])),
                 costs=costs, liquidity=liquidity, start=start, end=end)
             engine.load_state(cash, positions, pending)
-            if resume and watermark and not df.empty:
-                # 恢复首日涨跌停判断所需的前收；行情加载范围仍保留预热窗口。
-                wm = df[df["trade_date"].astype(str) == watermark]
-                engine._prev_close = {
-                    str(r.wind_code): float(r.close)
-                    for r in wm.itertuples(index=False)
-                }
+            preclose_date = (
+                watermark if resume and watermark
+                else (str(start) if start and not resume else None)
+            )
+            if preclose_date:
+                inclusive = bool(resume and watermark)
+                if streaming:
+                    engine._prev_close = stream_source.previous_closes(
+                        preclose_date, inclusive=inclusive)
+                elif not df.empty:
+                    if inclusive:
+                        wm = df[df["trade_date"].astype(str) == preclose_date]
+                    else:
+                        prior_dates = df.loc[
+                            df["trade_date"].astype(str) < preclose_date,
+                            "trade_date"].astype(str)
+                        latest = prior_dates.max() if not prior_dates.empty else None
+                        wm = df[df["trade_date"].astype(str) == latest] if latest else None
+                    engine._prev_close = {
+                        str(r.wind_code): float(r.close)
+                        for r in (wm.itertuples(index=False) if wm is not None else [])
+                    }
 
             version_id = job["strategy_version_id"]
-            signal_count = self._persist_signal_events(
-                job_id, version_id, events, ts)
-
-            dates = sorted(df["trade_date"].astype(str).unique().tolist())
-            if start:
-                dates = [d for d in dates if d >= str(start)]
-            if end:
-                dates = [d for d in dates if d <= str(end)]
-            if resume and watermark:
-                dates = [d for d in dates if d > watermark]
-            grouped = {d: g for d, g in df.groupby("trade_date")}
-            ev_by_date = {d: g for d, g in events.groupby("date")} if not events.empty else {}
+            signal_generator = None
+            if streaming:
+                if hasattr(stream_source, "prepare"):
+                    stream_source.prepare()
+                signal_generator = IncrementalMaCrossSignals()
+                if resume and watermark:
+                    warmup = getattr(stream_source, "warmup_days", None)
+                    if callable(warmup):
+                        for warm_day in warmup(
+                                watermark,
+                                lookback_days=signal_generator.slow):
+                            signal_generator.update(
+                                warm_day.df, warm_day.trade_date)
+                initial_signals = 0
+                code_count = int(getattr(stream_source, "code_count", 0) or 0)
+            else:
+                initial_signals = self._persist_signal_events(
+                    job_id, version_id, events, ts)
+                code_count = int(df["wind_code"].nunique())
 
             totals = {"orders": 0, "fills": 0, "cash_ledger": 0,
-                      "positions": 0, "equity": 0, "signals": signal_count,
-                      "codes": int(df["wind_code"].nunique()),
+                      "positions": 0, "equity": 0, "signals": initial_signals,
+                      "codes": code_count,
                       "rejected": 0, "filled": 0}
             peak_equity = 0.0
             last_date = watermark if resume and watermark else None
-            for i, date in enumerate(dates):
-                g = grouped.get(date)
-                bars = {}
-                if g is not None:
-                    for row in g.itertuples(index=False):
-                        bars[row.wind_code] = {
-                            "open": float(row.open), "close": float(row.close),
-                            "amount": float(getattr(row, "amount", 0.0) or 0.0),
-                            "liquidity_status": getattr(
-                                row, "liquidity_status", "wind_amount"),
-                        }
-                ev_today = ev_by_date.get(date, pd.DataFrame(
-                    columns=["code", "date", "side", "strength", "reason",
-                             "signal_price"]))
-                next_date = dates[i + 1] if i + 1 < len(dates) else None
-                day = engine.step(date, bars, ev_today, next_date)
-                peak_equity = max(peak_equity, day.equity["equity"] if day.equity else 0.0)
-                if day.equity and peak_equity > 0:
-                    day.equity["drawdown"] = round(
-                        day.equity["equity"] / peak_equity - 1.0, 6)
-                c = self._persist_day(job_id, day, ts)
-                for k in ("orders", "fills", "cash_ledger", "positions", "equity"):
-                    totals[k] += c[k]
-                totals["rejected"] += day.rejected_count
-                totals["filled"] += day.filled_count
-                last_date = date
-                self.con.execute(
-                    "UPDATE job_runs SET heartbeat_at=?,trade_date=?,success_count=?,"
-                    "failed_count=? WHERE id=?",
-                    (_now(), date, totals["filled"], totals["rejected"], run_id))
-                self.con.commit()
-                if crash_after_days and (i + 1) >= int(crash_after_days):
-                    raise RuntimeError(
-                        f"[crash-sim] 已提交 {i+1} 个交易日后模拟进程崩溃")
+
+            if streaming:
+                for i, stream_day in enumerate(stream_source.iter_days()):
+                    date = stream_day.trade_date
+                    if signal_generator is not None:
+                        ev_today = signal_generator.update(stream_day.df, date)
+                        totals["signals"] += self._persist_signal_events(
+                            job_id, version_id, ev_today, ts)
+                    else:
+                        ev_today = pd.DataFrame(columns=[
+                            "code", "date", "side", "strength", "reason",
+                            "signal_price"])
+                    peak_equity = self._settle_daily_day(
+                        job_id=job_id, run_id=run_id, ts=ts, engine=engine,
+                        date=date, bars_df=stream_day.df,
+                        next_date=stream_day.next_date,
+                        events_today=ev_today, totals=totals,
+                        peak_equity=peak_equity,
+                        crash_after_days=crash_after_days, day_index=i)
+                    last_date = date
+            else:
+                dates = sorted(df["trade_date"].astype(str).unique().tolist())
+                if start:
+                    dates = [d for d in dates if d >= str(start)]
+                if end:
+                    dates = [d for d in dates if d <= str(end)]
+                if resume and watermark:
+                    dates = [d for d in dates if d > watermark]
+                grouped = {d: g for d, g in df.groupby("trade_date")}
+                ev_by_date = {
+                    d: g for d, g in events.groupby("date")
+                } if not events.empty else {}
+                for i, date in enumerate(dates):
+                    g = grouped.get(date)
+                    ev_today = ev_by_date.get(date, pd.DataFrame(
+                        columns=["code", "date", "side", "strength", "reason",
+                                 "signal_price"]))
+                    next_date = dates[i + 1] if i + 1 < len(dates) else None
+                    peak_equity = self._settle_daily_day(
+                        job_id=job_id, run_id=run_id, ts=ts, engine=engine,
+                        date=date, bars_df=g, next_date=next_date,
+                        events_today=ev_today, totals=totals,
+                        peak_equity=peak_equity,
+                        crash_after_days=crash_after_days, day_index=i)
+                    last_date = date
 
             with self.con:
                 self.con.execute(
@@ -690,12 +784,14 @@ class PaperService:
                 "run_id": run_id, "job_id": job_id, "status": "completed",
                 "engine": "daily", "last_trade_date": last_date,
                 "counts": totals, "resume": resume,
+                "streaming": streaming,
                 "watermark": last_date,
                 "market": market_meta or {},
                 "checkpoint_note": (
-                    "逐日状态机：按交易日提交 checkpoint；resume 从最近已结算日之后"
-                    "增量处理，并从 orders/fills/positions/cash_ledger 重建状态，"
-                    "pending 挂单按 intended_date 顺序恢复撮合，幂等键防重复成交/记账。"),
+                    "逐日状态机：按交易日提交 checkpoint；流式行情按日期批次读取，"
+                    "resume 从最近已结算日之后增量处理，并从 orders/fills/positions/"
+                    "cash_ledger 重建状态，pending 挂单按 intended_date 顺序恢复撮合，"
+                    "幂等键防重复成交/记账。"),
             }
         except Exception as exc:  # noqa: BLE001
             err = f"{type(exc).__name__}: {exc}"
@@ -881,16 +977,80 @@ class PaperService:
                 "deleted_counts": {t: before[t] for t in _HARD_DELETE_TABLES},
                 "job_runs_retained": before.get("job_runs", 0), "audited": True}
 
+    def reset_job_ledger(
+        self, job_id: str, confirm_text: str, *,
+        archive_dir: Optional[str | Path] = None,
+    ) -> dict[str, Any]:
+        """归档并清空单任务成交/资金/持仓/净值/信号，保留任务配置与运行审计。
+
+        重置后任务回到 draft，可从 job 配置的完整日期窗口重新全量运行；
+        历史派生数据先通过 SQLite online backup 归档，避免误删无法追溯。
+        """
+        job = self._job_or_raise(job_id)
+        if job["status"] == "running":
+            raise ValueError("任务正在运行，不能重置；请先停止或等待运行结束")
+        expected = job["name"].strip()
+        if confirm_text != expected and confirm_text != "RESET":
+            raise ValueError(
+                f"重置需二次确认：confirm_text 必须精确等于任务名「{expected}」"
+                "或大写 RESET；已拒绝执行。")
+
+        reset_tables = [
+            "cash_ledger", "fills", "orders", "positions",
+            "equity_snapshots", "signal_events",
+        ]
+        before = {
+            t: self.con.execute(
+                f"SELECT COUNT(*) FROM {t} WHERE job_id=?", (job_id,)).fetchone()[0]
+            for t in reset_tables
+        }
+        runs_before = self.con.execute(
+            "SELECT COUNT(*) FROM job_runs WHERE job_id=?", (job_id,)).fetchone()[0]
+
+        ts = _now()
+        archive_root = Path(archive_dir) if archive_dir else self.report_dir / "archives"
+        archive_root.mkdir(parents=True, exist_ok=True)
+        archive_path = archive_root / f"{job_id}-reset-{ts.replace(':', '-')}.sqlite"
+        with sqlite3.connect(str(archive_path)) as dest:
+            self.con.backup(dest)
+
+        with self.con:
+            for table in reset_tables:
+                self.con.execute(f"DELETE FROM {table} WHERE job_id=?", (job_id,))
+            self.con.execute(
+                "UPDATE paper_jobs SET status='draft',started_at=NULL,"
+                "stopped_at=NULL,last_trade_date=NULL,last_run_id=NULL,"
+                "updated_at=? WHERE id=?",
+                (ts, job_id))
+        self._audit(
+            "job_ledger_reset", job_id, job["name"], before,
+            {"job_runs_retained": runs_before, "archive_path": str(archive_path)},
+            confirm_text, backup_path=str(archive_path),
+        )
+        return {
+            "ok": True,
+            "job_id": job_id,
+            "mode": "reset_archive",
+            "status": "draft",
+            "archive_path": str(archive_path),
+            "deleted_counts": before,
+            "job_runs_retained": runs_before,
+            "audited": True,
+        }
+
     def _audit(self, scope: str, job_id: str, job_name: str,
-               deleted: dict, retained: dict, confirm: str) -> None:
+               deleted: dict, retained: dict, confirm: str,
+               *, backup_path: Optional[str] = None) -> None:
         self.con.execute(
             "INSERT INTO cleanup_audit(id,operated_at,operator,scope,job_id,"
-            "job_name_snapshot,deleted_counts_json,retained_counts_json,confirm_text,note) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?)",
+            "job_name_snapshot,backup_path,deleted_counts_json,"
+            "retained_counts_json,confirm_text,note) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
             (_uid("audit", f"{scope}:{job_id}:{_now()}"), _now(), self.operator,
-             scope, job_id, job_name, json.dumps(deleted, ensure_ascii=False),
+             scope, job_id, job_name, backup_path,
+             json.dumps(deleted, ensure_ascii=False),
              json.dumps(retained, ensure_ascii=False), confirm,
-             "模拟盘清理；未触碰行情库/备份/源码/其他任务"),
+             "模拟盘账本重置/清理；未触碰行情库/备份/源码/其他任务"),
         )
 
     def list_audit(self, limit: int = 50) -> list[dict[str, Any]]:

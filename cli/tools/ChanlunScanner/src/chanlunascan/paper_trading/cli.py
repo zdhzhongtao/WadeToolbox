@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from . import db as db_mod
-from .market import load_daily_panel, market_meta
+from .market import SqliteDayStream, load_daily_panel, market_meta
 from .service import PaperService
 from .synthetic import generate_synthetic_panel, ma_cross_events, normalize_code
 from .streaming import (InMemoryReader, SqliteKlineReader, StreamConfig,
@@ -46,20 +46,29 @@ def _load_synthetic(args: argparse.Namespace):
 
 
 def _load_run_data(args: argparse.Namespace):
-    """返回 (df, events, market_meta)；真实库默认使用逐日引擎。"""
+    """返回 (df, events, market_meta, stream_source)；真实库默认流式逐日引擎。"""
     sqlite_path = getattr(args, "real_sqlite", None)
     if sqlite_path:
         codes = _split_codes(args.codes) if getattr(args, "codes", None) else None
+        start = args.start
+        end = args.end
+        if getattr(args, "stream_daily", True):
+            stream = SqliteDayStream(
+                sqlite_path, codes=codes, start=start, end=end,
+                batch_days=getattr(args, "batch_days", 20),
+            ).prepare()
+            meta = market_meta(sqlite_path, codes=codes, start=start, end=end)
+            return None, None, meta, stream
         df = load_daily_panel(
             sqlite_path,
             codes=codes,
-            start=args.start,
-            end=args.end,
+            start=start,
+            end=end,
             limit_rows=getattr(args, "limit", 0) or None,
         )
-        return df, None, market_meta(sqlite_path)
+        return df, None, market_meta(sqlite_path, codes=codes, start=start, end=end), None
     df, events = _load_synthetic(args)
-    return df, events, None
+    return df, events, None, None
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -98,7 +107,11 @@ def build_parser() -> argparse.ArgumentParser:
                   help="strict=批量幂等引擎；daily=逐日状态机（真实库默认）")
     r.add_argument("--real-sqlite", default=None,
                    help="可选：只读行情 SQLite（mode=ro）；提供后默认使用 daily 引擎")
-    r.set_defaults(func=cmd_run)
+    r.add_argument("--batch-days", type=int, default=20,
+                   help="流式日行情每批读取的交易日数（默认 20）")
+    r.add_argument("--no-stream-daily", dest="stream_daily", action="store_false",
+                   help="使用旧的全量 DataFrame 加载路径（仅小样本/对比用）")
+    r.set_defaults(stream_daily=True, func=cmd_run)
 
     for name, func, helptext in [
         ("pause", cmd_pause, "暂停任务"),
@@ -115,7 +128,19 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--engine", choices=["strict", "daily"], default="strict")
         sp.add_argument("--real-sqlite", default=None,
                        help="可选：只读行情 SQLite；提供后默认使用 daily 引擎")
-        sp.set_defaults(func=func)
+        sp.add_argument("--batch-days", type=int, default=20,
+                       help="流式日行情每批读取的交易日数（默认 20）")
+        sp.add_argument("--no-stream-daily", dest="stream_daily", action="store_false",
+                       help="使用旧的全量 DataFrame 加载路径（仅小样本/对比用）")
+        sp.set_defaults(stream_daily=True, func=func)
+
+    reset = sub.add_parser("reset", help="归档并清空任务账本，允许全量重算")
+    reset.add_argument("--job", required=True)
+    reset.add_argument("--confirm", required=True,
+                       help="必须精确等于任务名，或大写 RESET")
+    reset.add_argument("--archive-dir", default=None,
+                       help="归档 SQLite 备份目录（默认 reports/archives）")
+    reset.set_defaults(func=cmd_reset)
 
     cp = sub.add_parser("cleanup-preview", help="清理预览（不执行删除）")
     cp.add_argument("--job", required=True)
@@ -190,7 +215,7 @@ def cmd_show(args):
 def _run_args(args, resume: bool):
     svc = _svc(args)
     try:
-        df, events, market_info = _load_run_data(args)
+        df, events, market_info, stream_source = _load_run_data(args)
         engine_name = getattr(args, "engine", "strict")
         if market_info and engine_name == "strict":
             engine_name = "daily"
@@ -201,6 +226,7 @@ def _run_args(args, resume: bool):
             end=args.end,
             engine_name=engine_name,
             market_meta=market_info,
+            stream_source=stream_source,
         )
         if resume:
             result = svc.resume_job(args.job, **kwargs)
@@ -231,6 +257,16 @@ def cmd_stop(args):
     svc = _svc(args)
     try:
         _print(svc.stop_job(args.job))
+    finally:
+        svc.close()
+
+
+def cmd_reset(args):
+    svc = _svc(args)
+    try:
+        result = svc.reset_job_ledger(
+            args.job, args.confirm, archive_dir=args.archive_dir)
+        _print(result)
     finally:
         svc.close()
 

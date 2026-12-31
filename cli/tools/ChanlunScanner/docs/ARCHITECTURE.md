@@ -1,5 +1,7 @@
 # 架构说明（ARCHITECTURE）
 
+> 本文保留早期 CLI/扫描器架构口径。模拟盘任务平台、Job 调度、性能治理、数据库演进、Go/Bun/Node 选型和分期路线见 [PLATFORM_ROADMAP.md](./PLATFORM_ROADMAP.md)。
+
 ## 1. 分层架构
 
 ```

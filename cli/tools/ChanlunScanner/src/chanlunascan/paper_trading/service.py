@@ -35,6 +35,7 @@ from typing import Any, Optional
 import pandas as pd
 
 from ..strategy_lab.adapter import BacktestRequest, run_backtest
+from ..notify.webhook import WebhookDelivery
 from . import db as db_mod
 from .daily import DATA_NOTICES, DailyPaperEngine, signal_event_id
 from .market import (
@@ -219,10 +220,26 @@ class PaperService:
 
     def __init__(self, db_path: Optional[str | Path] = None,
                  *, report_dir: Optional[str | Path] = None,
-                 operator: str = "local"):
+                 operator: str = "local",
+                 alert_webhook_url: Optional[str] = None,
+                 alert_on: str = "failure",
+                 notify_state_dir: Optional[str | Path] = None,
+                 webhook_poster: Optional[Any] = None,
+                 webhook_delivery: Optional[WebhookDelivery] = None):
         self.db_path = Path(db_mod.resolve_db_path(db_path))
         self.report_dir = Path(report_dir) if report_dir else self.db_path.parent / "reports"
         self.operator = operator
+        self.alert_webhook_url = (alert_webhook_url or "").strip()
+        normalized_alert_on = (alert_on or "failure").strip().lower()
+        self.alert_on = normalized_alert_on if normalized_alert_on in {
+            "failure", "all", "none"
+        } else "failure"
+        self.notify_state_dir = (
+            Path(notify_state_dir) if notify_state_dir
+            else self.db_path.parent / "notify"
+        )
+        self._webhook_poster = webhook_poster
+        self._webhook_delivery = webhook_delivery
         self.con = db_mod.connect(self.db_path)
         self.log_handler = PaperAppLogHandler.install(self.db_path, component="paper")
 
@@ -1499,12 +1516,15 @@ class PaperService:
                     "WHERE id=?",
                     (_now(), last_date, counts["codes"], counts["codes"],
                      _now(), run_id))
+            notification = self._notify_run_terminal(
+                job, run_id, "success", metrics=counts, trade_date=last_date)
             return {
                 "run_id": run_id, "job_id": job_id, "status": "completed",
                 "last_trade_date": last_date,
                 "trades": int(len(result.trades)),
                 "rejects": int(len(result.rejects)),
                 "counts": counts,
+                "notification": notification,
                 "resume": resume,
                 "checkpoint_note": (
                     "strict 为旧版批量窗口重放路径：窗口级 checkpoint 已更新，"
@@ -1521,6 +1541,9 @@ class PaperService:
                     "UPDATE job_runs SET status='failed',finished_at=?,heartbeat_at=?,"
                     "error_summary=? WHERE id=?",
                     (_now(), _now(), err[:2000], run_id))
+            self._notify_run_terminal(
+                job, run_id, "failed", error=err,
+                trade_date=locals().get("last_date"))
             raise
 
     # ------------------------------------------------------------------ #
@@ -2057,9 +2080,12 @@ class PaperService:
                 message=f"执行完成，结算至 {last_date}", metrics=metrics)
             logger.info("paper run completed job=%s run=%s last_date=%s filled=%s",
                         job_id, run_id, last_date, totals.get("filled", 0))
+            notification = self._notify_run_terminal(
+                job, run_id, "success", metrics=metrics, trade_date=last_date)
             return {
                 "run_id": run_id, "job_id": job_id, "status": "completed",
                 "engine": "daily", "last_trade_date": last_date,
+                "notification": notification,
                 "counts": totals, "performance": {
                     "duration_seconds": duration,
                     "peak_rss_mb": peak_rss,
@@ -2113,6 +2139,13 @@ class PaperService:
                 job_id, "run_failed", run_id=run_id, status="error",
                 message=err[:500],
                 metrics={"duration_seconds": duration, "peak_rss_mb": peak_rss})
+            self._notify_run_terminal(
+                job, run_id, "failed", error=err,
+                metrics={
+                    "duration_seconds": duration,
+                    "peak_rss_mb": peak_rss,
+                },
+                trade_date=locals().get("last_date"))
             logger.error("paper run failed job=%s run=%s: %s",
                          job_id, run_id, err, exc_info=True)
             raise
@@ -2385,6 +2418,66 @@ class PaperService:
             "SELECT * FROM cleanup_audit ORDER BY operated_at DESC LIMIT ?",
             (limit,)).fetchall()
         return [dict(r) for r in rows]
+
+    def _notify_run_terminal(
+        self,
+        job: sqlite3.Row,
+        run_id: str,
+        status: str,
+        *,
+        metrics: Optional[dict[str, Any]] = None,
+        error: Optional[str] = None,
+        trade_date: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """投递模拟盘运行终态；未配置/未启用/投递失败都不影响主流程。"""
+        if self.alert_on == "none":
+            return {"status": "skipped", "reason": "paper_alerts_disabled"}
+        if not self.alert_webhook_url:
+            return {"status": "skipped", "reason": "alert_webhook_url_not_configured"}
+        if status == "success" and self.alert_on != "all":
+            return {"status": "skipped", "reason": "success_notify_disabled"}
+
+        try:
+            if self._webhook_delivery is None:
+                self._webhook_delivery = WebhookDelivery(
+                    self.alert_webhook_url,
+                    state_dir=self.notify_state_dir,
+                    poster=self._webhook_poster,
+                )
+            payload = {
+                "event_type": "paper_job_run_terminal",
+                "job_id": job["id"],
+                "job_name": job["name"],
+                "run_id": run_id,
+                "status": status,
+                "trade_date": trade_date,
+                "metrics": metrics or {},
+            }
+            if error:
+                payload["error_summary"] = str(error)[:2000]
+            result = self._webhook_delivery.deliver(
+                payload,
+                fingerprint=f"paper-run:{run_id}:{status}",
+                run_date=trade_date,
+            )
+            if result.get("status") in {"delivered", "failed", "skipped_duplicate"}:
+                try:
+                    self._record_job_event(
+                        job["id"], "run_notification", run_id=run_id,
+                        status=result.get("status"),
+                        message=f"终态通知：{result.get('status')}",
+                        metrics={"delivery": result},
+                    )
+                except Exception:  # noqa: BLE001 - 审计事件失败不掩盖投递结果
+                    pass
+            return result
+        except Exception as exc:  # noqa: BLE001 - 通知是旁路能力
+            logger.warning("paper terminal notification failed: %s", exc)
+            return {
+                "status": "failed",
+                "reason": "notification_dispatch_error",
+                "error": f"{type(exc).__name__}: {exc}"[:300],
+            }
 
     def _record_job_event(
         self, job_id: str, event_type: str, *, run_id: Optional[str] = None,

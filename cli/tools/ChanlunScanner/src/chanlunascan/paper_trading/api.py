@@ -33,9 +33,40 @@ def _db_path(config: Optional[dict[str, Any]] = None) -> Path:
     return db_mod.resolve_db_path(explicit)
 
 
+def _notify_config(config: Optional[dict[str, Any]]) -> dict[str, Optional[str]]:
+    cfg = config if isinstance(config, dict) else {}
+    notify = cfg.get("notify", {}) if isinstance(cfg.get("notify"), dict) else {}
+    paper = cfg.get("paper_trading", {}) if isinstance(cfg.get("paper_trading"), dict) else {}
+    url = (
+        paper.get("alert_webhook_url")
+        or notify.get("alert_webhook_url")
+        or os.environ.get("PAPER_ALERT_WEBHOOK_URL")
+    )
+    alert_on = (
+        paper.get("alert_on")
+        or notify.get("paper_alert_on")
+        or os.environ.get("PAPER_ALERT_ON", "failure")
+    )
+    state_dir = (
+        paper.get("notify_state_dir")
+        or os.environ.get("PAPER_NOTIFY_STATE_DIR")
+    )
+    return {
+        "url": str(url) if url else None,
+        "alert_on": str(alert_on or "failure"),
+        "state_dir": str(state_dir) if state_dir else None,
+    }
+
+
 def _service(handler: Any) -> PaperService:
     config = getattr(handler, "handler_config", {}) or {}
-    return PaperService(_db_path(config))
+    notify = _notify_config(config)
+    return PaperService(
+        _db_path(config),
+        alert_webhook_url=notify["url"],
+        alert_on=notify["alert_on"],
+        notify_state_dir=notify["state_dir"],
+    )
 
 
 def _synthetic_inputs(body: dict[str, Any], job: dict[str, Any]):

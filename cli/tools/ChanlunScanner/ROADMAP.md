@@ -11,7 +11,7 @@
 | A1 | 真实日 K 小样本 daily 引擎冒烟 | 已有只读日 K；使用隔离 `.scratch/validation` 业务库，不写默认库 | 任务状态、水位、成交/持仓/资金勾稽、断点续跑和错误日志可复现 |
 | A2 | 策略参数寻优与样本外评估接入 | `strategy_lab` 已有回测/指标/分段框架；可先用日 K 小样本和固定费用口径 | 参数网格、训练/验证分离、结果 CSV/JSON、样本不足与负收益保留 |
 | A3 | 后台数据覆盖与任务结果体验 | 数据质量、job runs、events、logs、records API 已存在；缺的是前端聚合展示和空状态 | 页面能显示最新日、滞后/Wind/分钟状态、任务耗时/错误/成交摘要，不伪造分钟能力 |
-| A4 | 模拟盘任务通知与运维可观测 | `job_events`、`app_logs`、webhook 投递器已存在；缺任务终态/失败事件接线和配置入口 | 默认关闭；显式配置后可重试/去重，失败不影响主流程，测试用注入 poster 验证 |
+| A4 | 模拟盘任务通知与运维可观测 | 已完成默认关闭的终态 webhook 接线（CLI 环境变量/参数、API 配置、去重状态、job event）；真实渠道联调仍待授权 URL | 默认关闭；显式配置后可重试/去重，失败不影响主流程，测试用注入 poster 验证 |
 | A5 | 数据质量原因细分 | 现有日 K 可先区分“无行情/滞后/数据长度不足/字段缺失/重复或坏 OHLC”；停牌、退市、ST、公司行动仍需权威主数据 | 质量报告给出可核验原因和样本代码，不再把所有滞后混成单一原因 |
 | B1 | Wind 增量与 5m 自动导入 | 依赖 Wind 额度/导出、授权代理和可能的定时任务变更 | 重复导入幂等、批次/错误可追踪、分钟聚合非空且缺槽不补造 |
 | B2 | 全市场性能与真实大库演练 | 依赖磁盘窗口、备份空间和历史 v1 性能库迁移验证 | 2.33GiB 行情库备份恢复、业务库导出恢复、全市场耗时/峰值 RSS/拒单报告 |
@@ -24,6 +24,13 @@
 - 修复后隔离复验（`.scratch/validation/daily-smoke-10codes-20270101c/`，2026-06-01～2026-12-30，10 只代码）：**146 个净值日、30 个信号、19 笔成交、7 只成交代码、5.088 秒、峰值 RSS 77.94MB**；期末 `cash+market_value=equity` 差额为 0，19 条现金流水余额连续，`job_runs.status=success` 且 `error_summary=NULL`，stderr 为 0 字节。
 - 新增 3 个回归测试（持久化股票池流式过滤、成功 run 清空错误摘要、空事件合并无警告，另覆盖 CLI 回读股票池）；全量测试 **438 passed in 43.87s**。
 - A1 尚未覆盖：真实行情库上的崩溃续跑/水位恢复、跨日挂单等待、参数寻优与样本外评估；这些分别留在 A2、P1/P2。旧全市场性能库仍为 v1/14 表，迁移和大库备份恢复仍需独立维护窗口。
+
+### A4 模拟盘终态通知代码闭环（2027-01-01）
+
+- `PaperService` 新增可选 `alert_webhook_url`、`alert_on`、`notify_state_dir` 与注入式投递器；daily/strict 两条成功路径和失败路径均调用统一终态通知。
+- 默认 `alert_on=failure` 且未配置 URL 时返回 `skipped`；`all` 才发送成功终态，`none` 可显式关闭。投递复用 `WebhookDelivery` 的指数退避、指纹去重和 `notify_state.json`，失败只记录投递结果，不掩盖模拟盘主异常。
+- CLI 支持 `--alert-webhook-url/--alert-on/--notify-state-dir` 及 `PAPER_ALERT_WEBHOOK_URL/PAPER_ALERT_ON/PAPER_NOTIFY_STATE_DIR`；Web API 从 `paper_trading.alert_webhook_url`、`notify.alert_webhook_url` 等配置读取。
+- 新增成功开关、失败发送、投递异常不影响主流程、CLI 环境变量配置测试；全量测试 **442 passed**。未发起真实外部请求，真实飞书/企业微信/自研网关的 payload 兼容与重试告警仍需授权 URL 后验收。
 
 ## P0. Wind 额度恢复后的增量日 K 与 5m 数据闭环
 

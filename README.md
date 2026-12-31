@@ -2,7 +2,7 @@
 
 Wade 个人本地效率工具箱（统一单 Git 仓库管理，按技术栈分区、各工具独立目录）：零配置、默认不联网、MIT License。
 
-> **ChanlunScanner 当前进度（2027-01-01 凌晨增量核验）**：日K 10,586,065 行（5,596 只，最新交易日 2026-12-30）、模拟盘当前迁移定义为 schema v5 共 17 张表（旧性能库仍为 v1/14 表，复跑前需备份迁移）、438 个测试通过；已修复 CLI/服务端按任务股票池过滤、run 终态摘要污染和重复策略警告，10 股半年真实日K隔离冒烟通过。已具备日 K 扫描与夜间报告、逐日模拟盘/风控退出、主流策略版本与规则版个股适配、Web 后台核心闭环、业务库导出恢复和可选 webhook。主要缺口为 Wind 5m 与每日增量自动抓取、参数寻优/样本外选优、真实全市场主流策略性能复跑、真实大库备份恢复演练、配置入库与精确停牌/退市/公司事件。当前状态、每日运行、数据迁移和迭代排期见 [`cli/tools/ChanlunScanner/STATUS.md`](cli/tools/ChanlunScanner/STATUS.md)、[`README.md`](cli/tools/ChanlunScanner/README.md) 与 [`ROADMAP.md`](cli/tools/ChanlunScanner/ROADMAP.md)。
+> **ChanlunScanner 当前进度（2027-01-01 凌晨增量核验）**：日K 10,586,065 行（5,596 只，最新交易日 2026-12-30）、模拟盘当前迁移定义为 schema v5 共 17 张表（旧性能库仍为 v1/14 表，复跑前需备份迁移）、442 个测试通过；已修复 CLI/服务端按任务股票池过滤、run 终态摘要污染和重复策略警告，10 股半年真实日K隔离冒烟通过，并接入默认关闭、可去重的模拟盘终态 webhook。已具备日 K 扫描与夜间报告、逐日模拟盘/风控退出、主流策略版本与规则版个股适配、Web 后台核心闭环、业务库导出恢复和可选 webhook。主要缺口为 Wind 5m 与每日增量自动抓取、参数寻优/样本外选优、真实全市场主流策略性能复跑、真实大库备份恢复演练、配置入库与精确停牌/退市/公司事件。当前状态、每日运行、数据迁移和迭代排期见 [`cli/tools/ChanlunScanner/STATUS.md`](cli/tools/ChanlunScanner/STATUS.md)、[`README.md`](cli/tools/ChanlunScanner/README.md) 与 [`ROADMAP.md`](cli/tools/ChanlunScanner/ROADMAP.md)。
 
 ## 目录架构
 

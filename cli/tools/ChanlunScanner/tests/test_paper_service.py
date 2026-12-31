@@ -16,6 +16,7 @@ import _path  # noqa: F401
 from chanlunascan.paper_trading import db as db_mod
 from chanlunascan.paper_trading.market import DataFrameDayStream
 from chanlunascan.paper_trading.service import PaperService
+from chanlunascan.notify.webhook import WebhookDelivery
 from chanlunascan.paper_trading.synthetic import (
     generate_synthetic_panel,
     ma_cross_events,
@@ -52,10 +53,92 @@ class PaperServiceTest(unittest.TestCase):
         )
         return job["id"]
 
-    def _run(self, job_id: str, **kw):
-        return self.svc.start_job(
+    def _run(self, job_id: str, *, svc=None, **kw):
+        runner = svc or self.svc
+        return runner.start_job(
             job_id, df=self.df, events=self.events,
             start="2024-01-02", end="2024-12-31", **kw)
+
+    def _notify_service(self, calls, *, alert_on="all", url="http://example.test/hook",
+                        poster=None):
+        delivery = WebhookDelivery(
+            url,
+            state_dir=self.reports / "notify-state",
+            backoff=(0, 0, 0),
+            sleep_fn=lambda _seconds: None,
+            poster=poster or (lambda posted_url, payload, timeout: (
+                calls.append((posted_url, payload)) or (True, "HTTP 200")
+            )),
+        )
+        svc = PaperService(
+            self.db,
+            report_dir=self.reports,
+            alert_webhook_url=url,
+            alert_on=alert_on,
+            notify_state_dir=self.reports / "notify-state",
+            webhook_delivery=delivery,
+        )
+        self.addCleanup(svc.close)
+        return svc
+
+    def _create_job_with(self, svc, name):
+        return svc.create_job(
+            name=name, universe=["600000"], initial_cash=1_000_000,
+            start_date="2024-01-02", end_date="2024-12-31",
+        )["id"]
+
+    def test_success_notification_skipped_by_default_and_sent_when_enabled(self):
+        jid = self._create()
+        result = self._run(jid)
+        self.assertEqual(
+            result["notification"]["status"], "skipped",
+        )
+        self.assertEqual(
+            result["notification"]["reason"], "alert_webhook_url_not_configured",
+        )
+
+        disabled = self._notify_service([], alert_on="failure")
+        jid = self._create_job_with(disabled, "notify-success-disabled")
+        result = self._run(jid, svc=disabled)
+        self.assertEqual(
+            result["notification"]["reason"], "success_notify_disabled",
+        )
+
+        calls: list[tuple[str, dict]] = []
+        enabled = self._notify_service(calls, alert_on="all")
+        jid = self._create_job_with(enabled, "notify-success")
+        result = self._run(jid, svc=enabled)
+        self.assertEqual(result["notification"]["status"], "delivered")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], "http://example.test/hook")
+        self.assertEqual(calls[0][1]["event_type"], "paper_job_run_terminal")
+        self.assertEqual(calls[0][1]["status"], "success")
+        self.assertEqual(calls[0][1]["run_id"], result["run_id"])
+
+    def test_failure_notification_is_sent_before_reraise(self):
+        calls: list[tuple[str, dict]] = []
+        svc = self._notify_service(calls, alert_on="failure")
+        jid = self._create_job_with(svc, "notify-failure")
+        with self.assertRaises(RuntimeError):
+            self._run(
+                jid, svc=svc, engine_name="daily", crash_after_days=1,
+            )
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][1]["status"], "failed")
+        self.assertIn("error_summary", calls[0][1])
+
+    def test_notification_dispatch_failure_does_not_mask_run_error(self):
+        def bad_poster(url, payload, timeout):
+            raise OSError("network unavailable")
+
+        svc = self._notify_service([], poster=bad_poster)
+        jid = self._create_job_with(svc, "notify-dispatch-error")
+        result = self._run(jid, svc=svc)
+        self.assertEqual(result["notification"]["status"], "failed")
+        self.assertEqual(
+            result["notification"]["last_error"],
+            "OSError: network unavailable",
+        )
 
     def test_create_and_persist_fills_fees_t1(self):
         jid = self._create()

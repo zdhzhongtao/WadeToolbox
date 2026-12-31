@@ -134,6 +134,19 @@ $PAPER_CLI --db "$PAPER_DB" stop   --job <JOB_ID>
 - `cleanup-soft` 默认只置删除标记；`cleanup-hard` 需要 `--job <JOB_ID> --confirm-delete <JOB_ID>` 精确确认，并写入审计。
 - 物理清理前应先备份或导出业务库。
 
+### 6.1 终态通知
+
+模拟盘任务默认不发送 webhook。显式配置后，失败终态会投递到指定 URL；成功终态需设置 `--alert-on all`。通知失败、超时或重复投递不会改变任务状态，去重状态保存在业务库同级 `notify/notify_state.json`，投递结果也会写入 `job_events.run_notification`。
+
+```bash
+$PAPER_CLI --db "$PAPER_DB" \
+  --alert-webhook-url "$PAPER_ALERT_WEBHOOK_URL" \
+  --alert-on failure \
+  run --job <JOB_ID>
+```
+
+也可使用环境变量 `PAPER_ALERT_WEBHOOK_URL`、`PAPER_ALERT_ON`、`PAPER_NOTIFY_STATE_DIR`。Web 后台可在配置文件的 `paper_trading.alert_webhook_url`（或复用 `notify.alert_webhook_url`）与 `paper_trading.alert_on` 中配置；未配置时 API/CLI 均返回 `skipped`，不会伪造发送成功。
+
 ## 7. 备份与导出
 
 ### 7.1 行情库在线备份

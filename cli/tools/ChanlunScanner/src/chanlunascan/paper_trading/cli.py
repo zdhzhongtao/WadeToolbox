@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -30,7 +31,13 @@ def _print(obj: Any) -> None:
 
 
 def _svc(args: argparse.Namespace) -> PaperService:
-    return PaperService(args.db, report_dir=args.report_dir)
+    return PaperService(
+        args.db,
+        report_dir=args.report_dir,
+        alert_webhook_url=getattr(args, "alert_webhook_url", None),
+        alert_on=getattr(args, "alert_on", "failure"),
+        notify_state_dir=getattr(args, "notify_state_dir", None),
+    )
 
 
 def _split_codes(value: str) -> list[str]:
@@ -97,6 +104,22 @@ def build_parser() -> argparse.ArgumentParser:
                                 description="本地历史/仿真模拟盘（不自动下单、不承诺收益）")
     p.add_argument("--db", default=None, help="运行时 SQLite 路径（默认仓库外 ~/.local/share/...）")
     p.add_argument("--report-dir", default=None, help="报表输出目录")
+    p.add_argument(
+        "--alert-webhook-url",
+        default=os.environ.get("PAPER_ALERT_WEBHOOK_URL"),
+        help="可选：模拟盘终态 webhook；未配置则不发送（也可使用 PAPER_ALERT_WEBHOOK_URL）",
+    )
+    p.add_argument(
+        "--alert-on",
+        choices=["failure", "all", "none"],
+        default=os.environ.get("PAPER_ALERT_ON", "failure"),
+        help="failure=仅失败/接管等异常终态（默认）；all=成功也发送；none=关闭",
+    )
+    p.add_argument(
+        "--notify-state-dir",
+        default=os.environ.get("PAPER_NOTIFY_STATE_DIR"),
+        help="可选：webhook 去重状态目录（默认业务库同级 notify/）",
+    )
     sub = p.add_subparsers(dest="cmd", required=True)
 
     c = sub.add_parser("create", help="创建模拟盘任务")

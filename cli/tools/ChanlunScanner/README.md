@@ -175,9 +175,8 @@ ChanlunScanner/
 │   └── chanlun/                    # 缠论引擎包（结构计算 + 信号识别）
 ├── tests/                          # unittest；流水线测试 + tests/chanlun 引擎测试
 └── docs/
-    ├── DEV_STATUS.md               # 当前开发口径、已完成项与下一步
+    ├── DEV_STATUS.md               # 当前开发口径、功能地图、开源借鉴与下一步
     ├── CHANLUN_RULES.md            # 缠论规则口径、参数表与流派差异说明
-    ├── OPEN_SOURCE_REFERENCES.md   # 开源调研对照与借鉴取舍说明
     └── RISK_AND_LIMITS.md          # 风险与边界说明
 ```
 

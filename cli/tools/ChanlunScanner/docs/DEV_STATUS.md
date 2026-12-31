@@ -1,6 +1,6 @@
 # 开发记录
 
-> 一页对齐当前功能、架构边界和计划。已完成细节看 Git；开发完成后更新状态，不另堆方案文档。
+> 一页对齐当前功能、架构边界、开源借鉴和计划。已完成细节看 Git；开发完成后更新状态，不另堆方案文档。
 
 更新：2026-12-31
 
@@ -46,12 +46,32 @@
 关键设计：
 
 1. **请求与执行分离**：按钮先创建 job 并返回 `job_id`；小任务可走同步快通道，大任务走后台 worker，前端轮询或 SSE。
-2. **结果缓存**：按 `行情数据版本 + 股票池 + 日期窗口 + 策略/费用参数 hash` 缓存摘要、净值、图表和报表；相同请求直接读库/缓存。
+2. **结果缓存**：按 `行情数据版本 + 股票池 + 日期窗口 + 策略/费用参数 hash` 缓存摘要、净值、图表和报表。
 3. **增量计算**：每日数据更新后预计算日面板、指标和缠论结构；重复打开图表时读结果表，不每次扫全历史。
 4. **信号与成交解耦**：信号生成先落 `signal_events`，执行器再按规则生成订单/成交；历史回测是次日开盘批量 replay，仿真盯盘是每日更新后生成次日待执行订单。
 5. **不伪造实时执行**：当前没有分钟线和交易通道，不能声称“信号出现当秒成交”；未来分钟数据接通后再做盘中触发，真实下单仍需用户另行授权。
 
-## 4. 今日可做（不依赖明日新行情）
+## 4. 开源借鉴
+
+只吸收设计和可选依赖，不整体替换当前 Python/SQLite 内核；引入前核 license、维护状态和 A 股口径。
+
+| 方向 | 参考项目 | 借鉴点 | 当前不直接采用的原因 |
+| --- | --- | --- | --- |
+| 回测/事件引擎 | [NautilusTrader](https://github.com/nautechsystems/nautilus_trader)、[Lean](https://github.com/QuantConnect/Lean)、[Zipline Reloaded](https://github.com/stefan-jansen/zipline-reloaded)、[backtesting.py](https://github.com/kernc/backtesting.py)、[Backtrader](https://github.com/mementum/backtrader) | 订单/成交/持仓/事件生命周期、bar 与 tick 区分、回测和实盘同构的思想；Backtrader 适合读事件模型，但不适合作为新依赖 | 框架内置资产、数据、经纪商和生命周期与 A 股 T+1、涨跌停、印花税、复权、停牌口径不完全一致；Backtrader 已长期不活跃，backtesting.py 为 AGPL |
+| 向量化性能 | [VectorBT](https://github.com/polakowo/vectorbt)、[Numba](https://github.com/numba/numba)、[Polars](https://github.com/pola-rs/polars)、[DuckDB](https://github.com/duckdb/duckdb) | 参数批量扫描、NumPy/Numba 热路径加速、列存分析、SQL 直接查 Parquet/CSV；先用于指标和面板性能验证 | 全市场长历史的事件撮合仍需逐日状态机；VectorBT 许可证含 Commons Clause，Polars/DuckDB 会增加依赖和数据格式迁移成本，按 profiling 结果引入 |
+| A股数据 | [AKShare](https://github.com/akfamily/akshare)、[Tushare](https://github.com/waditu/tushare)、[mootdx](https://github.com/mootdx/mootdx)、[stockdata-hub](https://github.com/weijia/stockdata-hub)、[a-share-data-sources](https://github.com/ychenfen/a-share-data-sources)、[a-stock-data](https://github.com/smallrank/a-stock-data) | 多源优先级/兜底、统一 OHLCV 契约、成交量单位与复权因子校验、限流/空响应视为失败、涨跌停/板块/交易日/退市数据口径 | 当前权威源是本地 Wind 前复权库；公开源只能作为补录/备用源，需独立对账、限速和缓存，不能静默覆盖主库 |
+| 任务队列/调度 | [Celery](https://github.com/celery/celery)、[RQ](https://github.com/rq/rq)、[ARQ](https://github.com/python-arq/arq)、[APScheduler](https://github.com/agronholm/apscheduler)、[Procrastinate](https://github.com/procrastinate-org/procrastinate)、[Temporal](https://github.com/temporalio/temporal) | 任务状态、重试/退避、心跳、死任务接管、定时触发、延迟任务和工作流编排；当前可先做 SQLite/DB 队列，再视并发升级 | Redis/RabbitMQ/独立 worker/Temporal 对单机研究后台偏重；Temporal 适合跨服务长期工作流，现阶段不需要 |
+| Web 图表 | [Lightweight Charts](https://github.com/tradingview/lightweight-charts)、[KLineChart](https://github.com/klinecharts/KLineChart)、[Apache ECharts](https://github.com/apache/echarts)、[HQChart](https://github.com/jones2000/HQChart) | 高性能 K 线、成交量/副图、指标、十字光标、成交标记、移动端和 A 股常用指标；未来 React 化时优先评估 KLineChart/Lightweight Charts | 当前原生 SVG 能满足离线内嵌和中枢/笔/买卖点自定义；迁移到前端框架前不提前重写 |
+| 策略/因子研究 | [Microsoft Qlib](https://github.com/microsoft/qlib)、[vn.py](https://github.com/vnpy/vnpy)、[RQAlpha](https://github.com/ricequant/rqalpha) | 因子/模型研究、A 股本地化回测、行情/交易/模拟/可视化模块划分和策略插件化 | Qlib/vn.py 体系大且偏机器学习/实盘平台；当前目标是缠论规则、账本和可核验模拟，先保持小内核 |
+
+落地顺序：
+
+1. 先抄**数据质量与多源兜底**思想：统一字段、单位、复权、空响应、限流、失败原因和源优先级。
+2. 再抄**任务可靠性**：DB 任务表、心跳、重试、超时、重启恢复、阶段耗时和日志。
+3. 性能热点确认后，只引入一个计算加速项（Numba/Polars/DuckDB 三选一或按需组合）。
+4. 前端复杂度上升后再迁移 KLineChart/Lightweight Charts，不把图表库当架构重建理由。
+
+## 5. 今日可做（不依赖明日新行情）
 
 1. 真实 HTTP 冒烟：建任务、同步/后台运行、轮询、详情、图表、记录分页、重置、深链。
 2. 加单股/短窗口快速预览路径和结果缓存键，先把“小任务秒回”做出来。
@@ -60,21 +80,21 @@
 5. 信号事件与执行结果可追溯：页面从成交跳到信号、K线、中枢和买卖点。
 6. 补“信号确认日 → 次日开盘成交”的口径说明和拒单原因统计，不把未建模涨跌停/停牌说成已精确成交。
 
-## 5. 后续计划
+## 6. 后续计划
 
 1. 每日更新/补录/质量校验和 17:30 调度闭环。
 2. 模拟成交真实性：涨跌停、停牌、流动性、费用、退市/幸存者偏差和公司行动。
 3. 策略排行榜与推荐理由：样本不足、回撤、费用、容量和数据缺口必须参与降级。
 4. 性能热点确认后再做指标物化、Parquet/DuckDB、向量化或 Go/Rust worker；不提前换语言。
 
-## 6. 验证与边界
+## 7. 验证与边界
 
 ```bash
 cd cli/tools/ChanlunScanner
 PYTHONPATH=src:tests python3 -m pytest -q
 ```
 
-- 最近验证：`315 passed`，内联 JS `node --check` 通过；提交区间 `54c468b..ce769a1`，已推送 `feature/chanlun-scanner`。
+- 最近验证：`315 passed`，内联 JS `node --check` 通过；提交区间 `54c468b..9c16b06`，已推送 `feature/chanlun-scanner`。
 - 不自动下单、不接真实交易通道、不承诺收益。
 - 未实现的分钟数据、定时推送、成交约束和策略推荐不得标记为完成。
 - 只推送 `feature/chanlun-scanner`，不操作 `main/master`。

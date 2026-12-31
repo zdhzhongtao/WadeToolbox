@@ -1,19 +1,15 @@
 # WadeToolbox
 
-Wade 个人本地效率工具箱（统一单 Git 仓库管理，按技术栈分区、各工具独立目录）：零配置、默认不联网、MIT License。
+Wade 个人本地效率工具箱（Monorepo，零配置、默认不联网、MIT License）。AI 规则见 [AGENTS.md](AGENTS.md)。
 
-## 目录架构
-
-- `desktop/<Tool>/`：.NET 10 + WPF 本地桌面工具（11 个），统一挂入 `WadeToolbox.slnx` 与 `build-to-desktop.ps1`
-- `cli/`：Python 3.13 零第三方依赖 CLI 统一框架（本地回环 Web 控制台）；其 `tools/<Tool>/` 为各独立命令行工具（5 个，后续新 CLI 工具均落此处，每个工具目录自带 `web_manifest.json`）
-- `web/`：Vite + TypeScript 纯前端站点集合（每个站点一个独立目录，自带 `package.json` / 构建脚本 / `README.md`；当前 2 个：`web/toolbox/`、`web/knowviz/`）
-
-> **独立维护原则**：每个工具目录完全自包含（自带源码、单测、`README.md` 与运行入口）。后续优化单个工具时，**直接进入对应工具子目录即可独立开发、运行与测试**，无需操作整个仓库。
+## 目录结构
+- `desktop/`：11 个 .NET 10 + WPF 桌面工具，挂入 `WadeToolbox.slnx` 与 `build-to-desktop.ps1`。
+- `cli/`：`WadeCliHub`（Python 3.13 零依赖 Web 控制台）及 `cli/tools/` 下 5 个独立 CLI 工具。
+- `web/`：Vite 7 + React 19 + TS 统一工作区（`web/apps/` + `web/shared/` + `web/package.json`）。
 
 ## 工具总览
 
-### 1. Windows 桌面工具（`desktop/` · .NET 10 + WPF）
-
+### Desktop（`desktop/` · .NET 10 + WPF）
 | 工具 | 目录 | 形态 |
 | --- | --- | --- |
 | 上班鼓励器 | [desktop/WorkEnc](desktop/WorkEnc/README.md) | WPF |
@@ -24,66 +20,49 @@ Wade 个人本地效率工具箱（统一单 Git 仓库管理，按技术栈分�
 | 项目工作区启动台 | [desktop/WorkspaceLauncher](desktop/WorkspaceLauncher/README.md) | WPF |
 | 技术交付文档工厂 | [desktop/DocForge](desktop/DocForge/README.md) | WPF + CLI + WebView2 |
 | 本地大数据表 SQL 快查器 | [desktop/DuckLens](desktop/DuckLens/README.md) | WPF + DuckDB |
-| AI CLI 快切面板 | [desktop/AiCliConsoleTray](desktop/AiCliConsoleTray/README.md) | WPF + 托盘（调用 `cli/tools/AiCliConsole`） |
-| Edge 图标融合 | [desktop/EdgeIconFusion](desktop/EdgeIconFusion/README.md) | WPF + SkiaSharp/Svg.Skia（任意图标 → Edge Profile.ico） |
+| AI CLI 快切面板 | [desktop/AiCliConsoleTray](desktop/AiCliConsoleTray/README.md) | WPF 托盘 |
+| Edge 图标融合 | [desktop/EdgeIconFusion](desktop/EdgeIconFusion/README.md) | WPF + SkiaSharp |
 | .NET 反编译与差异工作台 | [desktop/NetPeek](desktop/NetPeek/README.md) | WPF + CLI + SQLite FTS5 |
 
-### 2. 本地 CLI 框架与工具（`cli/` · Python 3.13 零依赖）
-
-| 工具 | 目录 | 入口命令 | 说明 |
+### CLI（`cli/` · Python 3.13 零依赖）
+| 工具 | 目录 | 入口 | 说明 |
 | --- | --- | --- | --- |
-| 统一 CLI 可视化控制台（框架） | [WadeCliHub](cli/README.md) | `cli/wadehub.cmd` | 本地回环 Web 控制台，统一编排 `tools/` 下所有 Python CLI（CLI 业务代码零改动） |
-| AI CLI 控制台 | [cli/tools/AiCliConsole](cli/tools/AiCliConsole/README.md) | `aicli.cmd` | 统一管理 Claude Code / Codex / Kimi 模型预设、DPAPI 密钥、护栏与 token 用量 |
-| Obsidian 笔记库管家 | [cli/tools/VaultJanitor](cli/tools/VaultJanitor/README.md) | `vault-janitor.cmd` | PersonalNote 只读体检、离线报告、可回滚修复与收件箱归档入库 |
-| 工作目录全局检索 | [cli/tools/WorkIndex](cli/tools/WorkIndex/README.md) | `wi.cmd` | C:\1A.Work 与 PersonalNote SQLite FTS5 全文秒搜，直达 MdViewer / Obsidian |
-| 局域网扫码快传 | [cli/tools/DeskDrop](cli/tools/DeskDrop/README.md) | `deskdrop.cmd` | 零依赖纯 Python QR 扫码双向无损快传，支持 Android APK 直装热更、流式 ZIP 与内存剪贴板 |
-| 重复文件扫描 | [cli/tools/DupScan](cli/tools/DupScan/README.md) | `dupscan.cmd` | 只读按大小分组 + SHA-256 哈希盘点重复文件，输出分组与可节省空间，生成离线 HTML 报告 |
+| WadeCliHub（框架） | [cli](cli/README.md) | `cli/wadehub.cmd` | 本地回环 Web 控制台，自动发现 `cli/tools/*/web_manifest.json` |
+| AI CLI 控制台 | [cli/tools/AiCliConsole](cli/tools/AiCliConsole/README.md) | `aicli.cmd` | 多 Agent Key/模型/用量/会话/Hub/记忆/ContextPack |
+| Obsidian 笔记库管家 | [cli/tools/VaultJanitor](cli/tools/VaultJanitor/README.md) | `vault-janitor.cmd` | 只读体检、离线报告、可回滚修复与收件箱入库 |
+| 工作目录全局检索 | [cli/tools/WorkIndex](cli/tools/WorkIndex/README.md) | `wi.cmd` | SQLite FTS5 全文秒搜（含 Office 与 OCR） |
+| 局域网扫码快传 | [cli/tools/DeskDrop](cli/tools/DeskDrop/README.md) | `deskdrop.cmd` | QR 扫码双向流式快传、APK 热更与内存剪贴板 |
+| 重复文件扫描 | [cli/tools/DupScan](cli/tools/DupScan/README.md) | `dupscan.cmd` | 只读大小分组 + SHA-256 重复文件报告 |
 
-### 3. 纯前端站点（`web/<site>/` · Vite + TS）
-
-| 站点 | 目录 | 形态 |
+### Web（`web/` · Vite + React + TS）
+| 站点 | 目录 | 说明 |
 | --- | --- | --- |
-| WadeToolbox Web（开发者工具箱） | [web/toolbox](web/toolbox/README.md) | Vite + TS（34 工具） |
-| KnowViz 知识可视化（交互式知识点） | [web/knowviz](web/knowviz/README.md) | Vite + React + TS SPA + PWA（HashRouter） |
+| Portal / 统一入口 | [web](web/README.md) | 导航首页与 `start.cmd` 一键启动 |
+| WadeToolbox Web | [web/apps/toolbox](web/apps/toolbox/README.md) | 开发者工具箱（支持单文件离线版） |
+| KnowViz | [web/apps/knowviz](web/apps/knowviz/README.md) | 交互式知识点 SPA + PWA |
 
-> 新增站点：在 `web/` 下新建 `<Site>/` 独立目录（自带 `package.json`、`src/`、`README.md`），互不依赖。
-
-## 约束
-
-- **WPF 工具（`desktop/`）**：独立目录，禁跨工具 `ProjectReference`；纯逻辑放 `<Tool>.Core/`（禁引 WPF），关闭 `ImplicitUsings`/`Nullable`，自带 `.Tests/`；运行数据写 `%APPDATA%\<产品名>\`（配置/历史 `.tmp` → `.bak` 原子写，日志 `app.log` 轮转，不入库）；导出 CSV 用 UTF-8 BOM；必支持深浅色。
-- **Python CLI 框架与工具（`cli/`）**：框架代码位于 `cli/src/wadehub/`，入口 `cli/wadehub.cmd`，自动发现 `cli/tools/*/web_manifest.json`；各 CLI 工具独立位于 `cli/tools/<Tool>/`，纯 Python 3.13 标准库零第三方依赖，自带 `pyproject.toml`、`<cmd>.cmd` 入口（相对 `%~dp0` 定位，支持随时加入 `PATH`）、`src/`、`tests/`、`README.md` 与 `web_manifest.json`；配置与缓存写 `%APPDATA%` / `%LOCALAPPDATA%`，不污染仓库与业务目录。
-- **版本管理**：统一由本仓库 Git 管理；版本号仅写 `.csproj` `<Version>` / `pyproject.toml` 与 git tag（`<Tool>-v<版本>`），文档不写版本/变更日志。
+## 核心约束
+- **WPF**：独立目录、禁跨工具 `ProjectReference`、纯逻辑放 `.Core/`（禁引 WPF、关 `ImplicitUsings`/`Nullable`）、数据写 `%APPDATA%\<产品名>\`（原子写 + 日志轮转）、CSV 用 UTF-8 BOM、支持深浅色。
+- **CLI**：纯 Python 3.13 标准库零依赖、自带 `pyproject.toml`/`*.cmd`/`web_manifest.json`、数据写 `%APPDATA%`/`%LOCALAPPDATA%`。
+- **版本与提交**：禁 `git tag`；版本仅写 `.csproj` / `pyproject.toml` / `package.json`；详见 [AGENTS.md](AGENTS.md)。
 
 ## 常用命令
-
 ```powershell
-# WPF 桌面工具：全量编译与测试 / 打包到桌面
+# Desktop 全量与单工具
 dotnet build WadeToolbox.slnx -c Release
 dotnet test WadeToolbox.slnx -c Release
 pwsh -File build-to-desktop.ps1
+dotnet test desktop/<Tool>/<Tool>.Tests/<Tool>.Tests.csproj -c Release
 
-# 单独维护某一个 WPF 工具（直接进入其目录即可）
-dotnet test desktop/WorkspaceLauncher/WorkspaceLauncher.Tests/WorkspaceLauncher.Tests.csproj -c Release
-dotnet test desktop/AiCliConsoleTray/AiCliConsoleTray.Tests/AiCliConsoleTray.Tests.csproj -c Release
-dotnet test desktop/EdgeIconFusion/EdgeIconFusion.Tests/EdgeIconFusion.Tests.csproj -c Release
-dotnet test desktop/NetPeek/tests/NetPeek.Tests/NetPeek.Tests.csproj -c Release
-
-# 单独维护某一个 Python CLI 框架/工具（直接进入对应 WadeCliHub 子目录即可）
+# CLI 框架与单工具
 python -m unittest discover -s cli/tests -v
-python -m unittest discover -s cli/tools/AiCliConsole/tests -v
-python -m unittest discover -s cli/tools/VaultJanitor/tests -v
-python -m unittest discover -s cli/tools/WorkIndex/tests -v
-python -m unittest discover -s cli/tools/DeskDrop/tests -v
-python -m unittest discover -s cli/tools/DupScan/tests -v
+python -m unittest discover -s cli/tools/<Tool>/tests -v
 
-# MdViewer 前端页测 & Web 工具箱校验
+# MdViewer 前端页测 & Web 统一工作区
 npm test --prefix desktop/MdViewer/PageTests
-npm run typecheck --prefix web/toolbox
-npm run check --prefix web/toolbox
-
-# KnowViz 知识可视化（web/knowviz）
-npm run fetch:embeds --prefix web/knowviz   # 按需拉取 PhET 单文件并校验 SHA256（不入库）
-npm run check --prefix web/knowviz          # tsc --noEmit + 内容/许可/隔离检查
-npm test --prefix web/knowviz               # Vitest 模型单测
-npm run build --prefix web/knowviz          # 生成搜索索引并打包
+npm --prefix web run check
+npm --prefix web run test
+npm --prefix web run build
+npm --prefix web run build:standalone
+npm --prefix web run fetch:embeds
 ```

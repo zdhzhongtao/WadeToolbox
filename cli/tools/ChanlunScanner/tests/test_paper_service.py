@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import csv
 import sqlite3
 import tempfile
 import unittest
@@ -101,6 +102,30 @@ class PaperServiceTest(unittest.TestCase):
         ).fetchone()[0]
         self.assertAlmostEqual(prev, eq_cash, delta=1.0)  # 四舍五入近似
         con.close()
+
+    def test_report_exports_trades_cash_equity_and_positions(self):
+        jid = self._create()
+        self._run(jid)
+        report = self.svc.build_report([jid])
+        paths = report["paths"]
+        for key in ("summary_csv", "equity_csv", "trades_csv", "cash_csv",
+                    "positions_csv", "markdown", "html"):
+            self.assertTrue(Path(paths[key]).exists(), key)
+            self.assertGreater(Path(paths[key]).stat().st_size, 0, key)
+
+        with Path(paths["trades_csv"]).open(encoding="utf-8-sig", newline="") as fh:
+            trades = list(csv.DictReader(fh))
+        with Path(paths["cash_csv"]).open(encoding="utf-8-sig", newline="") as fh:
+            cash = list(csv.DictReader(fh))
+        with Path(paths["equity_csv"]).open(encoding="utf-8-sig", newline="") as fh:
+            equity = list(csv.DictReader(fh))
+        self.assertGreater(len(trades), 0)
+        self.assertGreater(len(cash), 0)
+        self.assertEqual(len(equity), len(self.df["trade_date"].unique()))
+        self.assertIn("side", trades[0])
+        self.assertIn("commission", trades[0])
+        self.assertIn("balance_after", cash[0])
+        self.assertIn("drawdown", equity[0])
 
     def test_idempotent_rerun_no_duplicate(self):
         jid = self._create()

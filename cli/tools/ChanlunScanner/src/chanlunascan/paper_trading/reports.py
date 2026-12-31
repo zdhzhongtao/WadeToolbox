@@ -177,6 +177,78 @@ def build_reports(
                     "FROM equity_snapshots WHERE job_id=? ORDER BY trade_date", (jid,)):
                 w.writerow([jid, *r])
 
+    trades_csv = out / f"paper_trades_{ts}.csv"
+    trade_fields = [
+        "job_id", "fill_date", "wind_code", "side", "order_type", "order_status",
+        "reject_reason", "shares", "fill_price", "gross_amount", "commission",
+        "stamp_tax", "slippage_cost", "net_amount", "liquidity_status",
+        "order_id", "fill_id",
+    ]
+    with trades_csv.open("w", newline="", encoding="utf-8-sig") as fh:
+        w = csv.DictWriter(fh, fieldnames=trade_fields)
+        w.writeheader()
+        for jid in job_ids:
+            rows = con.execute(
+                """
+                SELECT f.job_id, f.fill_date, f.wind_code, o.side, o.order_type,
+                       o.status AS order_status, o.reject_reason, f.shares,
+                       f.fill_price, f.gross_amount, f.commission, f.stamp_tax,
+                       f.slippage_cost, f.net_amount, f.liquidity_status,
+                       f.order_id, f.id AS fill_id
+                FROM fills f
+                JOIN orders o ON o.id = f.order_id
+                WHERE f.job_id=?
+                ORDER BY f.fill_date, f.id
+                """,
+                (jid,),
+            )
+            for r in rows:
+                w.writerow(dict(zip(trade_fields, r)))
+
+    cash_csv = out / f"paper_cash_ledger_{ts}.csv"
+    cash_fields = [
+        "job_id", "trade_date", "change_type", "amount", "balance_after",
+        "ref_order_id", "note",
+    ]
+    with cash_csv.open("w", newline="", encoding="utf-8-sig") as fh:
+        w = csv.DictWriter(fh, fieldnames=cash_fields)
+        w.writeheader()
+        for jid in job_ids:
+            rows = con.execute(
+                """
+                SELECT job_id, trade_date, change_type, amount, balance_after,
+                       ref_order_id, note
+                FROM cash_ledger WHERE job_id=?
+                ORDER BY trade_date, id
+                """,
+                (jid,),
+            )
+            for r in rows:
+                w.writerow(dict(zip(cash_fields, r)))
+
+    positions_csv = out / f"paper_positions_end_{ts}.csv"
+    position_fields = [
+        "job_id", "wind_code", "shares", "available_shares", "avg_cost",
+        "cost_amount", "last_price", "market_value", "unrealized_pnl",
+        "realized_pnl", "first_entry_date", "last_update_date",
+    ]
+    with positions_csv.open("w", newline="", encoding="utf-8-sig") as fh:
+        w = csv.DictWriter(fh, fieldnames=position_fields)
+        w.writeheader()
+        for jid in job_ids:
+            rows = con.execute(
+                """
+                SELECT job_id, wind_code, shares, available_shares, avg_cost,
+                       cost_amount, last_price, market_value, unrealized_pnl,
+                       realized_pnl, first_entry_date, last_update_date
+                FROM positions WHERE job_id=? AND shares > 0
+                ORDER BY wind_code
+                """,
+                (jid,),
+            )
+            for r in rows:
+                w.writerow(dict(zip(position_fields, r)))
+
     md = out / f"paper_compare_{ts}.md"
     md_lines = [
         "# 模拟盘任务对比报表",
@@ -198,6 +270,16 @@ def build_reports(
             f"{m['sharpe']:.3f} | {m['fills']} | {m['round_trip_pairs']} | "
             f"{_pct(m['win_rate'])} | {m['fees']:,.2f} | {m['rejects']} |"
         )
+    md_lines.extend([
+        "",
+        "## 明细文件",
+        "",
+        f"- [成交明细]({trades_csv.name})",
+        f"- [资金流水]({cash_csv.name})",
+        f"- [净值与回撤]({equity_csv.name})",
+        f"- [期末持仓]({positions_csv.name})",
+        "",
+    ])
     md.write_text("\n".join(md_lines) + "\n", encoding="utf-8")
 
     html_doc = out / f"paper_compare_{ts}.html"
@@ -233,7 +315,8 @@ padding:10px 12px;border-radius:8px;margin:12px 0}}
 </body></html>""", encoding="utf-8")
 
     latest = out / "paper_compare_latest"
-    for src in (summary_csv, equity_csv, md, html_doc):
+    for src in (summary_csv, equity_csv, trades_csv, cash_csv,
+                positions_csv, md, html_doc):
         try:
             link = latest.with_suffix(src.suffix)
             if link.exists() or link.is_symlink():
@@ -245,6 +328,9 @@ padding:10px 12px;border-radius:8px;margin:12px 0}}
     return {
         "summary_csv": summary_csv,
         "equity_csv": equity_csv,
+        "trades_csv": trades_csv,
+        "cash_csv": cash_csv,
+        "positions_csv": positions_csv,
         "markdown": md,
         "html": html_doc,
         "latest_dir": out,

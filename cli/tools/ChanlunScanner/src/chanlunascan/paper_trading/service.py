@@ -38,6 +38,7 @@ from ..strategy_lab.adapter import BacktestRequest, run_backtest
 from . import db as db_mod
 from .daily import DATA_NOTICES, DailyPaperEngine, signal_event_id
 from .market import (
+    CodeFilteredDayStream,
     DAILY_PERIOD,
     WIND_ADJUSTMENT,
     DataFrameDayStream,
@@ -1408,6 +1409,16 @@ class PaperService:
                     "SELECT param_key,param_value FROM job_parameters WHERE job_id=?",
                     (job_id,))}
 
+    def _job_universe_codes(self, job_id: str) -> list[str]:
+        return [
+            normalize_code(str(r["wind_code"]))
+            for r in self.con.execute(
+                "SELECT wind_code FROM job_universe WHERE job_id=? "
+                "ORDER BY wind_code",
+                (job_id,),
+            )
+        ]
+
     def _resolve_range(self, job: sqlite3.Row, start: Optional[str],
                         end: Optional[str]) -> tuple[Optional[str], Optional[str], dict]:
         params = self._job_parameters(job["id"])
@@ -1483,7 +1494,8 @@ class PaperService:
                     (last_date, run_id, _now(), job_id))
                 self.con.execute(
                     "UPDATE job_runs SET status='success',finished_at=?,trade_date=?,"
-                    "processed_codes=?,success_count=?,failed_count=0,heartbeat_at=? "
+                    "processed_codes=?,success_count=?,failed_count=0,heartbeat_at=?,"
+                    "error_summary=NULL "
                     "WHERE id=?",
                     (_now(), last_date, counts["codes"], counts["codes"],
                      _now(), run_id))
@@ -1733,6 +1745,9 @@ class PaperService:
                    stream_source: Optional[Any] = None) -> dict[str, Any]:
         job_id = job["id"]
         requested_start = start
+        # 必须在插入本次 run 之前接管旧运行，否则会把当前 running 行误标为
+        # superseded；成功收尾时也会清空 error_summary 作为防御。
+        self._supersede_stale_runs(job_id)
         ts = _now()
         run_id = _uid("run", f"{job_id}:{ts}:{uuid.uuid4().hex}")
         lock_token = uuid.uuid4().hex
@@ -1747,7 +1762,6 @@ class PaperService:
             "started_at=COALESCE(started_at,?),updated_at=? WHERE id=?",
             (ts, ts, job_id))
         self.con.commit()
-        self._supersede_stale_runs(job_id)
         perf_start = time.perf_counter()
         coverage: dict[str, Any] = {}
         dq_saved = False
@@ -1821,6 +1835,27 @@ class PaperService:
                         df, strategy_name, strategy_params)
                 events = self._attach_signal_ids(job_id, events)
                 coverage = self._coverage_from_df(df)
+
+            # 服务层兜底：真实数据源可能由 CLI/API 外部构造，必须按任务持久化
+            # 的 job_universe 限池；all_active 或空池不做过滤。
+            universe_codes = self._job_universe_codes(job_id)
+            if job["universe_mode"] != "all_active" and universe_codes:
+                allowed_codes = set(universe_codes)
+                if streaming:
+                    stream_source = CodeFilteredDayStream(
+                        stream_source, allowed_codes
+                    )
+                else:
+                    if df is not None and not df.empty and "wind_code" in df.columns:
+                        normalized_codes = df["wind_code"].map(
+                            lambda value: normalize_code(str(value))
+                        )
+                        df = df[normalized_codes.isin(allowed_codes)].copy()
+                    if events is not None and not events.empty and "code" in events.columns:
+                        normalized_event_codes = events["code"].map(
+                            lambda value: normalize_code(str(value))
+                        )
+                        events = events[normalized_event_codes.isin(allowed_codes)].copy()
 
             watermark = self._daily_watermark(job_id)
             if watermark and not resume:
@@ -2013,7 +2048,7 @@ class PaperService:
                     "UPDATE job_runs SET status='success',finished_at=?,"
                     "trade_date=?,processed_codes=?,success_count=?,failed_count=0,"
                     "duration_seconds=?,peak_rss_mb=?,rows_per_second=?,"
-                    "metrics_json=?,heartbeat_at=? WHERE id=?",
+                    "metrics_json=?,heartbeat_at=?,error_summary=NULL WHERE id=?",
                     (_now(), last_date, totals["codes"], totals["filled"],
                      duration, peak_rss, metrics["rows_per_second"],
                      json.dumps(metrics, ensure_ascii=False), _now(), run_id))

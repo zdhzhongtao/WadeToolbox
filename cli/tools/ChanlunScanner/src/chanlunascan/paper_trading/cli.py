@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Any, Optional
@@ -36,6 +37,24 @@ def _split_codes(value: str) -> list[str]:
     return [normalize_code(c) for c in value.split(",") if c.strip()]
 
 
+def _job_universe_codes(db_path: Any, job_id: str) -> Optional[list[str]]:
+    """未显式传 ``--codes`` 时，默认使用建任务时持久化的股票池。"""
+    try:
+        con = sqlite3.connect(str(db_path))
+        try:
+            rows = con.execute(
+                "SELECT wind_code FROM job_universe WHERE job_id=? "
+                "ORDER BY wind_code",
+                (job_id,),
+            ).fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    codes = [normalize_code(str(row[0])) for row in rows if row[0]]
+    return codes or None
+
+
 def _load_synthetic(args: argparse.Namespace):
     codes = _split_codes(args.codes) if getattr(args, "codes", None) else None
     df = generate_synthetic_panel(
@@ -50,6 +69,8 @@ def _load_run_data(args: argparse.Namespace):
     sqlite_path = getattr(args, "real_sqlite", None)
     if sqlite_path:
         codes = _split_codes(args.codes) if getattr(args, "codes", None) else None
+        if codes is None and getattr(args, "job", None):
+            codes = _job_universe_codes(args.db, args.job)
         start = args.start
         end = args.end
         if getattr(args, "stream_daily", True):

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+import warnings
 from pathlib import Path
+
+import pandas as pd
 
 from chanlunascan.paper_trading.fit import score_panel
 from chanlunascan.paper_trading.service import PaperService
@@ -11,6 +14,7 @@ from chanlunascan.paper_trading.strategies import (
     generate_strategy_events,
 )
 from chanlunascan.paper_trading.synthetic import generate_synthetic_panel
+from chanlunascan.strategy_lab.bt.strategies import _concat_events
 
 
 def test_catalog_aliases_and_event_adapter():
@@ -28,6 +32,26 @@ def test_catalog_aliases_and_event_adapter():
     day = df[df["trade_date"] == df["trade_date"].max()]
     # 首日窗口不足时应安全返回空事件，不抛异常。
     assert roller.update(day, str(day["trade_date"].iloc[0])).empty
+
+
+def test_concat_events_ignores_empty_frames_without_warning():
+    columns = ["date", "side", "strength", "reason", "signal_price"]
+    empty = pd.DataFrame(columns=columns)
+    nonempty = pd.DataFrame({
+        "date": ["2024-01-02"],
+        "side": ["entry"],
+        "strength": [0.7],
+        "reason": ["test"],
+        "signal_price": [10.0],
+    })
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", FutureWarning)
+        out = _concat_events(empty, nonempty)
+    assert len(out) == 1
+    assert not any(
+        "DataFrame concatenation" in str(warning.message)
+        for warning in caught
+    )
 
 
 def test_strategy_versions_are_immutable_and_reused(tmp_path: Path):

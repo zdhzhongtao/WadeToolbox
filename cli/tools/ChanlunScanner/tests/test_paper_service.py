@@ -19,6 +19,7 @@ from chanlunascan.paper_trading.service import PaperService
 from chanlunascan.paper_trading.synthetic import (
     generate_synthetic_panel,
     ma_cross_events,
+    normalize_code,
 )
 
 
@@ -38,9 +39,12 @@ class PaperServiceTest(unittest.TestCase):
 
     def _create(self, **overrides) -> str:
         name = overrides.pop("name", "unit-demo")
+        universe = overrides.pop(
+            "universe", ["600000", "600001", "600002"]
+        )
         job = self.svc.create_job(
             name=name,
-            universe=["600000", "600001", "600002"],
+            universe=universe,
             initial_cash=1_000_000,
             start_date="2024-01-02",
             end_date="2024-12-31",
@@ -185,6 +189,12 @@ class PaperServiceTest(unittest.TestCase):
             result["watermark"], str(self.df["trade_date"].max()))
 
         con = sqlite3.connect(self.db)
+        run = con.execute(
+            "SELECT status,error_summary FROM job_runs WHERE id=?",
+            (result["run_id"],),
+        ).fetchone()
+        self.assertEqual(run[0], "success")
+        self.assertIsNone(run[1])
         for table in date_col:
             count = con.execute(
                 f"SELECT COUNT(*) FROM {table} WHERE job_id=? AND "
@@ -219,6 +229,36 @@ class PaperServiceTest(unittest.TestCase):
             "WHERE job_id=? AND param_key='market_source'", (jid,)).fetchone()
         self.assertIsNotNone(source)
         con.close()
+
+    def test_streaming_daily_filters_to_persisted_universe(self):
+        jid = self._create(name="subset-universe", universe=["600000"])
+        result = self.svc.start_job(
+            jid,
+            start="2024-01-02",
+            end="2024-12-31",
+            engine_name="daily",
+            stream_source=DataFrameDayStream(self.df),
+        )
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["counts"]["codes"], 1)
+
+        con = sqlite3.connect(self.db)
+        try:
+            for table in ("signal_events", "orders", "fills", "positions"):
+                codes = {
+                    row[0]
+                    for row in con.execute(
+                        f"SELECT DISTINCT wind_code FROM {table} "
+                        "WHERE job_id=?",
+                        (jid,),
+                    )
+                }
+                self.assertTrue(
+                    codes <= {normalize_code("600000")},
+                    f"{table} 出现任务股票池外代码：{codes}",
+                )
+        finally:
+            con.close()
 
     def test_streaming_daily_matches_batch_daily(self):
         batch_id = self._create(name="batch-daily")

@@ -51,6 +51,17 @@ def _events_from_mask(df: pd.DataFrame, mask: pd.Series, side: str,
     return out
 
 
+def _concat_events(entries: pd.DataFrame, exits: pd.DataFrame) -> pd.DataFrame:
+    """合并买卖事件；空 DataFrame 不参与 concat，避免 pandas 未来行为警告。"""
+    frames = [
+        frame for frame in (entries, exits)
+        if frame is not None and not frame.empty
+    ]
+    if not frames:
+        return pd.DataFrame(columns=["date", "side", "strength", "reason", "signal_price"])
+    return pd.concat(frames, ignore_index=True)
+
+
 # ---------------------------------------------------------------------------
 # 1. 双均线 EMA / SMA 变体
 # ---------------------------------------------------------------------------
@@ -67,7 +78,7 @@ def ema_strategy(df: pd.DataFrame, p: dict) -> tuple[pd.DataFrame, dict]:
     exits = _events_from_mask(
         df, _cross_down(ma_f, ma_s), "exit",
         f"{ 'SMA' if use_sma else 'EMA'}{fast_n}/{slow_n}死叉", strength)
-    return pd.concat([entries, exits], ignore_index=True), REGISTRY["ema"]["risk"]
+    return _concat_events(entries, exits), REGISTRY["ema"]["risk"]
 
 
 register(
@@ -92,7 +103,7 @@ def macd_strategy(df: pd.DataFrame, p: dict) -> tuple[pd.DataFrame, dict]:
     exits = _events_from_mask(
         df, cross_down | hist_turn_neg, "exit",
         "MACD死叉或柱体转负", strength)
-    return pd.concat([entries, exits], ignore_index=True), REGISTRY["macd"]["risk"]
+    return _concat_events(entries, exits), REGISTRY["macd"]["risk"]
 
 
 register(
@@ -113,7 +124,7 @@ def donchian_strategy(df: pd.DataFrame, p: dict) -> tuple[pd.DataFrame, dict]:
         df, df["close"] > upper, "entry", f"突破{ew}日高点", 0.7)
     exits = _events_from_mask(
         df, df["close"] < lower, "exit", f"跌破{xw}日低点", 0.7)
-    return pd.concat([entries, exits], ignore_index=True), REGISTRY["donchian"]["risk"]
+    return _concat_events(entries, exits), REGISTRY["donchian"]["risk"]
 
 
 register(
@@ -141,7 +152,7 @@ def rsi_strategy(df: pd.DataFrame, p: dict) -> tuple[pd.DataFrame, dict]:
     strength = (oversold - r.shift(1)).clip(lower=0) / 30
     entries = _events_from_mask(df, entry_mask, "entry", f"RSI{period}自超卖回升", strength)
     exits = _events_from_mask(df, exit_mask, "exit", f"RSI回到{exit_rsi:.0f}", 0.6)
-    return pd.concat([entries, exits], ignore_index=True), REGISTRY["rsi"]["risk"]
+    return _concat_events(entries, exits), REGISTRY["rsi"]["risk"]
 
 
 register(
@@ -176,7 +187,7 @@ def pullback_strategy(df: pd.DataFrame, p: dict) -> tuple[pd.DataFrame, dict]:
 
     trend_break = (df["close"] < ma_long) | (ma_long < ma_long.shift(slope_w))
     exits = _events_from_mask(df, trend_break, "exit", "跌破中期均线或均线走平下拐", 0.6)
-    return pd.concat([entries, exits], ignore_index=True), REGISTRY["pullback"]["risk"]
+    return _concat_events(entries, exits), REGISTRY["pullback"]["risk"]
 
 
 register(

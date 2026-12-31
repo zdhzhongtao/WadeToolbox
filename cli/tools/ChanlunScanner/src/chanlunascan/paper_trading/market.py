@@ -17,7 +17,7 @@ import os
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator, Optional
+from typing import Any, Iterator, Optional
 
 import pandas as pd
 
@@ -318,6 +318,53 @@ class DataFrameDayStream:
         )[-int(lookback_days):]
         for date in dates:
             yield StreamDay(str(date), grouped[date].copy(), None)
+
+
+class CodeFilteredDayStream:
+    """只向服务层暴露任务股票池内的日行情批次。
+
+    真实 SQLite 源可能按日期窗口读取全市场；CLI/API 已尽量在 SQL 层过滤，
+    这里作为服务层兜底，避免自定义 stream_source 或遗漏参数时把池外代码
+    送入信号生成与成交引擎。
+    """
+
+    def __init__(self, inner: Any, codes: list[str] | set[str]):
+        self._inner = inner
+        self._codes = {normalize_code(str(c)) for c in codes if str(c).strip()}
+        self.code_count = len(self._codes)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    def _filter_df(self, df: pd.DataFrame) -> pd.DataFrame:
+        if df is None or df.empty or "wind_code" not in df.columns:
+            return df
+        normalized = df["wind_code"].map(lambda value: normalize_code(str(value)))
+        return df[normalized.isin(self._codes)].copy()
+
+    def iter_days(self) -> Iterator[StreamDay]:
+        for day in self._inner.iter_days():
+            yield StreamDay(
+                day.trade_date,
+                self._filter_df(day.df),
+                day.next_date,
+            )
+
+    def previous_closes(self, before_date: str, *, inclusive: bool = True) -> dict[str, float]:
+        rows = self._inner.previous_closes(before_date, inclusive=inclusive)
+        return {code: price for code, price in rows.items() if code in self._codes}
+
+    def warmup_days(
+        self, before_date: str, *, lookback_days: int = 10
+    ) -> Iterator[StreamDay]:
+        for day in self._inner.warmup_days(
+            before_date, lookback_days=lookback_days
+        ):
+            yield StreamDay(
+                day.trade_date,
+                self._filter_df(day.df),
+                day.next_date,
+            )
 
 
 class SqliteDayStream:

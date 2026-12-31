@@ -26,7 +26,9 @@ import pandas as pd
 
 from ..strategy_lab.adapter import BacktestRequest, run_backtest
 from . import db as db_mod
+from .daily import DailyPaperEngine
 from .reports import build_reports, metrics_json
+from .synthetic import ma_cross_events
 
 _NS = uuid.UUID("1b5c7a9e-3f2d-4a6b-8c1e-9d0f2a4b6c8d")
 STRATEGY_ID = "strat_strict_lab"
@@ -121,6 +123,14 @@ class PaperService:
             out[table] = self.con.execute(
                 f"SELECT COUNT(*) FROM {table} WHERE job_id=?", (job_id,)).fetchone()[0]
         return out
+
+    def _daily_watermark(self, job_id: str) -> Optional[str]:
+        """最近一个已提交逐日结算日；崩溃恢复只处理其后的交易日。"""
+        row = self.con.execute(
+            "SELECT MAX(trade_date) FROM equity_snapshots WHERE job_id=?",
+            (job_id,)).fetchone()
+        value = row[0] if row else None
+        return str(value) if value else None
 
     def get_job(self, job_id: str) -> dict[str, Any]:
         job = dict(self._job_or_raise(job_id))
@@ -283,11 +293,23 @@ class PaperService:
                   master: Optional[pd.DataFrame] = None,
                   start: Optional[str] = None, end: Optional[str] = None,
                   trigger: str = "manual",
-                  data_source: Optional[Any] = None) -> dict[str, Any]:
-        """启动/重跑任务。``data_source`` 为可选可调用对象，返回 ``(df, events)``。"""
+                  data_source: Optional[Any] = None,
+                  engine_name: str = "strict",
+                  market_meta: Optional[dict[str, str]] = None,
+                  crash_after_days: Optional[int] = None) -> dict[str, Any]:
+        """启动/重跑任务。``data_source`` 为可选可调用对象，返回 ``(df, events)``。
+
+        ``engine_name="daily"`` 使用逐日状态机（T+1/部分成交/挂单跨日恢复），
+        适合真实只读行情；``"strict"`` 保留第一阶段批量严格引擎路径。
+        """
         job = self._job_or_raise(job_id)
         if job["status"] == "paused":
             raise ValueError("任务处于 paused，请先 resume 或 stop")
+        if engine_name == "daily":
+            return self._run_daily(
+                job, df=df, events=events, start=start, end=end,
+                trigger=trigger, data_source=data_source, resume=False,
+                market_meta=market_meta, crash_after_days=crash_after_days)
         return self._run(job, df=df, events=events, master=master,
                          start=start, end=end, trigger=trigger,
                          data_source=data_source, resume=False)
@@ -296,14 +318,20 @@ class PaperService:
                    events: Optional[pd.DataFrame] = None,
                    master: Optional[pd.DataFrame] = None,
                    start: Optional[str] = None, end: Optional[str] = None,
-                   data_source: Optional[Any] = None) -> dict[str, Any]:
-        """续跑：从最近 checkpoint 窗口重算并幂等去重。
-
-        注意：不是恢复引擎内部挂单状态（见模块文档）；已成交/已入账数据不会重复。
-        """
+                   data_source: Optional[Any] = None,
+                   engine_name: str = "strict",
+                   market_meta: Optional[dict[str, str]] = None,
+                   crash_after_days: Optional[int] = None) -> dict[str, Any]:
+        """续跑。daily 引擎从账本/挂单重建状态并按日幂等重放；strict 沿用
+        窗口级 checkpoint + 幂等去重。"""
         job = self._job_or_raise(job_id)
         if job["status"] not in ("paused", "stopped", "error", "completed", "draft"):
             raise ValueError(f"当前状态 {job['status']} 不可续跑")
+        if engine_name == "daily":
+            return self._run_daily(
+                job, df=df, events=events, start=start, end=end,
+                trigger="resume", data_source=data_source, resume=True,
+                market_meta=market_meta, crash_after_days=crash_after_days)
         return self._run(job, df=df, events=events, master=master,
                          start=start, end=end, trigger="resume",
                          data_source=data_source, resume=True)
@@ -403,6 +431,281 @@ class PaperService:
                 self.con.execute(
                     "UPDATE job_runs SET status='failed',finished_at=?,heartbeat_at=?,"
                     "error_summary=? WHERE id=?",
+                    (_now(), _now(), err[:2000], run_id))
+            raise
+
+    # ------------------------------------------------------------------ #
+    # 逐日状态机引擎（T+1 / 部分成交 / 挂单跨日恢复）
+    # ------------------------------------------------------------------ #
+
+    def _persist_signal_events(self, job_id: str, version_id: str,
+                               events: pd.DataFrame, ts: str) -> int:
+        count = 0
+        if events is None or events.empty:
+            return count
+        for ev in events.itertuples(index=False):
+            kind = str(ev.side).lower()
+            direction = "sell" if kind in ("exit", "sell") else "buy"
+            sid = _uid("sig", f"{job_id}:{ev.code}:{ev.date}:{kind}")
+            cur = self.con.execute(
+                "INSERT OR IGNORE INTO signal_events(id,job_id,"
+                "strategy_version_id,wind_code,kind,direction,signal_date,"
+                "confirm_date,confirmed,executable,signal_price,strength,"
+                "reason,first_seen_at) VALUES(?,?,?,?,?,?,?,?,'1','1',?,?,?,?)",
+                (sid, job_id, version_id, str(ev.code), kind, direction,
+                 str(ev.date), str(ev.date),
+                 float(getattr(ev, "signal_price", 0.0) or 0.0),
+                 float(getattr(ev, "strength", 0.0) or 0.0),
+                 str(getattr(ev, "reason", "") or ""), ts))
+            count += cur.rowcount
+        return count
+
+    def _persist_day(self, job_id: str, day, ts: str) -> dict[str, int]:
+        """单交易日事务：订单状态流转 + 成交/资金/持仓/净值。"""
+        c = {"orders": 0, "fills": 0, "cash_ledger": 0,
+             "positions": 0, "equity": 0}
+        with self.con:
+            for o in day.orders + day.new_pending:
+                self.con.execute(
+                    "INSERT INTO orders(id,job_id,signal_event_id,wind_code,side,"
+                    "order_type,intended_date,submit_date,fill_date,status,"
+                    "reject_reason,requested_shares,filled_shares,limit_price,"
+                    "avg_fill_price,fees,idempotency_key,created_at,updated_at) "
+                    "VALUES(?,?,NULL,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                    "ON CONFLICT(id) DO UPDATE SET status=excluded.status,"
+                    "fill_date=excluded.fill_date,"
+                    "filled_shares=excluded.filled_shares,"
+                    "avg_fill_price=excluded.avg_fill_price,fees=excluded.fees,"
+                    "reject_reason=excluded.reject_reason,updated_at=excluded.updated_at",
+                    (o["id"], job_id, o["wind_code"], o["side"], o["order_type"],
+                     o["intended_date"], o["submit_date"], o["fill_date"],
+                     o["status"], o["reject_reason"], o["requested_shares"],
+                     o["filled_shares"], o["limit_price"], o["avg_fill_price"],
+                     o["fees"], o["idempotency_key"], o["created_at"],
+                     o["updated_at"]))
+                c["orders"] += 1
+            for f in day.fills:
+                cur = self.con.execute(
+                    "INSERT OR IGNORE INTO fills(id,order_id,job_id,wind_code,"
+                    "fill_date,fill_price,shares,gross_amount,commission,"
+                    "stamp_tax,slippage_cost,net_amount,liquidity_status,created_at) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (f["id"], f["order_id"], job_id, f["wind_code"], f["fill_date"],
+                     f["fill_price"], f["shares"], f["gross_amount"],
+                     f["commission"], f["stamp_tax"], f["slippage_cost"],
+                     f["net_amount"], f["liquidity_status"], f["created_at"]))
+                c["fills"] += cur.rowcount
+            for led in day.cash_ledger:
+                cur = self.con.execute(
+                    "INSERT OR IGNORE INTO cash_ledger(id,job_id,trade_date,"
+                    "change_type,amount,balance_after,ref_order_id,note,created_at) "
+                    "VALUES(?,?,?,?,?,?,?,?,?)",
+                    (led["id"], job_id, led["trade_date"], led["change_type"],
+                     led["amount"], led["balance_after"], led["ref_order_id"],
+                     led["note"], led["created_at"]))
+                c["cash_ledger"] += cur.rowcount
+            for p in day.positions:
+                self.con.execute(
+                    "INSERT INTO positions(id,job_id,wind_code,shares,"
+                    "available_shares,avg_cost,cost_amount,last_price,"
+                    "market_value,unrealized_pnl,realized_pnl,first_entry_date,"
+                    "last_update_date,updated_at) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                    "ON CONFLICT(job_id,wind_code) DO UPDATE SET "
+                    "shares=excluded.shares,available_shares=excluded.available_shares,"
+                    "avg_cost=excluded.avg_cost,cost_amount=excluded.cost_amount,"
+                    "last_price=excluded.last_price,market_value=excluded.market_value,"
+                    "unrealized_pnl=excluded.unrealized_pnl,"
+                    "realized_pnl=excluded.realized_pnl,"
+                    "first_entry_date=excluded.first_entry_date,"
+                    "last_update_date=excluded.last_update_date,"
+                    "updated_at=excluded.updated_at",
+                    (p["id"], job_id, p["wind_code"], p["shares"],
+                     p["available_shares"], p["avg_cost"], p["cost_amount"],
+                     p["last_price"], p["market_value"], p["unrealized_pnl"],
+                     p["realized_pnl"], p["first_entry_date"],
+                     p["last_update_date"], p["updated_at"]))
+                c["positions"] += 1
+            if day.equity:
+                e = day.equity
+                cur = self.con.execute(
+                    "INSERT OR IGNORE INTO equity_snapshots(id,job_id,trade_date,"
+                    "cash,market_value,equity,total_pnl,daily_return,drawdown,"
+                    "position_count,gross_exposure,benchmark_equity,created_at) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (e["id"], job_id, e["trade_date"], e["cash"], e["market_value"],
+                     e["equity"], e["total_pnl"], e["daily_return"], e["drawdown"],
+                     e["position_count"], e["gross_exposure"], e["benchmark_equity"],
+                     e["created_at"]))
+                c["equity"] += cur.rowcount
+        return c
+
+    def _run_daily(self, job: sqlite3.Row, *, df: Optional[pd.DataFrame],
+                   events: Optional[pd.DataFrame], start: Optional[str],
+                   end: Optional[str], trigger: str, data_source: Optional[Any],
+                   resume: bool, market_meta: Optional[dict[str, str]],
+                   crash_after_days: Optional[int]) -> dict[str, Any]:
+        job_id = job["id"]
+        requested_start = start
+        ts = _now()
+        run_id = _uid("run", f"{job_id}:{ts}:{uuid.uuid4().hex}")
+        lock_token = uuid.uuid4().hex
+        last_run_id = job["last_run_id"]
+        self.con.execute(
+            "INSERT INTO job_runs(id,job_id,run_type,status,lock_token,trigger,"
+            "started_at,heartbeat_at,retry_of_run_id,created_at) "
+            "VALUES(?,?, 'daily_settle','running',?, ?, ?, ?, ?, ?)",
+            (run_id, job_id, lock_token, trigger, ts, ts, last_run_id, ts))
+        self.con.execute(
+            "UPDATE paper_jobs SET status='running',"
+            "started_at=COALESCE(started_at,?),updated_at=? WHERE id=?",
+            (ts, ts, job_id))
+        self.con.commit()
+
+        try:
+            df, events, _master, start, end, params = self._resolve_data(
+                job, df, events, None, start, end, data_source)
+            if df is None or df.empty:
+                raise ValueError("daily 引擎需要非空行情 DataFrame")
+            if events is None or events.empty:
+                events = ma_cross_events(df)
+
+            watermark = self._daily_watermark(job_id)
+            if watermark:
+                if not resume:
+                    raise ValueError(
+                        "daily 引擎不能从已结算账本从头重放；请使用 resume 做增量续跑，"
+                        "或先重置/新建模拟任务。")
+                if requested_start and str(requested_start) <= watermark:
+                    raise ValueError(
+                        f"daily 增量续跑只能从已结算 checkpoint {watermark} 之后开始；"
+                        "如需重算历史窗口，请先重置任务账本。")
+
+            costs = params.get("costs", DEFAULT_COSTS)
+            liquidity = params.get("liquidity", DEFAULT_LIQUIDITY)
+            portfolio = params.get("portfolio", {})
+
+            # 行情源元信息（可复现）。
+            if market_meta:
+                self.con.execute(
+                    "INSERT INTO job_parameters(id,job_id,param_key,param_value,"
+                    "effective_from,created_at) VALUES(?,?, 'market_source',?,'1970-01-01',?) "
+                    "ON CONFLICT(id) DO UPDATE SET param_value=excluded.param_value",
+                    (_uid("jpar", f"{job_id}:market_source"), job_id,
+                     json.dumps(market_meta, ensure_ascii=False), ts))
+
+            # 从账本/持仓/挂单重建状态（崩溃恢复与幂等重放）。
+            initial_cash = float(job["initial_cash"])
+            cash = initial_cash + sum(
+                float(r["amount"]) for r in self.con.execute(
+                    "SELECT amount FROM cash_ledger WHERE job_id=?", (job_id,)))
+            positions = [dict(r) for r in self.con.execute(
+                "SELECT * FROM positions WHERE job_id=?", (job_id,))]
+            pending = [dict(r) for r in self.con.execute(
+                "SELECT * FROM orders WHERE job_id=? AND status='pending' "
+                "ORDER BY intended_date,id", (job_id,))]
+
+            engine = DailyPaperEngine(
+                job_id, initial_cash=initial_cash,
+                max_positions=int(portfolio.get("max_positions", job["max_positions"])),
+                target_weight=float(portfolio.get("target_weight", job["target_weight"])),
+                lot_size=int(portfolio.get("lot_size", job["lot_size"])),
+                costs=costs, liquidity=liquidity, start=start, end=end)
+            engine.load_state(cash, positions, pending)
+            if resume and watermark and not df.empty:
+                # 恢复首日涨跌停判断所需的前收；行情加载范围仍保留预热窗口。
+                wm = df[df["trade_date"].astype(str) == watermark]
+                engine._prev_close = {
+                    str(r.wind_code): float(r.close)
+                    for r in wm.itertuples(index=False)
+                }
+
+            version_id = job["strategy_version_id"]
+            signal_count = self._persist_signal_events(
+                job_id, version_id, events, ts)
+
+            dates = sorted(df["trade_date"].astype(str).unique().tolist())
+            if start:
+                dates = [d for d in dates if d >= str(start)]
+            if end:
+                dates = [d for d in dates if d <= str(end)]
+            if resume and watermark:
+                dates = [d for d in dates if d > watermark]
+            grouped = {d: g for d, g in df.groupby("trade_date")}
+            ev_by_date = {d: g for d, g in events.groupby("date")} if not events.empty else {}
+
+            totals = {"orders": 0, "fills": 0, "cash_ledger": 0,
+                      "positions": 0, "equity": 0, "signals": signal_count,
+                      "codes": int(df["wind_code"].nunique()),
+                      "rejected": 0, "filled": 0}
+            peak_equity = 0.0
+            last_date = watermark if resume and watermark else None
+            for i, date in enumerate(dates):
+                g = grouped.get(date)
+                bars = {}
+                if g is not None:
+                    for row in g.itertuples(index=False):
+                        bars[row.wind_code] = {
+                            "open": float(row.open), "close": float(row.close),
+                            "amount": float(getattr(row, "amount", 0.0) or 0.0),
+                            "liquidity_status": getattr(
+                                row, "liquidity_status", "wind_amount"),
+                        }
+                ev_today = ev_by_date.get(date, pd.DataFrame(
+                    columns=["code", "date", "side", "strength", "reason",
+                             "signal_price"]))
+                next_date = dates[i + 1] if i + 1 < len(dates) else None
+                day = engine.step(date, bars, ev_today, next_date)
+                peak_equity = max(peak_equity, day.equity["equity"] if day.equity else 0.0)
+                if day.equity and peak_equity > 0:
+                    day.equity["drawdown"] = round(
+                        day.equity["equity"] / peak_equity - 1.0, 6)
+                c = self._persist_day(job_id, day, ts)
+                for k in ("orders", "fills", "cash_ledger", "positions", "equity"):
+                    totals[k] += c[k]
+                totals["rejected"] += day.rejected_count
+                totals["filled"] += day.filled_count
+                last_date = date
+                self.con.execute(
+                    "UPDATE job_runs SET heartbeat_at=?,trade_date=?,success_count=?,"
+                    "failed_count=? WHERE id=?",
+                    (_now(), date, totals["filled"], totals["rejected"], run_id))
+                self.con.commit()
+                if crash_after_days and (i + 1) >= int(crash_after_days):
+                    raise RuntimeError(
+                        f"[crash-sim] 已提交 {i+1} 个交易日后模拟进程崩溃")
+
+            with self.con:
+                self.con.execute(
+                    "UPDATE paper_jobs SET status='completed',last_trade_date=?,"
+                    "last_run_id=?,stopped_at=NULL,updated_at=? WHERE id=?",
+                    (last_date, run_id, _now(), job_id))
+                self.con.execute(
+                    "UPDATE job_runs SET status='success',finished_at=?,"
+                    "trade_date=?,processed_codes=?,success_count=?,failed_count=0,"
+                    "heartbeat_at=? WHERE id=?",
+                    (_now(), last_date, totals["codes"], totals["filled"],
+                     _now(), run_id))
+            return {
+                "run_id": run_id, "job_id": job_id, "status": "completed",
+                "engine": "daily", "last_trade_date": last_date,
+                "counts": totals, "resume": resume,
+                "watermark": last_date,
+                "market": market_meta or {},
+                "checkpoint_note": (
+                    "逐日状态机：按交易日提交 checkpoint；resume 从最近已结算日之后"
+                    "增量处理，并从 orders/fills/positions/cash_ledger 重建状态，"
+                    "pending 挂单按 intended_date 顺序恢复撮合，幂等键防重复成交/记账。"),
+            }
+        except Exception as exc:  # noqa: BLE001
+            err = f"{type(exc).__name__}: {exc}"
+            with self.con:
+                self.con.execute(
+                    "UPDATE paper_jobs SET status='error',updated_at=? WHERE id=?",
+                    (_now(), job_id))
+                self.con.execute(
+                    "UPDATE job_runs SET status='failed',finished_at=?,"
+                    "heartbeat_at=?,error_summary=? WHERE id=?",
                     (_now(), _now(), err[:2000], run_id))
             raise
 

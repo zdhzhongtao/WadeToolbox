@@ -126,14 +126,14 @@ def job_metrics(con: sqlite3.Connection, job_id: str) -> dict[str, Any]:
         "annualized_return": round(ann, 6),
         "max_drawdown": round(max_dd, 6),
         "sharpe": round(sharpe, 4),
-        "fills": int(n_fills["c"]),
-        "buy_fills": int(n_fills["b"]),
-        "sell_fills": int(n_fills["s"]),
+        "fills": int(n_fills["c"] or 0),
+        "buy_fills": int(n_fills["b"] or 0),
+        "sell_fills": int(n_fills["s"] or 0),
         "round_trip_pairs": pairs,
         "win_rate": round(wins / pairs, 4) if pairs else None,
         "realized_pnl_fifo": realized,
         "fees": round(float(n_fills["fees"] or 0.0), 2),
-        "rejects": int(n_rej),
+        "rejects": int(n_rej or 0),
         "position_count_end": int(eq[-1]["position_count"]) if eq else 0,
     }
 

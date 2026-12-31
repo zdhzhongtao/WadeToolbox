@@ -121,6 +121,78 @@ class PaperServiceTest(unittest.TestCase):
             n_orders_1)
         con.close()
 
+    def test_daily_crash_resume_is_incremental_and_consistent(self):
+        jid = self._create()
+        with self.assertRaises(RuntimeError):
+            self.svc.start_job(
+                jid, df=self.df, events=self.events,
+                start="2024-01-02", end="2024-12-31",
+                engine_name="daily",
+                market_meta={"source": "unit-test"},
+                crash_after_days=20)
+
+        con = sqlite3.connect(self.db)
+        watermark = con.execute(
+            "SELECT MAX(trade_date) FROM equity_snapshots WHERE job_id=?",
+            (jid,)).fetchone()[0]
+        self.assertIsNotNone(watermark)
+        date_col = {
+            "fills": "fill_date",
+            "cash_ledger": "trade_date",
+            "equity_snapshots": "trade_date",
+        }
+        before = {
+            table: con.execute(
+                f"SELECT COUNT(*) FROM {table} WHERE job_id=? AND "
+                f"{date_col[table]}<=?",
+                (jid, watermark)).fetchone()[0]
+            for table in date_col
+        }
+        con.close()
+
+        result = self.svc.resume_job(
+            jid, df=self.df, events=self.events,
+            engine_name="daily", market_meta={"source": "unit-test"})
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(
+            result["watermark"], str(self.df["trade_date"].max()))
+
+        con = sqlite3.connect(self.db)
+        for table in date_col:
+            count = con.execute(
+                f"SELECT COUNT(*) FROM {table} WHERE job_id=? AND "
+                f"{date_col[table]}<=?",
+                (jid, watermark)).fetchone()[0]
+            self.assertEqual(count, before[table],
+                             f"checkpoint 前的 {table} 被重复写入")
+        self.assertEqual(
+            con.execute(
+                "SELECT COUNT(*) FROM equity_snapshots WHERE job_id=?",
+                (jid,)).fetchone()[0],
+            self.df["trade_date"].nunique())
+        bad_fills = con.execute(
+            """
+            SELECT COUNT(*)
+            FROM fills f
+            JOIN orders o ON o.id = f.order_id
+            WHERE f.shares > o.requested_shares
+               OR f.shares != o.filled_shares
+            """).fetchone()[0]
+        self.assertEqual(bad_fills, 0)
+        ledger = con.execute(
+            "SELECT amount,balance_after FROM cash_ledger "
+            "WHERE job_id=? ORDER BY rowid", (jid,)).fetchall()
+        prev = 1_000_000.0
+        for amount, balance_after in ledger:
+            self.assertAlmostEqual(
+                prev + amount, balance_after, places=1)
+            prev = balance_after
+        source = con.execute(
+            "SELECT param_value FROM job_parameters "
+            "WHERE job_id=? AND param_key='market_source'", (jid,)).fetchone()
+        self.assertIsNotNone(source)
+        con.close()
+
     def test_liquidity_rejection(self):
         jid = self._create(liquidity={
             "amount_window": 20, "min_amount": 1e12,

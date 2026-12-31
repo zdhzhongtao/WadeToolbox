@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from . import db as db_mod
+from .market import load_daily_panel, market_meta
 from .service import PaperService
 from .synthetic import generate_synthetic_panel, ma_cross_events, normalize_code
 from .streaming import (InMemoryReader, SqliteKlineReader, StreamConfig,
@@ -42,6 +43,23 @@ def _load_synthetic(args: argparse.Namespace):
         codes=codes)
     events = ma_cross_events(df)
     return df, events
+
+
+def _load_run_data(args: argparse.Namespace):
+    """返回 (df, events, market_meta)；真实库默认使用逐日引擎。"""
+    sqlite_path = getattr(args, "real_sqlite", None)
+    if sqlite_path:
+        codes = _split_codes(args.codes) if getattr(args, "codes", None) else None
+        df = load_daily_panel(
+            sqlite_path,
+            codes=codes,
+            start=args.start,
+            end=args.end,
+            limit_rows=getattr(args, "limit", 0) or None,
+        )
+        return df, None, market_meta(sqlite_path)
+    df, events = _load_synthetic(args)
+    return df, events, None
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -75,20 +93,28 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--end", default=None)
     r.add_argument("--days", type=int, default=120)
     r.add_argument("--codes", default=None, help="覆盖股票池（逗号分隔）")
+    r.add_argument("--limit", type=int, default=0, help="真实行情最多读取行数（0=不限）")
+    r.add_argument("--engine", choices=["strict", "daily"], default="strict",
+                  help="strict=批量幂等引擎；daily=逐日状态机（真实库默认）")
     r.add_argument("--real-sqlite", default=None,
-                   help="可选：只读行情 SQLite（mode=ro）；本轮引擎默认仍用合成数据")
+                   help="可选：只读行情 SQLite（mode=ro）；提供后默认使用 daily 引擎")
     r.set_defaults(func=cmd_run)
 
     for name, func, helptext in [
         ("pause", cmd_pause, "暂停任务"),
         ("stop", cmd_stop, "停止任务"),
-        ("resume", cmd_resume, "续跑（窗口 checkpoint + 幂等重算）"),
+        ("resume", cmd_resume, "续跑（daily 增量 checkpoint；strict 窗口幂等重算）"),
     ]:
         sp = sub.add_parser(name, help=helptext)
         sp.add_argument("--job", required=True)
         sp.add_argument("--days", type=int, default=120)
         sp.add_argument("--start", default=None)
         sp.add_argument("--end", default=None)
+        sp.add_argument("--codes", default=None, help="覆盖股票池（逗号分隔）")
+        sp.add_argument("--limit", type=int, default=0, help="真实行情最多读取行数")
+        sp.add_argument("--engine", choices=["strict", "daily"], default="strict")
+        sp.add_argument("--real-sqlite", default=None,
+                       help="可选：只读行情 SQLite；提供后默认使用 daily 引擎")
         sp.set_defaults(func=func)
 
     cp = sub.add_parser("cleanup-preview", help="清理预览（不执行删除）")
@@ -164,8 +190,18 @@ def cmd_show(args):
 def _run_args(args, resume: bool):
     svc = _svc(args)
     try:
-        df, events = _load_synthetic(args)
-        kwargs = dict(df=df, events=events, start=args.start, end=args.end)
+        df, events, market_info = _load_run_data(args)
+        engine_name = getattr(args, "engine", "strict")
+        if market_info and engine_name == "strict":
+            engine_name = "daily"
+        kwargs = dict(
+            df=df,
+            events=events,
+            start=args.start,
+            end=args.end,
+            engine_name=engine_name,
+            market_meta=market_info,
+        )
         if resume:
             result = svc.resume_job(args.job, **kwargs)
         else:

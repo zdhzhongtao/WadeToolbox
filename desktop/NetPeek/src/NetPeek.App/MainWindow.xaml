@@ -23,18 +23,17 @@
 
     <Window.Resources>
         <conv:SymbolToGeometryConverter x:Key="SymbolGeo" />
-        <conv:DifferenceToBrushConverter x:Key="DiffBrush" />
         <conv:BoolToVisibilityConverter x:Key="BoolVis" />
         <conv:NullOrEmptyToVisibilityConverter x:Key="NullVis" />
     </Window.Resources>
 
     <Border x:Name="RootFrame" Background="{DynamicResource Brush.Surface.Window}"
-            BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="1">
+            BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="{StaticResource Thickness.Hairline}">
         <Border.Style>
             <Style TargetType="Border">
                 <Style.Triggers>
                     <DataTrigger Binding="{Binding WindowState, RelativeSource={RelativeSource AncestorType=Window}}" Value="Maximized">
-                        <Setter Property="Margin" Value="7" />
+                        <Setter Property="Margin" Value="8" />
                         <Setter Property="BorderThickness" Value="0" />
                     </DataTrigger>
                 </Style.Triggers>
@@ -50,50 +49,183 @@
 
             <!-- ================= TOP CHROME & COMMAND BAR (36px) ================= -->
             <Border Grid.Row="0" Background="{DynamicResource Brush.Surface.Window}"
-                    BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="0,0,0,1">
+                    BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="{StaticResource Thickness.BottomHairline}">
                 <DockPanel LastChildFill="True">
                     <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,16,0">
-                        <Path Data="{StaticResource Icon.BrandMark}" Width="16" Height="16" Stretch="Uniform"
+                        <Path Data="{StaticResource Icon.BrandMark}" Width="{StaticResource Size.Icon}" Height="{StaticResource Size.Icon}" Stretch="Uniform"
                               Stroke="{DynamicResource Brush.Accent}" StrokeThickness="1.6"
                               StrokeLineJoin="Round" VerticalAlignment="Center" />
-                        <TextBlock Text="NetPeek" FontSize="14" FontWeight="SemiBold" Margin="8,0,0,0" VerticalAlignment="Center" />
+                        <TextBlock Text="NetPeek" FontSize="{StaticResource FontSize.Section}" FontWeight="SemiBold" Margin="8,0,0,0" VerticalAlignment="Center" />
                     </StackPanel>
 
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" shell:WindowChrome.IsHitTestVisibleInChrome="True">
-                        <Button Style="{StaticResource Button.Ghost}" Height="28" Margin="0,0,4,0"
-                                ToolTip="切换浅色 / 深色主题" AutomationProperties.Name="切换主题"
+                        <Button Style="{StaticResource Button.Ghost}" Height="{StaticResource Size.Control.Md}" Margin="0,0,4,0"
                                 Command="{Binding ToggleThemeCommand}">
-                            <TextBlock Style="{StaticResource Text.Icon}" Text="&#xE793;" />
+                            <Button.ToolTip>
+                                <TextBlock>
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Text" Value="切换到深色主题" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsDarkTheme}" Value="True">
+                                                    <Setter Property="Text" Value="切换到浅色主题" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Button.ToolTip>
+                            <AutomationProperties.Name>切换主题</AutomationProperties.Name>
+                            <TextBlock>
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Icon}">
+                                        <Setter Property="Text" Value="&#xE708;" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsDarkTheme}" Value="True">
+                                                <Setter Property="Text" Value="&#xE706;" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
                         </Button>
                         <Button Style="{StaticResource Button.WindowCaption}" ToolTip="最小化" AutomationProperties.Name="最小化" Click="Minimize_Click">
-                            <TextBlock Style="{StaticResource Text.Icon}" FontSize="12" Text="&#xE921;" />
+                            <TextBlock Style="{StaticResource Text.Icon}" FontSize="{StaticResource FontSize.Icon.Sm}" Text="&#xE921;" />
                         </Button>
                         <Button Style="{StaticResource Button.WindowCaption}" ToolTip="最大化 / 还原" AutomationProperties.Name="最大化" Click="MaximizeRestore_Click">
-                            <TextBlock Style="{StaticResource Text.Icon}" FontSize="12" Text="&#xE922;" />
+                            <TextBlock>
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Icon}">
+                                        <Setter Property="FontSize" Value="{StaticResource FontSize.Icon.Sm}" />
+                                        <Setter Property="Text" Value="&#xE922;" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding WindowState, RelativeSource={RelativeSource AncestorType=Window}}" Value="Maximized">
+                                                <Setter Property="Text" Value="&#xE923;" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
                         </Button>
                         <Button Style="{StaticResource Button.WindowClose}" ToolTip="关闭" AutomationProperties.Name="关闭" Click="Close_Click">
-                            <TextBlock Style="{StaticResource Text.Icon}" FontSize="12" Text="&#xE8BB;" />
+                            <TextBlock Style="{StaticResource Text.Icon}" FontSize="{StaticResource FontSize.Icon.Sm}" Text="&#xE8BB;" />
                         </Button>
                     </StackPanel>
 
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" shell:WindowChrome.IsHitTestVisibleInChrome="True">
                         <Button Style="{StaticResource Button.Ghost}" Content="打开 DLL/EXE" Click="OpenFiles_Click" ToolTip="打开 .NET 程序集 (Ctrl+O)" />
-                        <Button Style="{StaticResource Button.Ghost}" Content="打开目录" Click="OpenFolder_Click" Margin="2,0,0,0" />
-                        <Button Style="{StaticResource Button.Ghost}" Content="Dataverse" Click="OpenDataverse_Click" Margin="2,0,0,0" ToolTip="解析 Dataverse Solution ZIP、解包目录或插件 DLL" />
+                        <Button Style="{StaticResource Button.Ghost}" Content="打开目录" Click="OpenFolder_Click" Margin="4,0,0,0" />
+                        <Button x:Name="RecentButton" Style="{StaticResource Button.Ghost}" Margin="4,0,0,0"
+                                Click="RecentButton_Click" ToolTip="查看最近打开历史（最多 15 条）">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="最近" VerticalAlignment="Center" />
+                                <Path Data="{StaticResource Icon.ChevronDown}" Width="8" Height="8" Stretch="Uniform"
+                                      Stroke="{DynamicResource Brush.Text.Secondary}" StrokeThickness="1.5"
+                                      Margin="4,1,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Popup x:Name="RecentPopup"
+                               Placement="Bottom"
+                               PlacementTarget="{Binding ElementName=RecentButton}"
+                               StaysOpen="False"
+                               AllowsTransparency="True"
+                               PopupAnimation="Fade">
+                            <Border Width="340" MaxHeight="420" Margin="0,4,0,0"
+                                    Background="{DynamicResource Brush.Surface.Card}"
+                                    BorderBrush="{DynamicResource Brush.Border.Strong}"
+                                    BorderThickness="{StaticResource Thickness.Hairline}"
+                                    CornerRadius="{StaticResource Radius.Control}">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="*" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <Border Grid.Row="0" Padding="12,8"
+                                            BorderBrush="{DynamicResource Brush.Border.Hairline}"
+                                            BorderThickness="{StaticResource Thickness.BottomHairline}">
+                                        <TextBlock FontWeight="SemiBold" FontSize="{StaticResource FontSize.Meta}" Text="最近打开" />
+                                    </Border>
+                                    <ScrollViewer Grid.Row="1" MaxHeight="320" VerticalScrollBarVisibility="Auto">
+                                        <Grid>
+                                            <TextBlock Style="{StaticResource Text.Muted}" Text="暂无最近打开记录"
+                                                       HorizontalAlignment="Center" Margin="16,20"
+                                                       Visibility="{Binding HasRecentOpenItems, Converter={StaticResource BoolVis}, ConverterParameter=invert}" />
+                                            <ItemsControl ItemsSource="{Binding RecentOpenItems}"
+                                                          Visibility="{Binding HasRecentOpenItems, Converter={StaticResource BoolVis}}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Border Padding="8,4"
+                                                                BorderBrush="{DynamicResource Brush.Border.Hairline}"
+                                                                BorderThickness="{StaticResource Thickness.BottomHairline}">
+                                                            <DockPanel LastChildFill="True">
+                                                                <Button DockPanel.Dock="Right"
+                                                                        Style="{StaticResource Button.Ghost}"
+                                                                        Width="24" Height="24" Padding="0" Margin="4,0,0,0"
+                                                                        ToolTip="从最近列表移除"
+                                                                        AutomationProperties.Name="移除记录"
+                                                                        Click="RemoveRecentItem_Click">
+                                                                    <Path Data="{StaticResource Icon.Close}" Width="8" Height="8" Stretch="Uniform"
+                                                                          Stroke="{DynamicResource Brush.Text.Muted}" StrokeThickness="1.5" />
+                                                                </Button>
+                                                                <Button Style="{StaticResource Button.Ghost}"
+                                                                        Height="Auto" Padding="4,4"
+                                                                        HorizontalContentAlignment="Stretch"
+                                                                        IsEnabled="{Binding Exists}"
+                                                                        ToolTip="{Binding TooltipText}"
+                                                                        Click="OpenRecentItem_Click">
+                                                                    <DockPanel LastChildFill="True">
+                                                                        <Border DockPanel.Dock="Right"
+                                                                                Background="{DynamicResource Brush.Surface.Raised}"
+                                                                                CornerRadius="{StaticResource Radius.Control}"
+                                                                                Padding="4,1" Margin="8,0,0,0"
+                                                                                VerticalAlignment="Center">
+                                                                            <TextBlock Style="{StaticResource Text.Mono}"
+                                                                                       Foreground="{DynamicResource Brush.Text.Muted}"
+                                                                                       Text="{Binding KindLabel}" />
+                                                                        </Border>
+                                                                        <TextBlock Text="{Binding DisplayName}"
+                                                                                   TextTrimming="CharacterEllipsis"
+                                                                                   VerticalAlignment="Center" />
+                                                                    </DockPanel>
+                                                                </Button>
+                                                            </DockPanel>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </Grid>
+                                    </ScrollViewer>
+                                    <Border Grid.Row="2" Padding="8,4"
+                                            Background="{DynamicResource Brush.Surface.Window}"
+                                            BorderBrush="{DynamicResource Brush.Border.Hairline}"
+                                            BorderThickness="{StaticResource Thickness.TopHairline}">
+                                        <Button Style="{StaticResource Button.Ghost}"
+                                                Height="{StaticResource Size.Control.Sm}"
+                                                HorizontalAlignment="Right"
+                                                Content="清空历史"
+                                                IsEnabled="{Binding HasRecentOpenItems}"
+                                                Click="ClearRecentItems_Click" />
+                                    </Border>
+                                </Grid>
+                            </Border>
+                        </Popup>
+                        <Button Style="{StaticResource Button.Ghost}" Content="Dataverse" Click="OpenDataverse_Click" Margin="4,0,0,0" ToolTip="解析 Dataverse Solution ZIP、解包目录或插件 DLL" />
                         <Border Width="1" Height="16" Background="{DynamicResource Brush.Border.Hairline}" Margin="8,0" />
-                        <Button Style="{StaticResource Button.Primary}" Height="26" Padding="10,0" Content="新建比对" Click="OpenCompareDialog_Click" ToolTip="比对程序集 / 目录 / ZIP / Dataverse 方案 (Ctrl+Shift+D)" />
-                        <Button Style="{StaticResource Button.Secondary}" Height="26" Margin="6,0,0,0" Content="导出代码"
+                        <Button Style="{StaticResource Button.Primary}" Height="{StaticResource Size.Control.Sm}" Padding="{StaticResource Padding.Control}" Content="新建比对" Click="OpenCompareDialog_Click" ToolTip="比对程序集 / 目录 / ZIP / Dataverse 方案 (Ctrl+Shift+D)" />
+                        <Button Style="{StaticResource Button.Secondary}" Height="{StaticResource Size.Control.Sm}" Padding="{StaticResource Padding.Control.Sm}" Margin="8,0,0,0" Content="导出代码"
                                 Visibility="{Binding HasSelectedAssembly, Converter={StaticResource BoolVis}}"
                                 Click="ExportCode_Click" ToolTip="导出为 .sln / .csproj / .cs" />
-                        <Button Style="{StaticResource Button.Secondary}" Height="26" Margin="4,0,0,0" Content="HTML"
+                        <Button Style="{StaticResource Button.Secondary}" Height="{StaticResource Size.Control.Sm}" Padding="{StaticResource Padding.Control.Sm}" Margin="4,0,0,0" Content="导出 Html"
                                 Visibility="{Binding HasComparisonReport, Converter={StaticResource BoolVis}}"
                                 Click="ExportHtml_Click" ToolTip="导出 HTML 差异报告" />
-                        <Button Style="{StaticResource Button.Secondary}" Height="26" Margin="4,0,0,0" Content="CSV"
+                        <Button Style="{StaticResource Button.Secondary}" Height="{StaticResource Size.Control.Sm}" Padding="{StaticResource Padding.Control.Sm}" Margin="4,0,0,0" Content="导出 Csv"
                                 Visibility="{Binding HasComparisonReport, Converter={StaticResource BoolVis}}"
                                 Click="ExportCsv_Click" ToolTip="导出 CSV 差异报告" />
                         <Border Width="1" Height="16" Background="{DynamicResource Brush.Border.Hairline}" Margin="8,0" />
                         <Button Style="{StaticResource Button.Ghost}" Content="历史" Command="{Binding ShowHistoryCommand}" />
                         <Button Style="{StaticResource Button.Ghost}" Content="诊断" Command="{Binding ToggleDiagnosticsCommand}" />
+                        <Button Style="{StaticResource Button.Ghost}" Content="设置" Click="OpenSettings_Click" ToolTip="反编译选项与自定义依赖目录" />
                         <Button Style="{StaticResource Button.Ghost}" Content="清缓存" Command="{Binding ClearCacheCommand}" ToolTip="清理本地 SQLite 缓存、FTS5 索引与内存反编译缓存" />
                         <Button Style="{StaticResource Button.Ghost}" Content="帮助" Click="OpenHelp_Click" ToolTip="使用帮助与 Dataverse 工作流指南 (F1)" />
                     </StackPanel>
@@ -116,15 +248,15 @@
                     </Grid.RowDefinitions>
 
                     <!-- 4-Segment Compact Mode Switcher -->
-                    <Border Grid.Row="0" Padding="6,4" BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="0,0,0,1">
+                    <Border Grid.Row="0" Padding="8,4" BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="{StaticResource Thickness.BottomHairline}">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="2" />
+                                <ColumnDefinition Width="4" />
                                 <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="2" />
+                                <ColumnDefinition Width="4" />
                                 <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="2" />
+                                <ColumnDefinition Width="4" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
                             <ToggleButton Grid.Column="0" Style="{StaticResource Toggle.Segment}" Padding="4,0" Content="程序集"
@@ -150,24 +282,24 @@
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
 
-                        <Border Grid.Row="0" Padding="8,8,8,6">
+                        <Border Grid.Row="0" Padding="8,8,8,8">
                             <Grid>
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="6" />
+                                    <RowDefinition Height="8" />
                                     <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
                                 <Grid Grid.Row="0">
                                     <TextBox x:Name="TreeFilterBox" Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}" />
                                     <TextBlock Text="过滤程序集 / 类型 / 方法..." Style="{StaticResource Text.Muted}"
-                                               IsHitTestVisible="False" VerticalAlignment="Center" Margin="10,0,0,0"
+                                               IsHitTestVisible="False" VerticalAlignment="Center" Margin="8,0,0,0"
                                                Visibility="{Binding FilterText, Converter={StaticResource NullVis}, ConverterParameter=invert}" />
                                 </Grid>
                                 <DockPanel Grid.Row="2" LastChildFill="False">
                                     <CheckBox IsChecked="{Binding ShowCompilerGenerated}" Content="编译器生成" />
-                                    <Button DockPanel.Dock="Right" Style="{StaticResource Button.Ghost}" Height="22" Padding="6,0"
+                                    <Button DockPanel.Dock="Right" Style="{StaticResource Button.Ghost}" Height="{StaticResource Size.Control.Sm}" Padding="8,0"
                                             Content="清空" Command="{Binding ClearAssembliesCommand}" />
-                                    <Button DockPanel.Dock="Right" Style="{StaticResource Button.Ghost}" Height="22" Padding="6,0" Margin="0,0,4,0"
+                                    <Button DockPanel.Dock="Right" Style="{StaticResource Button.Ghost}" Height="{StaticResource Size.Control.Sm}" Padding="8,0" Margin="0,0,4,0"
                                             Content="查引用" Command="{Binding FindReferencesForSelectionCommand}" ToolTip="查找当前选中类型/成员的调用与重写" />
                                 </DockPanel>
                             </Grid>
@@ -181,12 +313,12 @@
                                     <DockPanel LastChildFill="True">
                                         <TextBlock DockPanel.Dock="Right" Style="{StaticResource Text.Mono}"
                                                    Foreground="{DynamicResource Brush.Text.Muted}"
-                                                   Margin="6,0,4,0" MaxWidth="92" TextTrimming="CharacterEllipsis"
+                                                   Margin="8,0,4,0" MaxWidth="92" TextTrimming="CharacterEllipsis"
                                                    VerticalAlignment="Center"
                                                    Text="{Binding SecondaryText}" />
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <Path Data="{Binding SymbolKind, Converter={StaticResource SymbolGeo}}"
-                                                  Width="14" Height="14" Stretch="Uniform"
+                                                  Width="{StaticResource Size.Icon}" Height="{StaticResource Size.Icon}" Stretch="Uniform"
                                                   Stroke="{DynamicResource Brush.Text.Secondary}" StrokeThickness="1.35"
                                                   StrokeLineJoin="Round" Margin="0,0,8,0" VerticalAlignment="Center" />
                                             <TextBlock Text="{Binding Title}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
@@ -226,22 +358,27 @@
                                          Text="{Binding SearchQueryText, UpdateSourceTrigger=PropertyChanged}"
                                          KeyDown="GlobalSearchBox_KeyDown" />
                                 <TextBlock Grid.Column="0" Text="搜索类型 / 成员 / 字符串..." Style="{StaticResource Text.Muted}"
-                                           IsHitTestVisible="False" VerticalAlignment="Center" Margin="10,0,0,0"
+                                           IsHitTestVisible="False" VerticalAlignment="Center" Margin="8,0,0,0"
                                            Visibility="{Binding SearchQueryText, Converter={StaticResource NullVis}, ConverterParameter=invert}" />
-                                <Button Grid.Column="2" Style="{StaticResource Button.Primary}" Height="28" Padding="10,0"
+                                <Button Grid.Column="2" Style="{StaticResource Button.Primary}" Height="{StaticResource Size.Control.Md}" Padding="{StaticResource Padding.Control}"
                                         Content="搜索" Command="{Binding ExecuteSearchCommand}" />
                             </Grid>
                         </Border>
 
-                        <WrapPanel Grid.Row="1" Margin="8,2,8,4">
-                            <Button Style="{StaticResource Button.Ghost}" Height="22" Padding="6,0" Content="全部" Command="{Binding SetSearchKindCommand}" CommandParameter="All" />
-                            <Button Style="{StaticResource Button.Ghost}" Height="22" Padding="6,0" Content="类型" Command="{Binding SetSearchKindCommand}" CommandParameter="Type" />
-                            <Button Style="{StaticResource Button.Ghost}" Height="22" Padding="6,0" Content="成员" Command="{Binding SetSearchKindCommand}" CommandParameter="Member" />
-                            <Button Style="{StaticResource Button.Ghost}" Height="22" Padding="6,0" Content="字符串" Command="{Binding SetSearchKindCommand}" CommandParameter="StringLiteral" />
-                            <Button Style="{StaticResource Button.Ghost}" Height="22" Padding="6,0" Content="代码" Command="{Binding SetSearchKindCommand}" CommandParameter="DecompiledCode" />
+                        <WrapPanel Grid.Row="1" Margin="8,4,8,4">
+                            <ToggleButton Style="{StaticResource Toggle.Segment}" Height="{StaticResource Size.Control.Sm}" Padding="8,0" Content="全部"
+                                          IsChecked="{Binding IsSearchKindAll, Mode=OneWay}" Command="{Binding SetSearchKindCommand}" CommandParameter="All" />
+                            <ToggleButton Style="{StaticResource Toggle.Segment}" Height="{StaticResource Size.Control.Sm}" Padding="8,0" Content="类型" Margin="2,0,0,0"
+                                          IsChecked="{Binding IsSearchKindType, Mode=OneWay}" Command="{Binding SetSearchKindCommand}" CommandParameter="Type" />
+                            <ToggleButton Style="{StaticResource Toggle.Segment}" Height="{StaticResource Size.Control.Sm}" Padding="8,0" Content="成员" Margin="2,0,0,0"
+                                          IsChecked="{Binding IsSearchKindMember, Mode=OneWay}" Command="{Binding SetSearchKindCommand}" CommandParameter="Member" />
+                            <ToggleButton Style="{StaticResource Toggle.Segment}" Height="{StaticResource Size.Control.Sm}" Padding="8,0" Content="字符串" Margin="2,0,0,0"
+                                          IsChecked="{Binding IsSearchKindString, Mode=OneWay}" Command="{Binding SetSearchKindCommand}" CommandParameter="StringLiteral" />
+                            <ToggleButton Style="{StaticResource Toggle.Segment}" Height="{StaticResource Size.Control.Sm}" Padding="8,0" Content="代码" Margin="2,0,0,0"
+                                          IsChecked="{Binding IsSearchKindCode, Mode=OneWay}" Command="{Binding SetSearchKindCommand}" CommandParameter="DecompiledCode" />
                         </WrapPanel>
 
-                        <Border Grid.Row="2" Padding="10,4" BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="0,0,0,1">
+                        <Border Grid.Row="2" Padding="8,4" BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="{StaticResource Thickness.BottomHairline}">
                             <TextBlock Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Text.Muted}"
                                        Text="{Binding SearchStatusText}" TextTrimming="CharacterEllipsis" />
                         </Border>
@@ -251,15 +388,16 @@
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                  Background="Transparent" BorderThickness="0"
                                  SelectionChanged="SearchResultsList_SelectionChanged"
+                                 MouseDoubleClick="SearchResultsList_MouseDoubleClick"
                                  VirtualizingStackPanel.IsVirtualizing="True"
                                  VirtualizingStackPanel.VirtualizationMode="Recycling">
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Padding="8,6">
+                                    <Border Padding="8,4">
                                         <StackPanel>
                                             <DockPanel LastChildFill="True">
                                                 <TextBlock DockPanel.Dock="Right" Style="{StaticResource Text.Mono}"
-                                                           Foreground="{DynamicResource Brush.Accent}" Text="{Binding Kind}" Margin="6,0,0,0" />
+                                                           Foreground="{DynamicResource Brush.Accent}" Text="{Binding Kind}" Margin="8,0,0,0" />
                                                 <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                             </DockPanel>
                                             <TextBlock Style="{StaticResource Text.Muted}" Text="{Binding ContainerName}" TextTrimming="CharacterEllipsis" />
@@ -285,18 +423,24 @@
                             <Grid>
                                 <TextBox Text="{Binding DiffSearchText, UpdateSourceTrigger=PropertyChanged}" />
                                 <TextBlock Text="按程序集 / 类型 / 方法筛选..." Style="{StaticResource Text.Muted}"
-                                           IsHitTestVisible="False" VerticalAlignment="Center" Margin="10,0,0,0"
+                                           IsHitTestVisible="False" VerticalAlignment="Center" Margin="8,0,0,0"
                                            Visibility="{Binding DiffSearchText, Converter={StaticResource NullVis}, ConverterParameter=invert}" />
                             </Grid>
                         </Border>
 
-                        <WrapPanel Grid.Row="1" Margin="8,2,8,6">
-                            <Button Style="{StaticResource Button.Ghost}" Height="22" Padding="6,0" Content="全部" Command="{Binding SetDiffFilterCommand}" CommandParameter="All" />
-                            <Button Style="{StaticResource Button.Ghost}" Height="22" Padding="6,0" Foreground="{DynamicResource Brush.Diff.Modified}" Content="修改" Command="{Binding SetDiffFilterCommand}" CommandParameter="Modified" />
-                            <Button Style="{StaticResource Button.Ghost}" Height="22" Padding="6,0" Foreground="{DynamicResource Brush.Diff.Added}" Content="新增" Command="{Binding SetDiffFilterCommand}" CommandParameter="Added" />
-                            <Button Style="{StaticResource Button.Ghost}" Height="22" Padding="6,0" Foreground="{DynamicResource Brush.Diff.Removed}" Content="删除" Command="{Binding SetDiffFilterCommand}" CommandParameter="Removed" />
-                            <Button Style="{StaticResource Button.Ghost}" Height="22" Padding="6,0" Foreground="{DynamicResource Brush.Diff.Noise}" Content="噪声" Command="{Binding SetDiffFilterCommand}" CommandParameter="Noise" />
-                            <Button Style="{StaticResource Button.Ghost}" Height="22" Padding="6,0" Foreground="{DynamicResource Brush.Diff.Unknown}" Content="未知" Command="{Binding SetDiffFilterCommand}" CommandParameter="Unknown" />
+                        <WrapPanel Grid.Row="1" Margin="8,4,8,8">
+                            <ToggleButton Style="{StaticResource Toggle.Segment}" Height="{StaticResource Size.Control.Sm}" Padding="8,0" Content="全部"
+                                          IsChecked="{Binding IsDiffFilterAll, Mode=OneWay}" Command="{Binding SetDiffFilterCommand}" CommandParameter="All" />
+                            <ToggleButton Style="{StaticResource Toggle.Segment}" Height="{StaticResource Size.Control.Sm}" Padding="8,0" Margin="2,0,0,0" Foreground="{DynamicResource Brush.Diff.Modified}" Content="修改"
+                                          IsChecked="{Binding IsDiffFilterModified, Mode=OneWay}" Command="{Binding SetDiffFilterCommand}" CommandParameter="Modified" />
+                            <ToggleButton Style="{StaticResource Toggle.Segment}" Height="{StaticResource Size.Control.Sm}" Padding="8,0" Margin="2,0,0,0" Foreground="{DynamicResource Brush.Diff.Added}" Content="新增"
+                                          IsChecked="{Binding IsDiffFilterAdded, Mode=OneWay}" Command="{Binding SetDiffFilterCommand}" CommandParameter="Added" />
+                            <ToggleButton Style="{StaticResource Toggle.Segment}" Height="{StaticResource Size.Control.Sm}" Padding="8,0" Margin="2,0,0,0" Foreground="{DynamicResource Brush.Diff.Removed}" Content="删除"
+                                          IsChecked="{Binding IsDiffFilterRemoved, Mode=OneWay}" Command="{Binding SetDiffFilterCommand}" CommandParameter="Removed" />
+                            <ToggleButton Style="{StaticResource Toggle.Segment}" Height="{StaticResource Size.Control.Sm}" Padding="8,0" Margin="2,0,0,0" Foreground="{DynamicResource Brush.Diff.Noise}" Content="噪声"
+                                          IsChecked="{Binding IsDiffFilterNoise, Mode=OneWay}" Command="{Binding SetDiffFilterCommand}" CommandParameter="Noise" />
+                            <ToggleButton Style="{StaticResource Toggle.Segment}" Height="{StaticResource Size.Control.Sm}" Padding="8,0" Margin="2,0,0,0" Foreground="{DynamicResource Brush.Diff.Unknown}" Content="未知"
+                                          IsChecked="{Binding IsDiffFilterUnknown, Mode=OneWay}" Command="{Binding SetDiffFilterCommand}" CommandParameter="Unknown" />
                         </WrapPanel>
 
                         <ListBox Grid.Row="2" ItemsSource="{Binding FilteredComparisonAssemblies}"
@@ -308,15 +452,14 @@
                                  VirtualizingStackPanel.VirtualizationMode="Recycling">
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Padding="8,6" Background="Transparent">
+                                    <Border Padding="8,4" Background="Transparent">
                                         <Grid>
                                             <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="3" />
+                                                <ColumnDefinition Width="2" />
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="Auto" />
                                             </Grid.ColumnDefinitions>
-                                            <Border Grid.Column="0" CornerRadius="1"
-                                                    Background="{Binding OverallDifference, Converter={StaticResource DiffBrush}}" />
+                                            <Border Grid.Column="0" Style="{StaticResource Border.DiffStatusStrip}" />
                                             <StackPanel Grid.Column="1" Margin="8,0,4,0">
                                                 <TextBlock Text="{Binding AssemblyName}" TextTrimming="CharacterEllipsis" />
                                                 <TextBlock Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Text.Muted}"
@@ -345,8 +488,8 @@
                         <GridSplitter Grid.Row="3" Height="4" HorizontalAlignment="Stretch" />
 
                         <DockPanel Grid.Row="4">
-                            <Border DockPanel.Dock="Top" Padding="10,6" Background="{DynamicResource Brush.Surface.Card}"
-                                    BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="0,1">
+                            <Border DockPanel.Dock="Top" Padding="8,4" Background="{DynamicResource Brush.Surface.Card}"
+                                    BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="{StaticResource Thickness.VerticalHairline}">
                                 <TextBlock Style="{StaticResource Text.Secondary}" FontWeight="SemiBold" Text="成员级差异（点击查看双栏 Diff）" />
                             </Border>
                             <ListBox x:Name="MemberDiffList" ItemsSource="{Binding SelectedAssemblyDifferences}"
@@ -354,23 +497,22 @@
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                      Background="Transparent" BorderThickness="0"
                                      SelectionChanged="MemberDiffList_SelectionChanged"
+                                     MouseDoubleClick="MemberDiffList_MouseDoubleClick"
                                      VirtualizingStackPanel.IsVirtualizing="True"
                                      VirtualizingStackPanel.VirtualizationMode="Recycling">
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Padding="8,6">
+                                        <Border Padding="8,4">
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="3" />
+                                                    <ColumnDefinition Width="2" />
                                                     <ColumnDefinition Width="*" />
                                                 </Grid.ColumnDefinitions>
-                                                <Border Grid.Column="0" CornerRadius="1"
-                                                        Background="{Binding DifferenceType, Converter={StaticResource DiffBrush}}" />
+                                                <Border Grid.Column="0" Style="{StaticResource Border.MemberDiffStrip}" />
                                                 <StackPanel Grid.Column="1" Margin="8,0,0,0">
                                                     <DockPanel LastChildFill="True">
-                                                        <TextBlock DockPanel.Dock="Right" Style="{StaticResource Text.Mono}"
-                                                                   Foreground="{Binding Confidence, Converter={StaticResource DiffBrush}}"
-                                                                   Text="{Binding Confidence}" Margin="6,0,0,0" />
+                                                        <TextBlock DockPanel.Dock="Right" Style="{StaticResource Text.ConfidenceBadge}"
+                                                                   Text="{Binding Confidence}" Margin="8,0,0,0" />
                                                         <TextBlock Text="{Binding MemberName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                                     </DockPanel>
                                                     <TextBlock Style="{StaticResource Text.Muted}" Text="{Binding ChangeDescription}" TextTrimming="CharacterEllipsis" />
@@ -382,10 +524,10 @@
                             </ListBox>
                         </DockPanel>
 
-                        <DockPanel Grid.Row="5" MaxHeight="210"
+                        <DockPanel Grid.Row="5" MaxHeight="208"
                                    Visibility="{Binding HasDataverseStepDiffs, Converter={StaticResource BoolVis}}">
-                            <Border DockPanel.Dock="Top" Padding="10,6" Background="{DynamicResource Brush.Surface.Card}"
-                                    BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="0,1">
+                            <Border DockPanel.Dock="Top" Padding="8,4" Background="{DynamicResource Brush.Surface.Card}"
+                                    BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="{StaticResource Thickness.VerticalHairline}">
                                 <TextBlock Style="{StaticResource Text.Secondary}" FontWeight="SemiBold" Text="Dataverse 步骤配置差异（独立于代码）" />
                             </Border>
                             <ListBox ItemsSource="{Binding DataverseStepDifferences}"
@@ -396,19 +538,17 @@
                                      VirtualizingStackPanel.VirtualizationMode="Recycling">
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Padding="8,6">
+                                        <Border Padding="8,4">
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="3" />
+                                                    <ColumnDefinition Width="2" />
                                                     <ColumnDefinition Width="*" />
                                                 </Grid.ColumnDefinitions>
-                                                <Border Grid.Column="0" CornerRadius="1"
-                                                        Background="{Binding DifferenceType, Converter={StaticResource DiffBrush}}" />
+                                                <Border Grid.Column="0" Style="{StaticResource Border.MemberDiffStrip}" />
                                                 <StackPanel Grid.Column="1" Margin="8,0,0,0">
                                                     <DockPanel LastChildFill="True">
-                                                        <TextBlock DockPanel.Dock="Right" Style="{StaticResource Text.Mono}"
-                                                                   Foreground="{Binding Confidence, Converter={StaticResource DiffBrush}}"
-                                                                   Text="{Binding Confidence}" Margin="6,0,0,0" />
+                                                        <TextBlock DockPanel.Dock="Right" Style="{StaticResource Text.ConfidenceBadge}"
+                                                                   Text="{Binding Confidence}" Margin="8,0,0,0" />
                                                         <TextBlock Text="{Binding ChangeField}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                                     </DockPanel>
                                                     <TextBlock Style="{StaticResource Text.Muted}" Text="{Binding StepName}" TextTrimming="CharacterEllipsis" />
@@ -436,23 +576,23 @@
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
 
-                        <Border Grid.Row="0" Padding="10,8" Background="{DynamicResource Brush.Surface.Card}"
-                                BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="0,0,0,1">
+                        <Border Grid.Row="0" Padding="12,8" Background="{DynamicResource Brush.Surface.Card}"
+                                BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="{StaticResource Thickness.BottomHairline}">
                             <StackPanel>
                                 <TextBlock FontWeight="SemiBold" Text="Dataverse 插件与解决方案" />
                                 <TextBlock Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Text.Muted}"
-                                           Text="{Binding DataverseSummaryText}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                           Text="{Binding DataverseSummaryText}" TextWrapping="Wrap" Margin="0,4,0,0" />
                                 <WrapPanel Margin="0,8,0,0"
                                            Visibility="{Binding HasDataverseSolution, Converter={StaticResource BoolVis}}">
-                                    <Button Style="{StaticResource Button.Primary}" Height="24" Padding="8,0"
+                                    <Button Style="{StaticResource Button.Primary}" Height="{StaticResource Size.Control.Sm}" Padding="8,0"
                                             Content="载入程序集树"
                                             ToolTip="将方案包中的插件 DLL 载入「程序集」树并建立 FTS5 索引（支持查引用与导出源码）"
                                             Command="{Binding LoadDataverseAssembliesToTreeCommand}" />
-                                    <Button Style="{StaticResource Button.Secondary}" Height="24" Padding="8,0" Margin="4,0,0,0"
+                                    <Button Style="{StaticResource Button.Secondary}" Height="{StaticResource Size.Control.Sm}" Padding="8,0" Margin="4,0,0,0"
                                             Content="提取 DLL"
                                             ToolTip="安全提取插件 DLL、solution.xml 与 customizations.xml 到本地目录"
                                             Click="ExtractDataverseArtifacts_Click" />
-                                    <Button Style="{StaticResource Button.Secondary}" Height="24" Padding="8,0" Margin="4,0,0,0"
+                                    <Button Style="{StaticResource Button.Secondary}" Height="{StaticResource Size.Control.Sm}" Padding="8,0" Margin="4,0,0,0"
                                             Content="方案比对"
                                             ToolTip="以当前方案作为 Source A 打开比对对话框"
                                             Click="CompareCurrentDataverse_Click" />
@@ -462,7 +602,7 @@
 
                         <!-- Plugin Types List -->
                         <DockPanel Grid.Row="1">
-                            <Border DockPanel.Dock="Top" Padding="10,4" Background="{DynamicResource Brush.Surface.Deep}">
+                            <Border DockPanel.Dock="Top" Padding="8,4" Background="{DynamicResource Brush.Surface.Deep}">
                                 <TextBlock Style="{StaticResource Text.Secondary}" FontWeight="SemiBold" Text="识别到的插件类型（点击反编译 C#）" />
                             </Border>
                             <ListBox x:Name="DataversePluginList"
@@ -471,15 +611,16 @@
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                      Background="Transparent" BorderThickness="0"
                                      SelectionChanged="DataversePluginList_SelectionChanged"
+                                     MouseDoubleClick="DataversePluginList_MouseDoubleClick"
                                      VirtualizingStackPanel.IsVirtualizing="True"
                                      VirtualizingStackPanel.VirtualizationMode="Recycling">
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Padding="8,6">
+                                        <Border Padding="8,4">
                                             <StackPanel>
                                                 <DockPanel LastChildFill="True">
                                                     <TextBlock DockPanel.Dock="Right" Style="{StaticResource Text.Mono}"
-                                                               Foreground="{DynamicResource Brush.Accent}" Text="{Binding Role}" Margin="6,0,0,0" />
+                                                               Foreground="{DynamicResource Brush.Accent}" Text="{Binding Role}" Margin="8,0,0,0" />
                                                     <TextBlock Text="{Binding FullName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                                 </DockPanel>
                                                 <TextBlock Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Text.Muted}"
@@ -495,8 +636,8 @@
 
                         <!-- Registered Steps List -->
                         <DockPanel Grid.Row="3">
-                            <Border DockPanel.Dock="Top" Padding="10,4" Background="{DynamicResource Brush.Surface.Card}"
-                                    BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="0,1">
+                            <Border DockPanel.Dock="Top" Padding="8,4" Background="{DynamicResource Brush.Surface.Card}"
+                                    BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="{StaticResource Thickness.VerticalHairline}">
                                 <TextBlock Style="{StaticResource Text.Secondary}" FontWeight="SemiBold" Text="注册步骤（点击查看插件代码与脱敏配置）" />
                             </Border>
                             <ListBox x:Name="DataverseStepsList"
@@ -505,15 +646,16 @@
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                      Background="Transparent" BorderThickness="0"
                                      SelectionChanged="DataverseStepsList_SelectionChanged"
+                                     MouseDoubleClick="DataverseStepsList_MouseDoubleClick"
                                      VirtualizingStackPanel.IsVirtualizing="True"
                                      VirtualizingStackPanel.VirtualizationMode="Recycling">
                                 <ListBox.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Padding="8,6">
+                                        <Border Padding="8,4">
                                             <StackPanel>
                                                 <DockPanel LastChildFill="True">
                                                     <TextBlock DockPanel.Dock="Right" Style="{StaticResource Text.Mono}"
-                                                               Foreground="{DynamicResource Brush.Diff.Modified}" Text="{Binding StageName}" Margin="6,0,0,0" />
+                                                               Foreground="{DynamicResource Brush.Diff.Modified}" Text="{Binding StageName}" Margin="8,0,0,0" />
                                                     <TextBlock Text="{Binding MessageName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                                 </DockPanel>
                                                 <TextBlock Style="{StaticResource Text.Muted}" Text="{Binding PrimaryEntity}" TextTrimming="CharacterEllipsis" />
@@ -549,7 +691,7 @@
 
                         <!-- Tab Strip -->
                         <Border Grid.Row="0" Background="{DynamicResource Brush.Surface.Window}"
-                                BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="0,0,0,1">
+                                BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="{StaticResource Thickness.BottomHairline}">
                             <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                                 <ItemsControl ItemsSource="{Binding OpenTabs}">
                                     <ItemsControl.ItemsPanel>
@@ -559,8 +701,8 @@
                                     </ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <Border Cursor="Hand" MinHeight="31"
-                                                    BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="0,0,1,0"
+                                            <Border Cursor="Hand" MinHeight="{StaticResource Size.TabStrip}"
+                                                    BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="{StaticResource Thickness.RightHairline}"
                                                     MouseLeftButtonDown="TabHeader_MouseLeftButtonDown">
                                                 <Border.Style>
                                                     <Style TargetType="Border">
@@ -576,8 +718,8 @@
                                                     </Style>
                                                 </Border.Style>
                                                 <Grid>
-                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,6,0">
-                                                        <TextBlock Text="{Binding Title}" FontSize="12" MaxWidth="220" TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,8,0">
+                                                        <TextBlock Text="{Binding Title}" FontSize="{StaticResource FontSize.Meta}" MaxWidth="220" TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
                                                             <TextBlock.Style>
                                                                 <Style TargetType="TextBlock">
                                                                     <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}" />
@@ -590,15 +732,15 @@
                                                                 </Style>
                                                             </TextBlock.Style>
                                                         </TextBlock>
-                                                        <Button Style="{StaticResource Button.Ghost}" Width="20" Height="20" Padding="0" Margin="6,0,0,0"
-                                                                ToolTip="关闭标签"
+                                                        <Button Style="{StaticResource Button.Ghost}" Width="20" Height="20" Padding="0" Margin="8,0,0,0"
+                                                                ToolTip="关闭标签" AutomationProperties.Name="关闭标签"
                                                                 Command="{Binding DataContext.CloseTabCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                                 CommandParameter="{Binding}">
                                                             <Path Data="{StaticResource Icon.Close}" Width="8" Height="8" Stretch="Uniform"
                                                                   Stroke="{DynamicResource Brush.Text.Muted}" StrokeThickness="1.5" />
                                                         </Button>
                                                     </StackPanel>
-                                                    <Border Height="2" VerticalAlignment="Bottom" Background="{DynamicResource Brush.Accent}"
+                                                    <Border Height="{StaticResource Size.AccentStrip}" VerticalAlignment="Bottom" Background="{DynamicResource Brush.Accent}"
                                                             Visibility="{Binding IsActive, Converter={StaticResource BoolVis}}" />
                                                 </Grid>
                                             </Border>
@@ -610,24 +752,24 @@
 
                         <!-- Breadcrumb + View Mode Switcher -->
                         <Border Grid.Row="1" Background="{DynamicResource Brush.Surface.Card}"
-                                BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="0,0,0,1"
+                                BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="{StaticResource Thickness.BottomHairline}"
                                 Padding="8,0">
                             <DockPanel LastChildFill="True">
                                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
-                                    <Button Style="{StaticResource Button.Ghost}" Width="24" Height="22" Padding="0"
+                                    <Button Style="{StaticResource Button.Ghost}" Width="24" Height="{StaticResource Size.Control.Sm}" Padding="0"
                                             ToolTip="后退 (Alt+Left)" AutomationProperties.Name="后退"
                                             IsEnabled="{Binding CanGoBack}" Command="{Binding GoBackCommand}">
-                                        <TextBlock Style="{StaticResource Text.Icon}" FontSize="12" Text="&#xE72B;" />
+                                        <TextBlock Style="{StaticResource Text.Icon}" FontSize="{StaticResource FontSize.Icon.Sm}" Text="&#xE72B;" />
                                     </Button>
-                                    <Button Style="{StaticResource Button.Ghost}" Width="24" Height="22" Padding="0"
+                                    <Button Style="{StaticResource Button.Ghost}" Width="24" Height="{StaticResource Size.Control.Sm}" Padding="0"
                                             ToolTip="前进 (Alt+Right)" AutomationProperties.Name="前进"
                                             IsEnabled="{Binding CanGoForward}" Command="{Binding GoForwardCommand}">
-                                        <TextBlock Style="{StaticResource Text.Icon}" FontSize="12" Text="&#xE72A;" />
+                                        <TextBlock Style="{StaticResource Text.Icon}" FontSize="{StaticResource FontSize.Icon.Sm}" Text="&#xE72A;" />
                                     </Button>
                                 </StackPanel>
 
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Style="{StaticResource Text.Mono}" VerticalAlignment="Center" Margin="0,0,10,0"
+                                    <TextBlock Style="{StaticResource Text.Mono}" VerticalAlignment="Center" Margin="0,0,12,0"
                                                Text="{Binding ActiveTab.StatusNote}" />
                                     <StackPanel Orientation="Horizontal"
                                                 Visibility="{Binding ActiveTab.IsCodeTab, Converter={StaticResource BoolVis}}">
@@ -640,11 +782,11 @@
                                         <ToggleButton Style="{StaticResource Toggle.Segment}" Content="C# | IL"
                                                       IsChecked="{Binding ActiveTab.IsSplitMode, Mode=OneWay}"
                                                       Command="{Binding SetViewModeCommand}" CommandParameter="Split" />
-                                        <Border Width="1" Height="14" Background="{DynamicResource Brush.Border.Hairline}" Margin="6,0" />
+                                        <Border Width="1" Height="16" Background="{DynamicResource Brush.Border.Hairline}" Margin="8,0" />
                                         <ToggleButton Style="{StaticResource Toggle.Segment}" Content="换行" IsChecked="{Binding WordWrap}" />
-                                        <Button Style="{StaticResource Button.Ghost}" Height="22" Padding="6,0" Content="查找" Click="FindInCode_Click" ToolTip="页内查找 (Ctrl+F)" />
+                                        <Button Style="{StaticResource Button.Ghost}" Height="{StaticResource Size.Control.Sm}" Padding="8,0" Content="查找" Click="FindInCode_Click" ToolTip="页内查找 (Ctrl+F)" />
                                     </StackPanel>
-                                    <Button Style="{StaticResource Button.Secondary}" Height="22" Padding="8,0"
+                                    <Button Style="{StaticResource Button.Secondary}" Height="{StaticResource Size.Control.Sm}" Padding="{StaticResource Padding.Control.Sm}"
                                             Content="切换 C# / IL Diff"
                                             Visibility="{Binding ActiveTab.IsDiffTab, Converter={StaticResource BoolVis}}"
                                             Command="{Binding ToggleDiffLanguageCommand}" />
@@ -664,16 +806,16 @@
                                 </Grid.RowDefinitions>
 
                                 <!-- Dataverse Plugin / Step Context Banner -->
-                                <Border Grid.Row="0" Padding="12,8"
+                                <Border Grid.Row="0" Padding="{StaticResource Padding.Banner}"
                                         Background="{DynamicResource Brush.Surface.Card}"
-                                        BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="0,0,0,1"
+                                        BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="{StaticResource Thickness.BottomHairline}"
                                         Visibility="{Binding ActiveTab.HasDataverseBanner, Converter={StaticResource BoolVis}}">
                                     <StackPanel>
                                         <TextBlock Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Diff.Modified}"
                                                    Text="{Binding ActiveTab.DataverseStepDetail}" TextWrapping="Wrap"
                                                    Visibility="{Binding ActiveTab.DataverseStepDetail, Converter={StaticResource NullVis}}" />
                                         <TextBlock Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Accent}"
-                                                   Text="{Binding ActiveTab.DataverseContextSummary}" TextWrapping="Wrap" Margin="0,2,0,0"
+                                                   Text="{Binding ActiveTab.DataverseContextSummary}" TextWrapping="Wrap" Margin="0,4,0,0"
                                                    Visibility="{Binding ActiveTab.DataverseContextSummary, Converter={StaticResource NullVis}}" />
                                     </StackPanel>
                                 </Border>
@@ -681,6 +823,10 @@
                                 <Grid Grid.Row="1">
                                     <ctrl:CodeViewerControl x:Name="PrimaryCSharpEditor"
                                                             CodeText="{Binding ActiveTab.CSharpCode}"
+                                                            SymbolSpans="{Binding ActiveTab.CSharpSymbolSpans}"
+                                                            HighlightLineNumber="{Binding ActiveTab.HighlightLineNumber}"
+                                                            HighlightRequestVersion="{Binding ActiveTab.HighlightRequestVersion}"
+                                                            SymbolNavigateRequested="CodeEditor_SymbolNavigateRequested"
                                                             LanguageMode="CSharp"
                                                             IsDarkTheme="{Binding IsDarkTheme}"
                                                             WordWrapEnabled="{Binding WordWrap}"
@@ -701,14 +847,18 @@
                                             <ColumnDefinition Width="4" />
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
-                                        <ctrl:CodeViewerControl Grid.Column="0"
+                                        <ctrl:CodeViewerControl x:Name="SplitCSharpEditor" Grid.Column="0"
                                                                 CodeText="{Binding ActiveTab.CSharpCode}"
+                                                                SymbolSpans="{Binding ActiveTab.CSharpSymbolSpans}"
+                                                                HighlightLineNumber="{Binding ActiveTab.HighlightLineNumber}"
+                                                                HighlightRequestVersion="{Binding ActiveTab.HighlightRequestVersion}"
+                                                                SymbolNavigateRequested="CodeEditor_SymbolNavigateRequested"
                                                                 LanguageMode="CSharp"
                                                                 IsDarkTheme="{Binding IsDarkTheme}"
                                                                 WordWrapEnabled="{Binding WordWrap}"
                                                                 CodeFontSize="{Binding EditorFontSize, Mode=TwoWay}" />
                                         <GridSplitter Grid.Column="1" Width="4" HorizontalAlignment="Stretch" />
-                                        <ctrl:CodeViewerControl Grid.Column="2"
+                                        <ctrl:CodeViewerControl x:Name="SplitIlEditor" Grid.Column="2"
                                                                 CodeText="{Binding ActiveTab.IlCode}"
                                                                 LanguageMode="IL"
                                                                 IsDarkTheme="{Binding IsDarkTheme}"
@@ -732,7 +882,7 @@
                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,12">
                                         <Path Data="{StaticResource Icon.BrandMark}" Width="24" Height="24" Stretch="Uniform"
                                               Stroke="{DynamicResource Brush.Accent}" StrokeThickness="1.6" />
-                                        <TextBlock Text="NetPeek" FontSize="20" FontWeight="SemiBold" Margin="10,0,0,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="NetPeek" FontSize="{StaticResource FontSize.Stat}" FontWeight="SemiBold" Margin="12,0,0,0" VerticalAlignment="Center" />
                                     </StackPanel>
                                     <TextBlock Style="{StaticResource Text.Secondary}" TextAlignment="Center"
                                                Text="面向 .NET Framework / .NET 10 与 Dataverse 插件的纯静态反编译、搜索与差异诊断工作台" />
@@ -745,68 +895,83 @@
                                             <ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
                                         <Border Grid.Column="0" Background="{DynamicResource Brush.Surface.Card}"
-                                                BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="1"
-                                                CornerRadius="8" Padding="16">
-                                            <StackPanel>
-                                                <TextBlock FontWeight="SemiBold" Text="反编译与搜索" />
-                                                <TextBlock Style="{StaticResource Text.Muted}" Margin="0,6,0,12" TextWrapping="Wrap"
-                                                           Text="安全读取 DLL/EXE，支持 C#/IL、FTS5 全文与引用分析。" />
-                                                <Button Style="{StaticResource Button.Secondary}" HorizontalAlignment="Left" Content="打开程序集" Click="OpenFiles_Click" />
-                                            </StackPanel>
+                                                BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="{StaticResource Thickness.Hairline}"
+                                                CornerRadius="{StaticResource Radius.Card}" Padding="{StaticResource Padding.Card}">
+                                            <Grid>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="*" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
+                                                <TextBlock Grid.Row="0" FontWeight="SemiBold" Text="反编译与搜索" />
+                                                <TextBlock Grid.Row="1" Style="{StaticResource Text.Muted}" Margin="0,8,0,12" TextWrapping="Wrap"
+                                                           Text="安全读取 DLL/EXE，支持 C#/IL、FTS5 全文与引用分析" />
+                                                <Button Grid.Row="2" Style="{StaticResource Button.Secondary}" HorizontalAlignment="Left" Content="打开程序集" Click="OpenFiles_Click" />
+                                            </Grid>
                                         </Border>
                                         <Border Grid.Column="2" Background="{DynamicResource Brush.Surface.Card}"
-                                                BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="1"
-                                                CornerRadius="8" Padding="16">
-                                            <StackPanel>
-                                                <TextBlock FontWeight="SemiBold" Text="Dataverse 方案" />
-                                                <TextBlock Style="{StaticResource Text.Muted}" Margin="0,6,0,12" TextWrapping="Wrap"
-                                                           Text="解析 Solution ZIP 中的插件、步骤、Image 与脱敏配置。" />
-                                                <Button Style="{StaticResource Button.Secondary}" HorizontalAlignment="Left" Content="打开方案 ZIP" Click="OpenDataverse_Click" />
-                                            </StackPanel>
+                                                BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="{StaticResource Thickness.Hairline}"
+                                                CornerRadius="{StaticResource Radius.Card}" Padding="{StaticResource Padding.Card}">
+                                            <Grid>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="*" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
+                                                <TextBlock Grid.Row="0" FontWeight="SemiBold" Text="Dataverse 方案" />
+                                                <TextBlock Grid.Row="1" Style="{StaticResource Text.Muted}" Margin="0,8,0,12" TextWrapping="Wrap"
+                                                           Text="解析 Solution ZIP 中的插件、步骤、Image 与脱敏配置" />
+                                                <Button Grid.Row="2" Style="{StaticResource Button.Secondary}" HorizontalAlignment="Left" Content="打开方案 ZIP" Click="OpenDataverse_Click" />
+                                            </Grid>
                                         </Border>
                                         <Border Grid.Column="4" Background="{DynamicResource Brush.Surface.Card}"
-                                                BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="1"
-                                                CornerRadius="8" Padding="16">
-                                            <StackPanel>
-                                                <TextBlock FontWeight="SemiBold" Text="智能差异比对" />
-                                                <TextBlock Style="{StaticResource Text.Muted}" Margin="0,6,0,12" TextWrapping="Wrap"
-                                                           Text="逐层 Normalized IL 与步骤配置比对，导出报告。" />
-                                                <Button Style="{StaticResource Button.Primary}" HorizontalAlignment="Left" Content="新建比对" Click="OpenCompareDialog_Click" />
-                                            </StackPanel>
+                                                BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="{StaticResource Thickness.Hairline}"
+                                                CornerRadius="{StaticResource Radius.Card}" Padding="{StaticResource Padding.Card}">
+                                            <Grid>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition Height="*" />
+                                                    <RowDefinition Height="Auto" />
+                                                </Grid.RowDefinitions>
+                                                <TextBlock Grid.Row="0" FontWeight="SemiBold" Text="智能差异比对" />
+                                                <TextBlock Grid.Row="1" Style="{StaticResource Text.Muted}" Margin="0,8,0,12" TextWrapping="Wrap"
+                                                           Text="逐层 Normalized IL 与步骤配置比对，导出报告" />
+                                                <Button Grid.Row="2" Style="{StaticResource Button.Primary}" HorizontalAlignment="Left" Content="新建比对" Click="OpenCompareDialog_Click" />
+                                            </Grid>
                                         </Border>
                                     </Grid>
                                     <TextBlock Style="{StaticResource Text.Mono}" HorizontalAlignment="Center" Margin="0,20,0,0"
                                                Foreground="{DynamicResource Brush.Text.Muted}"
-                                               Text="Ctrl+O 打开 · Ctrl+Shift+F 全文搜索 · Ctrl+Shift+D 比对 · Alt+←/→ 导航" />
+                                               Text="Ctrl+O 打开 · F12/Ctrl+Click 跳转定义 · Ctrl+Shift+F 全文搜索 · Alt+←/→ 导航" />
                                 </StackPanel>
                             </Border>
                         </Grid>
                     </Grid>
 
                     <!-- Collapsible Bottom Diagnostics Drawer (P0 Deps / P4 References / P7 History / Failures) -->
-                    <Border Grid.Row="1" Height="200"
+                    <Border Grid.Row="1" Height="{StaticResource Size.Diagnostics.Height}"
                             Visibility="{Binding IsDiagnosticsOpen, Converter={StaticResource BoolVis}}"
                             Background="{DynamicResource Brush.Surface.Deep}"
-                            BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="0,1,0,0">
+                            BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="{StaticResource Thickness.TopHairline}">
                         <Grid>
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="28" />
                                 <RowDefinition Height="*" />
                             </Grid.RowDefinitions>
                             <Border Grid.Row="0" Background="{DynamicResource Brush.Surface.Card}" Padding="8,0"
-                                    BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="0,0,0,1">
+                                    BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="{StaticResource Thickness.BottomHairline}">
                                 <DockPanel LastChildFill="False">
-                                    <ToggleButton Style="{StaticResource Toggle.Segment}" Height="24" Content="依赖日志"
+                                    <ToggleButton Style="{StaticResource Toggle.Segment}" Height="{StaticResource Size.Control.Sm}" Content="依赖日志"
                                                   IsChecked="{Binding IsDiagDeps, Mode=OneWay}" Click="DiagTabDeps_Click" />
-                                    <ToggleButton Style="{StaticResource Toggle.Segment}" Height="24" Margin="4,0,0,0" Content="引用分析"
+                                    <ToggleButton Style="{StaticResource Toggle.Segment}" Height="{StaticResource Size.Control.Sm}" Margin="4,0,0,0" Content="引用分析"
                                                   IsChecked="{Binding IsDiagRefs, Mode=OneWay}" Click="DiagTabRefs_Click" />
-                                    <ToggleButton Style="{StaticResource Toggle.Segment}" Height="24" Margin="4,0,0,0" Content="历史会话"
+                                    <ToggleButton Style="{StaticResource Toggle.Segment}" Height="{StaticResource Size.Control.Sm}" Margin="4,0,0,0" Content="历史会话"
                                                   IsChecked="{Binding IsDiagHistory, Mode=OneWay}" Click="DiagTabHistory_Click" />
-                                    <ToggleButton Style="{StaticResource Toggle.Segment}" Height="24" Margin="4,0,0,0" Content="失败与安全"
+                                    <ToggleButton Style="{StaticResource Toggle.Segment}" Height="{StaticResource Size.Control.Sm}" Margin="4,0,0,0" Content="失败与安全"
                                                   IsChecked="{Binding IsDiagFailures, Mode=OneWay}" Click="DiagTabFail_Click" />
-                                    <Button DockPanel.Dock="Right" Style="{StaticResource Button.Ghost}" Height="24" Width="24" Padding="0"
-                                            ToolTip="折叠诊断面板" Command="{Binding ToggleDiagnosticsCommand}">
-                                        <Path Data="{StaticResource Icon.Close}" Width="9" Height="9" Stretch="Uniform"
+                                    <Button DockPanel.Dock="Right" Style="{StaticResource Button.Ghost}" Height="{StaticResource Size.Control.Sm}" Width="24" Padding="0"
+                                            ToolTip="折叠诊断面板" AutomationProperties.Name="折叠诊断面板" Command="{Binding ToggleDiagnosticsCommand}">
+                                        <Path Data="{StaticResource Icon.Close}" Width="8" Height="8" Stretch="Uniform"
                                               Stroke="{DynamicResource Brush.Text.Muted}" StrokeThickness="1.5" />
                                     </Button>
                                 </DockPanel>
@@ -826,7 +991,7 @@
                                       MouseDoubleClick="ReferencesGrid_MouseDoubleClick"
                                       Visibility="{Binding IsDiagRefs, Converter={StaticResource BoolVis}}">
                                 <DataGrid.Columns>
-                                    <DataGridTextColumn Header="关系" Binding="{Binding Kind}" Width="150" />
+                                    <DataGridTextColumn Header="关系" Binding="{Binding Kind}" Width="160" />
                                     <DataGridTextColumn Header="来源类型" Binding="{Binding SourceTypeFullName}" Width="260" />
                                     <DataGridTextColumn Header="来源成员" Binding="{Binding SourceMemberName}" Width="160" />
                                     <DataGridTextColumn Header="目标" Binding="{Binding TargetKey}" Width="*" />
@@ -839,7 +1004,7 @@
                                 <DataGrid.Columns>
                                     <DataGridTextColumn Header="会话 ID" Binding="{Binding SessionId}" Width="140" />
                                     <DataGridTextColumn Header="时间" Binding="{Binding CreatedAtUtc, StringFormat={}{0:yyyy-MM-dd HH:mm}}" Width="140" />
-                                    <DataGridTextColumn Header="退出码" Binding="{Binding ExitCode}" Width="70" />
+                                    <DataGridTextColumn Header="退出码" Binding="{Binding ExitCode}" Width="72" />
                                     <DataGridTextColumn Header="Source A" Binding="{Binding SourceAPath}" Width="*" />
                                     <DataGridTextColumn Header="Source B" Binding="{Binding SourceBPath}" Width="*" />
                                 </DataGrid.Columns>
@@ -861,17 +1026,16 @@
 
             <!-- ================= BOTTOM STATUS BAR (24px) ================= -->
             <Border Grid.Row="2" Background="{DynamicResource Brush.Surface.Deep}"
-                    BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="0,1,0,0"
+                    BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="{StaticResource Thickness.TopHairline}"
                     Padding="12,0">
                 <DockPanel LastChildFill="True">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0"
                                     Visibility="{Binding IsBusy, Converter={StaticResource BoolVis}}">
-                            <ProgressBar Width="100" Height="6" Minimum="0" Maximum="100" Value="{Binding ProgressValue}"
-                                         Foreground="{DynamicResource Brush.Accent}" Background="{DynamicResource Brush.Surface.Raised}"
-                                         BorderThickness="0" VerticalAlignment="Center" />
-                            <TextBlock Style="{StaticResource Text.Mono}" Text="{Binding ProgressLabel}" Margin="6,0,6,0" VerticalAlignment="Center" />
-                            <Button Style="{StaticResource Button.Ghost}" Height="20" Padding="6,0" Content="取消"
+                            <ProgressBar Width="100" Height="8" Minimum="0" Maximum="100" Value="{Binding ProgressValue}"
+                                         VerticalAlignment="Center" />
+                            <TextBlock Style="{StaticResource Text.Mono}" Text="{Binding ProgressLabel}" Margin="8,0,8,0" VerticalAlignment="Center" />
+                            <Button Style="{StaticResource Button.Ghost}" Height="20" Padding="8,0" Content="取消"
                                     Foreground="{DynamicResource Brush.Diff.Removed}"
                                     Command="{Binding CancelCurrentOperationCommand}" />
                         </StackPanel>

@@ -49,6 +49,7 @@ public partial class App : Application
 
         var vm = _serviceProvider.GetRequiredService<MainViewModel>();
         vm.ThemeChangedRequested += ApplyTheme;
+        ApplyTheme(vm.IsDarkTheme);
 
         var mainWindow = _serviceProvider.GetRequiredService<MainWindow>();
         MainWindow = mainWindow;

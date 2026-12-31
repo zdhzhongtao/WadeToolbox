@@ -157,6 +157,8 @@ namespace MdViewer
             DimToBox.Text = string.IsNullOrWhiteSpace(App.Settings.AutoDimTo) ? "07:00" : App.Settings.AutoDimTo;
             EditorBox.Text = App.Settings.ExternalEditor ?? string.Empty;
             SmartHtmlPasteBox.IsChecked = App.Settings.SmartHtmlPaste;
+            if (RecycleUnusedAssetsBox != null) RecycleUnusedAssetsBox.IsChecked = App.Settings.RecycleUnusedAssets;
+            if (EditInlinePreviewBox != null) EditInlinePreviewBox.IsChecked = App.Settings.EditInlinePreview;
             MarkItDownPathBox.Text = App.Settings.MarkItDownPath ?? string.Empty;
 
             if (EditCtrlKLinkBox != null) EditCtrlKLinkBox.IsChecked = App.Settings.EditCtrlKInsertsLink;
@@ -428,6 +430,8 @@ namespace MdViewer
             App.Settings.RememberScroll = RememberScrollBox.IsChecked == true;
             App.Settings.RestoreLastDocument = RestoreLastDocumentBox.IsChecked == true;
             if (SmartHtmlPasteBox != null) App.Settings.SmartHtmlPaste = SmartHtmlPasteBox.IsChecked == true;
+            if (RecycleUnusedAssetsBox != null) App.Settings.RecycleUnusedAssets = RecycleUnusedAssetsBox.IsChecked == true;
+            if (EditInlinePreviewBox != null) App.Settings.EditInlinePreview = EditInlinePreviewBox.IsChecked == true;
 
             // 目录开关有两份状态：Settings.TocVisible 和主窗口的 TocToggle。
             // 不同步的话，设置里勾了「默认显示目录」也会被主窗口的旧值覆盖。

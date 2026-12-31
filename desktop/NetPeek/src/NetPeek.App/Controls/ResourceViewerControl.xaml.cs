@@ -81,7 +81,15 @@ public partial class ResourceViewerControl : UserControl
         };
         if (dlg.ShowDialog() == true)
         {
-            File.WriteAllBytes(dlg.FileName, Payload.RawBytes);
+            try
+            {
+                File.WriteAllBytes(dlg.FileName, Payload.RawBytes);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(Window.GetWindow(this), $"保存资源失败：{ex.Message}", "NetPeek",
+                    MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
     }
 }

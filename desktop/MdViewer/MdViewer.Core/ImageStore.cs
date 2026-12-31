@@ -360,7 +360,7 @@ namespace MdViewer.Core
             return baseStem + "-" + Guid.NewGuid().ToString("N").Substring(0, 6) + extension;
         }
 
-        private static string FolderNameOf(string docPath)
+        internal static string FolderNameOf(string docPath)
         {
             string name = Path.GetFileNameWithoutExtension(docPath);
             if (string.IsNullOrWhiteSpace(name)) return "文档";

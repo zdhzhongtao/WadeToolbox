@@ -129,7 +129,7 @@ public sealed record ComparisonOptions
     public bool UseCache { get; init; } = true;
     public bool KeepExtractedArchives { get; init; } = false;
     public int MaxDegreeOfParallelism { get; init; } = Math.Clamp(Environment.ProcessorCount, 2, 8);
-    public bool IncludeUnchangedInReport { get; init; } = false;
+    public bool IncludeUnchangedInReport { get; init; } = true;
     public bool IncludeCompilationNoise { get; init; } = true;
     public ArchiveSecurityOptions ArchiveSecurity { get; init; } = new();
     public IReadOnlyList<string> AdditionalSearchPaths { get; init; } = Array.Empty<string>();

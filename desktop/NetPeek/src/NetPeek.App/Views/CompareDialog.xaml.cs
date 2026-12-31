@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using Microsoft.Win32;
+using NetPeek.App.Themes;
 
 namespace NetPeek.App.Views;
 
@@ -10,9 +11,10 @@ public partial class CompareDialog : Window
     public string SourceBPath => SourceBBox.Text.Trim();
     public bool UseCache => UseCacheCheck.IsChecked == true;
 
-    public CompareDialog(string? initialA = null, string? initialB = null)
+    public CompareDialog(string? initialA = null, string? initialB = null, bool isDarkTheme = false)
     {
         InitializeComponent();
+        SourceInitialized += (_, _) => WindowThemeHelper.ApplyTitleBarTheme(this, isDarkTheme);
         if (!string.IsNullOrWhiteSpace(initialA)) SourceABox.Text = initialA;
         if (!string.IsNullOrWhiteSpace(initialB)) SourceBBox.Text = initialB;
     }

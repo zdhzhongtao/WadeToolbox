@@ -18,8 +18,84 @@ public sealed record DecompilerOptions
 
     public string ComputeOptionsHash()
     {
-        var raw = $"{ShowNamespaces}|{ShowCompilerGenerated}|{DecompileAttributes}|{DecompileAsyncAwait}|{DecompileLambdas}|{DecompilePropertiesAndEvents}";
+        var extraPaths = AdditionalSearchPaths.Count == 0
+            ? ""
+            : string.Join(";", AdditionalSearchPaths
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Select(p => p.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase));
+        var raw = $"{ShowNamespaces}|{ShowCompilerGenerated}|{DecompileAttributes}|{DecompileAsyncAwait}|{DecompileLambdas}|{DecompilePropertiesAndEvents}|{extraPaths}";
         return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(raw)))[..12];
+    }
+}
+
+public enum SymbolKind
+{
+    Type,
+    Method,
+    Property,
+    Field,
+    Event
+}
+
+public sealed record SymbolReferenceSpan(
+    int StartOffset,
+    int Length,
+    string TargetAssemblyName,
+    string? TargetModulePath,
+    int TargetMetadataToken,
+    string FullName,
+    SymbolKind Kind)
+{
+    public int EndOffset => StartOffset + Length;
+}
+
+public static class SymbolSpanLookup
+{
+    public static SymbolReferenceSpan? FindAtOffset(
+        IReadOnlyList<SymbolReferenceSpan>? spans,
+        int offset,
+        bool allowEndBoundary = false)
+    {
+        if (spans is null || spans.Count == 0 || offset < 0)
+            return null;
+
+        var direct = BinarySearch(spans, offset);
+        if (direct is not null)
+            return direct;
+
+        if (allowEndBoundary && offset > 0)
+        {
+            var prev = BinarySearch(spans, offset - 1);
+            if (prev is not null && prev.EndOffset == offset)
+                return prev;
+        }
+
+        return null;
+    }
+
+    private static SymbolReferenceSpan? BinarySearch(IReadOnlyList<SymbolReferenceSpan> spans, int offset)
+    {
+        int low = 0;
+        int high = spans.Count - 1;
+        while (low <= high)
+        {
+            int mid = low + ((high - low) >> 1);
+            var span = spans[mid];
+            if (offset < span.StartOffset)
+            {
+                high = mid - 1;
+            }
+            else if (offset >= span.EndOffset)
+            {
+                low = mid + 1;
+            }
+            else
+            {
+                return span;
+            }
+        }
+        return null;
     }
 }
 
@@ -30,7 +106,10 @@ public sealed record DecompileResult(
     string? ErrorMessage,
     bool FromCache,
     TimeSpan Elapsed,
-    AnalysisConfidence Confidence = AnalysisConfidence.Exact);
+    AnalysisConfidence Confidence = AnalysisConfidence.Exact)
+{
+    public IReadOnlyList<SymbolReferenceSpan> SymbolSpans { get; init; } = Array.Empty<SymbolReferenceSpan>();
+}
 
 public sealed record AssemblyReadOptions
 {
@@ -89,4 +168,5 @@ public sealed record CacheStats(
     long DatabaseSizeBytes,
     int FileHashEntryCount,
     int AssemblyCacheCount,
-    int ComparisonSessionCount);
+    int ComparisonSessionCount,
+    int MaxSizeMb = 512);

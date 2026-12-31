@@ -187,9 +187,12 @@
         loadVendorScript: loadVendorScript,
         isDark: isDark,
         invalidateAnchors: function () { anchorSections = null; anchorHeadings = null; },
-        getLightboxApi: function () { return lightboxApi; },
+        getLightboxApi: function () { return ensureLightboxSingleton(); },
         renderMath: function (s) { return renderMath(s); },
         renderMermaid: function (s) { return renderMermaid(s); },
+        mermaidTheme: function () { return mermaidTheme(); },
+        buildMultiColumnMindmapSvg: function (src, w, tv) { return buildMultiColumnMindmapSvg(src, w, tv); },
+        isMindmapSource: function (src) { return isMindmapSource(src); },
         setupCodeBlocks: function (s) { return setupCodeBlocks(s); },
         setupHeadingAnchors: function (s) { return setupHeadingAnchors(s); },
         setupTaskCheckboxes: function (s) { return setupTaskCheckboxes(s); },
@@ -293,6 +296,408 @@
         }
     }
 
+    function ensureMermaidWrapper(box) {
+        if (!box || !box.parentNode) return null;
+        if (box.parentNode.classList && box.parentNode.classList.contains('mermaid-wrap'))
+            return box.parentNode;
+        var wrap = document.createElement('div');
+        wrap.className = 'mermaid-wrap';
+        var rawHash = box.getAttribute('data-raw-hash');
+        if (rawHash) wrap.setAttribute('data-raw-hash', rawHash);
+        var srcLine = box.getAttribute('data-source-line');
+        if (srcLine !== null) wrap.setAttribute('data-source-line', srcLine);
+        box.parentNode.insertBefore(wrap, box);
+        wrap.appendChild(box);
+        return wrap;
+    }
+
+    // ───────────────────────── Mermaid 可读列宽排版（Mindmap 多列 + Flowchart 纵向切换） ─────────────────────────
+
+    function cleanMindmapLabel(raw) {
+        var s = String(raw || '').trim();
+        if (!s || /^::icon\(/i.test(s) || /^%%/.test(s)) return '';
+        s = s.replace(/^root\s*/i, '');
+        // 保留 [[target]] / [[target|alias]] 双链语法，勿被 [...] 矩形节点正则剥掉外层方括号
+        if (/^\[\[[^\]]+\]\]$/.test(s)) return s;
+        var pairs = [
+            [/^\(\(([\s\S]+)\)\)$/, '$1'],
+            [/^\(\[([\s\S]+)\]\)$/, '$1'],
+            [/^\{\{([\s\S]+)\}\}$/, '$1'],
+            [/^\(([\s\S]+)\)$/, '$1'],
+            [/^\[([\s\S]+)\]$/, '$1'],
+            [/^\{([\s\S]+)\}$/, '$1'],
+            [/^\)\(([\s\S]+)\)\($/, '$1']
+        ];
+        for (var i = 0; i < pairs.length; i++) {
+            var m = pairs[i][0].exec(s);
+            if (m) { s = m[1].trim(); break; }
+        }
+        return s;
+    }
+
+    function parseMindmapSource(src) {
+        var lines = String(src || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+        var started = false;
+        var nodes = [];
+        var stack = [];
+        for (var i = 0; i < lines.length; i++) {
+            var line = lines[i];
+            if (!started) {
+                if (/^\s*mindmap\b/i.test(line)) started = true;
+                continue;
+            }
+            if (!line.trim() || /^\s*%%/.test(line) || /^\s*::icon\(/.test(line) || /^\s*:::/ .test(line)) continue;
+            var indentMatch = /^(\s*)/.exec(line);
+            var indent = indentMatch ? indentMatch[1].replace(/\t/g, '  ').length : 0;
+            var label = cleanMindmapLabel(line.trim());
+            if (!label) continue;
+            var node = { label: label, relLine: i, indent: indent, children: [] };
+            while (stack.length > 0 && stack[stack.length - 1].indent >= indent) stack.pop();
+            if (stack.length === 0) nodes.push(node);
+            else stack[stack.length - 1].children.push(node);
+            stack.push(node);
+        }
+        return nodes.length > 0 ? nodes[0] : null;
+    }
+
+    function wrapSvgTextLines(text, maxChars) {
+        var s = String(text || '');
+        var out = [];
+        var cur = '';
+        var weight = 0;
+        for (var i = 0; i < s.length; i++) {
+            var ch = s.charAt(i);
+            var w = /[\u3000-\u9fff\uff00-\uffef]/.test(ch) ? 2 : 1;
+            if (weight + w > maxChars * 2 && cur.length > 0) {
+                out.push(cur);
+                cur = ch;
+                weight = w;
+            } else {
+                cur += ch;
+                weight += w;
+            }
+        }
+        if (cur.length > 0) out.push(cur);
+        return out.length > 0 ? out : [''];
+    }
+
+    function countMindmapDescendants(node) {
+        var total = 1;
+        if (node && node.children) {
+            for (var i = 0; i < node.children.length; i++) total += countMindmapDescendants(node.children[i]);
+        }
+        return total;
+    }
+
+    function buildMultiColumnMindmapSvg(src, containerWidth, themeVars) {
+        var tree = parseMindmapSource(src);
+        if (!tree || !tree.children || tree.children.length < 2) return null;
+
+        var tv = themeVars || {};
+        var bg = tv.background || '#FFFFFF';
+        var card = tv.primaryColor || '#F6F8FA';
+        var fg = tv.primaryTextColor || '#1F2328';
+        var border = tv.primaryBorderColor || '#D8DEE4';
+        var lineCol = tv.lineColor || '#8B949E';
+
+        var usableW = Math.max(640, containerWidth || 860);
+        var branches = tree.children;
+        var colW = 264;
+        var gapX = 20;
+        var gapY = 20;
+        var cols = Math.max(2, Math.min(4, Math.min(branches.length, Math.floor((usableW - 24 + gapX) / (colW + gapX)))));
+        var totalW = cols * colW + (cols - 1) * gapX + 32;
+        var rootW = Math.min(totalW - 40, Math.max(220, Math.min(360, tree.label.length * 14 + 48)));
+        var rootLines = wrapSvgTextLines(tree.label, 20);
+        var rootH = Math.max(40, rootLines.length * 20 + 20);
+        var rootX = (totalW - rootW) / 2;
+        var rootY = 18;
+
+        // 计算每个一级分支卡片的垂直高度
+        function measureBranchItems(node, depth, list) {
+            list.push({ node: node, depth: depth, lines: wrapSvgTextLines(node.label, Math.max(10, 15 - depth * 2)) });
+            if (node.children) {
+                for (var i = 0; i < node.children.length; i++)
+                    measureBranchItems(node.children[i], depth + 1, list);
+            }
+        }
+
+        var cards = [];
+        for (var b = 0; b < branches.length; b++) {
+            var items = [];
+            measureBranchItems(branches[b], 0, items);
+            var h = 16;
+            for (var it = 0; it < items.length; it++) {
+                items[it].y = h;
+                items[it].h = Math.max(24, items[it].lines.length * 18 + 8);
+                h += items[it].h + (items[it].depth === 0 ? 6 : 2);
+            }
+            cards.push({ branch: branches[b], items: items, height: h + 10 });
+        }
+
+        // 贪心列排布：保持阅读字号 14px，绝不缩小
+        var colHeights = [];
+        for (var c = 0; c < cols; c++) colHeights.push(rootY + rootH + 34);
+        var placed = [];
+        for (var ci = 0; ci < cards.length; ci++) {
+            var bestCol = ci < cols ? ci : 0;
+            if (ci >= cols) {
+                for (var cc = 1; cc < cols; cc++) {
+                    if (colHeights[cc] < colHeights[bestCol]) bestCol = cc;
+                }
+            }
+            var cx = 16 + bestCol * (colW + gapX);
+            var cy = colHeights[bestCol];
+            placed.push({ x: cx, y: cy, w: colW, card: cards[ci] });
+            colHeights[bestCol] = cy + cards[ci].height + gapY;
+        }
+
+        var totalH = Math.max.apply(null, colHeights) + 8;
+        var svgNs = svgNsUri();
+        var svg = document.createElementNS(svgNs, 'svg');
+        svg.setAttribute('xmlns', svgNs);
+        svg.setAttribute('class', 'mdv-multicolumn-svg');
+        svg.setAttribute('viewBox', '0 0 ' + Math.round(totalW) + ' ' + Math.round(totalH));
+        svg.setAttribute('width', String(Math.round(totalW)));
+        svg.setAttribute('height', String(Math.round(totalH)));
+        svg.style.background = bg;
+
+        function svgEl(tag, attrs, parent) {
+            var el = document.createElementNS(svgNs, tag);
+            for (var k in attrs) {
+                if (Object.prototype.hasOwnProperty.call(attrs, k)) el.setAttribute(k, String(attrs[k]));
+            }
+            if (parent) parent.appendChild(el);
+            return el;
+        }
+
+        // 背景
+        svgEl('rect', { x: 0, y: 0, width: totalW, height: totalH, fill: bg, rx: 8 }, svg);
+
+        // 连接线（根节点 -> 一级分支卡片顶部）
+        var rootCx = totalW / 2;
+        var rootBy = rootY + rootH;
+        for (var p = 0; p < placed.length; p++) {
+            var pc = placed[p];
+            var tx = pc.x + pc.w / 2;
+            var ty = pc.y;
+            var midY = Math.min(rootBy + 18, (rootBy + ty) / 2);
+            svgEl('path', {
+                d: 'M' + rootCx + ',' + rootBy + ' C' + rootCx + ',' + midY + ' ' + tx + ',' + midY + ' ' + tx + ',' + ty,
+                fill: 'none',
+                stroke: lineCol,
+                'stroke-width': 1.5,
+                opacity: 0.7
+            }, svg);
+        }
+
+        // 根节点
+        var rg = svgEl('g', { 'class': 'mdv-mm-node mdv-mm-root', 'data-rel-line': tree.relLine }, svg);
+        svgEl('rect', { x: rootX, y: rootY, width: rootW, height: rootH, rx: 10, fill: card, stroke: border, 'stroke-width': 1.8 }, rg);
+        var rt = svgEl('text', {
+            x: rootCx,
+            y: rootY + 22,
+            'text-anchor': 'middle',
+            'font-size': 15,
+            'font-weight': 600,
+            fill: fg
+        }, rg);
+        for (var rl = 0; rl < rootLines.length; rl++) {
+            var ts = svgEl('tspan', { x: rootCx, dy: rl === 0 ? 0 : 20 }, rt);
+            ts.textContent = rootLines[rl];
+        }
+
+        // 分支卡片
+        for (var k = 0; k < placed.length; k++) {
+            var box = placed[k];
+            var cg = svgEl('g', { 'class': 'mdv-mm-card' }, svg);
+            svgEl('rect', { x: box.x, y: box.y, width: box.w, height: box.card.height, rx: 8, fill: card, stroke: border, 'stroke-width': 1.2 }, cg);
+
+            for (var ii = 0; ii < box.card.items.length; ii++) {
+                var item = box.card.items[ii];
+                var ng = svgEl('g', { 'class': 'mdv-mm-node', 'data-rel-line': item.node.relLine }, cg);
+                var padLeft = 14 + Math.min(4, item.depth) * 14;
+                var tyBase = box.y + item.y + 15;
+                if (item.depth > 0) {
+                    svgEl('circle', { cx: box.x + padLeft - 7, cy: tyBase - 4, r: 2.2, fill: lineCol }, ng);
+                }
+                var txt = svgEl('text', {
+                    x: box.x + padLeft,
+                    y: tyBase,
+                    'font-size': item.depth === 0 ? 14 : 13,
+                    'font-weight': item.depth === 0 ? 600 : 400,
+                    fill: fg
+                }, ng);
+                for (var ln = 0; ln < item.lines.length; ln++) {
+                    var tsp = svgEl('tspan', { x: box.x + padLeft, dy: ln === 0 ? 0 : 18 }, txt);
+                    tsp.textContent = item.lines[ln];
+                }
+                if (item.depth === 0 && box.card.items.length > 1) {
+                    svgEl('line', {
+                        x1: box.x + 12,
+                        y1: box.y + item.y + item.h + 1,
+                        x2: box.x + box.w - 12,
+                        y2: box.y + item.y + item.h + 1,
+                        stroke: border,
+                        'stroke-width': 1,
+                        opacity: 0.7
+                    }, cg);
+                }
+            }
+        }
+
+        return svg;
+    }
+
+    function getSvgNaturalSize(svg) {
+        if (!svg) return { width: 800, height: 600 };
+        var vb = svg.viewBox && svg.viewBox.baseVal;
+        if (vb && vb.width > 0 && vb.height > 0) return { width: vb.width, height: vb.height };
+        var wAttr = parseFloat(svg.getAttribute('width'));
+        var hAttr = parseFloat(svg.getAttribute('height'));
+        if (isFinite(wAttr) && wAttr > 0 && isFinite(hAttr) && hAttr > 0) return { width: wAttr, height: hAttr };
+        var rect = svg.getBoundingClientRect ? svg.getBoundingClientRect() : { width: 0, height: 0 };
+        return { width: rect.width > 0 ? rect.width : 800, height: rect.height > 0 ? rect.height : 600 };
+    }
+
+    function normalizeFlowchartToTd(src) {
+        return String(src || '').replace(/^(\s*(?:flowchart|graph)\s+)(?:LR|RL)\b/im, '$1TD');
+    }
+
+    function isHorizontalFlowchart(src) {
+        return /^\s*(?:flowchart|graph)\s+(?:LR|RL)\b/im.test(String(src || ''));
+    }
+
+    function isMindmapSource(src) {
+        return /^\s*mindmap\b/im.test(String(src || ''));
+    }
+
+    function rewriteWikiLinksInHtmlNode(el) {
+        if (!el || !el.childNodes) return;
+        var re = /\[\[([^\[\]\r\n]+)\]\]/g;
+        var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+        var textNodes = [];
+        var n;
+        while ((n = walker.nextNode())) {
+            if (n.parentNode && n.parentNode.tagName === 'A') continue;
+            if (n.nodeValue && n.nodeValue.indexOf('[[') >= 0) textNodes.push(n);
+        }
+        for (var i = 0; i < textNodes.length; i++) {
+            var tn = textNodes[i];
+            var val = tn.nodeValue;
+            re.lastIndex = 0;
+            if (!re.test(val)) continue;
+            re.lastIndex = 0;
+            var frag = document.createDocumentFragment();
+            var last = 0;
+            var m;
+            while ((m = re.exec(val)) !== null) {
+                if (m.index > last) frag.appendChild(document.createTextNode(val.slice(last, m.index)));
+                var inner = m[1].trim();
+                var pipe = inner.indexOf('|');
+                var target = (pipe >= 0 ? inner.slice(0, pipe) : inner).trim();
+                var label = (pipe >= 0 ? inner.slice(pipe + 1) : inner).trim() || target;
+                var a = document.createElement('a');
+                a.className = 'mermaid-wiki-link';
+                a.setAttribute('href', '#');
+                a.setAttribute('data-wiki', target);
+                a.textContent = label;
+                frag.appendChild(a);
+                last = m.index + m[0].length;
+            }
+            if (last < val.length) frag.appendChild(document.createTextNode(val.slice(last)));
+            if (tn.parentNode) tn.parentNode.replaceChild(frag, tn);
+        }
+    }
+
+    function rewriteWikiLinksInSvgText(svg) {
+        if (!svg) return;
+        var svgNs = svgNsUri();
+        var re = /\[\[([^\[\]\r\n]+)\]\]/g;
+        var texts = svg.querySelectorAll('text, tspan');
+        var list = [];
+        for (var i = 0; i < texts.length; i++) {
+            var el = texts[i];
+            if (el.classList && el.classList.contains('mermaid-wiki-link')) continue;
+            if (el.childNodes.length === 1 && el.firstChild.nodeType === 3 && el.firstChild.nodeValue.indexOf('[[') >= 0) {
+                list.push(el);
+            }
+        }
+        for (var j = 0; j < list.length; j++) {
+            var node = list[j];
+            var val = node.textContent || '';
+            re.lastIndex = 0;
+            if (!re.test(val)) continue;
+            re.lastIndex = 0;
+            var parentG = node.closest ? node.closest('g') : null;
+            var frag = document.createDocumentFragment();
+            var last = 0;
+            var m;
+            while ((m = re.exec(val)) !== null) {
+                if (m.index > last) frag.appendChild(document.createTextNode(val.slice(last, m.index)));
+                var inner = m[1].trim();
+                var pipe = inner.indexOf('|');
+                var target = (pipe >= 0 ? inner.slice(0, pipe) : inner).trim();
+                var label = (pipe >= 0 ? inner.slice(pipe + 1) : inner).trim() || target;
+                var linkSpan = document.createElementNS(svgNs, 'tspan');
+                linkSpan.setAttribute('class', 'mermaid-wiki-link');
+                linkSpan.setAttribute('data-wiki', target);
+                linkSpan.textContent = label;
+                frag.appendChild(linkSpan);
+                if (parentG && !parentG.getAttribute('data-wiki')) parentG.setAttribute('data-wiki', target);
+                last = m.index + m[0].length;
+            }
+            if (last < val.length) frag.appendChild(document.createTextNode(val.slice(last)));
+            node.textContent = '';
+            node.appendChild(frag);
+        }
+    }
+
+    function resolveMermaidNodeLine(box, target) {
+        var baseLineAttr = parseInt(box.getAttribute('data-source-line'), 10);
+        var baseLine = isFinite(baseLineAttr) ? baseLineAttr : 0; // 0-based ```mermaid line
+        var lineNode = target && target.closest ? target.closest('[data-rel-line]') : null;
+        if (lineNode) {
+            var rel = parseInt(lineNode.getAttribute('data-rel-line'), 10);
+            if (isFinite(rel)) return baseLine + 1 + rel + 1; // 1-based line in document
+        }
+        var labelEl = target && target.closest ? target.closest('.nodeLabel, .label, .node, .mindmap-node, .mdv-mm-node, text') : null;
+        var snippet = labelEl ? (labelEl.textContent || '').trim() : '';
+        if (snippet) {
+            var lines = String(box.getAttribute('data-src') || '').replace(/\r\n/g, '\n').split('\n');
+            for (var i = 0; i < lines.length; i++) {
+                if (lines[i].indexOf(snippet) >= 0) return baseLine + 1 + i + 1;
+            }
+            var firstWord = snippet.split(/\s+/)[0];
+            if (firstWord && firstWord.length >= 2) {
+                for (var k = 0; k < lines.length; k++) {
+                    if (lines[k].indexOf(firstWord) >= 0) return baseLine + 1 + k + 1;
+                }
+            }
+        }
+        return baseLine + 1;
+    }
+
+    function enhanceMermaidInteractive(box) {
+        var svg = box && box.querySelector ? box.querySelector('svg') : null;
+        if (!svg) return;
+
+        // 防止 Mermaid 内联 max-width 强行把大图缩成蚂蚁字
+        if (svg.style) {
+            svg.style.maxWidth = 'none';
+            var nat = getSvgNaturalSize(svg);
+            if (nat.width > 0 && nat.height > 0 && !svg.getAttribute('width')) {
+                svg.setAttribute('width', String(Math.round(nat.width)));
+                svg.setAttribute('height', String(Math.round(nat.height)));
+            }
+        }
+
+        // 把图内 [[wikilink]] 转成可点击链接
+        var htmlLabels = svg.querySelectorAll('.nodeLabel, .label, foreignObject div, foreignObject span, foreignObject p');
+        for (var i = 0; i < htmlLabels.length; i++) rewriteWikiLinksInHtmlNode(htmlLabels[i]);
+        rewriteWikiLinksInSvgText(svg);
+    }
+
     function renderMermaid(scope) {
         renderOptionalDiagrams(scope);
         var blocks = queryScoped(scope, 'pre > code.language-mermaid, pre > code.lang-mermaid');
@@ -301,15 +706,18 @@
         for (var i = 0; i < blocks.length; i++) {
             var code = blocks[i];
             var pre = code.parentNode;
+            var wrap = document.createElement('div');
+            wrap.className = 'mermaid-wrap';
             var div = document.createElement('div');
             div.className = 'mermaid';
             var rawHash = pre.getAttribute('data-raw-hash');
-            if (rawHash) div.setAttribute('data-raw-hash', rawHash);
+            if (rawHash) { wrap.setAttribute('data-raw-hash', rawHash); div.setAttribute('data-raw-hash', rawHash); }
             var srcLine = pre.getAttribute('data-source-line');
-            if (srcLine !== null) div.setAttribute('data-source-line', srcLine);
+            if (srcLine !== null) { wrap.setAttribute('data-source-line', srcLine); div.setAttribute('data-source-line', srcLine); }
             div.setAttribute('data-src', code.textContent || '');
             div.textContent = code.textContent || '';
-            pre.parentNode.replaceChild(div, pre);
+            wrap.appendChild(div);
+            pre.parentNode.replaceChild(wrap, pre);
             containers.push(div);
         }
         return runMermaid(containers);
@@ -320,8 +728,8 @@
         var nodes = root.querySelectorAll('div.mermaid[data-src]');
         if (nodes.length === 0) return Promise.resolve();
         for (var i = 0; i < nodes.length; i++) {
-            // mermaid 会在渲染过的节点上打 data-processed；不清掉它会直接跳过，图就停在源码状态
             nodes[i].removeAttribute('data-processed');
+            nodes[i].removeAttribute('data-layout-mode');
             nodes[i].textContent = nodes[i].getAttribute('data-src') || '';
         }
         return runMermaid(Array.prototype.slice.call(nodes));
@@ -329,18 +737,173 @@
 
     var mermaidChain = Promise.resolve();
 
+    function applyReadableMermaidLayout(box, mode) {
+        if (!box) return Promise.resolve();
+        var src = box.getAttribute('data-src') || '';
+        var wrap = ensureMermaidWrapper(box);
+        var containerW = (wrap && wrap.clientWidth) || (root && root.clientWidth) || window.innerWidth || 860;
+        var themeVars = mermaidTheme();
+
+        if (mode === 'multicolumn' && isMindmapSource(src)) {
+            var mmSvg = buildMultiColumnMindmapSvg(src, containerW, themeVars);
+            if (mmSvg) {
+                box.innerHTML = '';
+                box.appendChild(mmSvg);
+                box.setAttribute('data-layout-mode', 'multicolumn');
+                enhanceMermaidInteractive(box);
+                updateMermaidToolbar(box);
+                return Promise.resolve();
+            }
+        }
+
+        if (mode === 'vertical' && isHorizontalFlowchart(src) && window.mermaid) {
+            var tdSrc = normalizeFlowchartToTd(src);
+            box.removeAttribute('data-processed');
+            box.textContent = tdSrc;
+            box.setAttribute('data-layout-mode', 'vertical');
+            return Promise.resolve(window.mermaid.run({ nodes: [box], suppressErrors: true }))
+                .then(function () { enhanceMermaidInteractive(box); updateMermaidToolbar(box); })
+                .catch(function () { });
+        }
+
+        if (window.mermaid) {
+            box.removeAttribute('data-processed');
+            box.textContent = src;
+            box.setAttribute('data-layout-mode', 'original');
+            return Promise.resolve(window.mermaid.run({ nodes: [box], suppressErrors: true }))
+                .then(function () { enhanceMermaidInteractive(box); updateMermaidToolbar(box); })
+                .catch(function () { });
+        }
+        return Promise.resolve();
+    }
+
+    function updateMermaidToolbar(box) {
+        var wrap = ensureMermaidWrapper(box);
+        if (!wrap || exporting) return;
+        var src = box.getAttribute('data-src') || '';
+        var mode = box.getAttribute('data-layout-mode') || 'original';
+        var svg = box.querySelector('svg');
+        var containerW = wrap.clientWidth || (root && root.clientWidth) || window.innerWidth || 860;
+        var nat = getSvgNaturalSize(svg);
+
+        var canMultiCol = isMindmapSource(src) && !!parseMindmapSource(src);
+        var canVertical = isHorizontalFlowchart(src) && (mode === 'vertical' || nat.width > Math.max(containerW * 1.1, 760));
+
+        var tb = wrap.querySelector('.mermaid-toolbar');
+        if (!tb) {
+            tb = document.createElement('div');
+            tb.className = 'mermaid-toolbar';
+            wrap.appendChild(tb);
+        }
+        tb.innerHTML = '';
+
+        if (canMultiCol) {
+            var mmBtn = document.createElement('button');
+            mmBtn.type = 'button';
+            mmBtn.className = 'mermaid-tb-btn';
+            mmBtn.textContent = mode === 'multicolumn' ? '原图' : '分栏排版';
+            mmBtn.title = '切换可读多列排版（保持正文字号不缩小）';
+            mmBtn.addEventListener('click', function (e) {
+                e.stopPropagation();
+                applyReadableMermaidLayout(box, mode === 'multicolumn' ? 'original' : 'multicolumn');
+            });
+            tb.appendChild(mmBtn);
+        } else if (canVertical) {
+            var vBtn = document.createElement('button');
+            vBtn.type = 'button';
+            vBtn.className = 'mermaid-tb-btn';
+            vBtn.textContent = mode === 'vertical' ? '原布局' : '纵向列宽';
+            vBtn.title = '切换为纵向可读列宽布局';
+            vBtn.addEventListener('click', function (e) {
+                e.stopPropagation();
+                applyReadableMermaidLayout(box, mode === 'vertical' ? 'original' : 'vertical');
+            });
+            tb.appendChild(vBtn);
+        }
+
+        var focusBtn = document.createElement('button');
+        focusBtn.type = 'button';
+        focusBtn.className = 'mermaid-tb-btn';
+        focusBtn.textContent = '专注查看';
+        focusBtn.title = '在 Focus Mode 中打开（25%-400% 缩放、小地图、节点搜索、矢量导出）';
+        focusBtn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            var curSvg = box.querySelector('svg');
+            if (curSvg && ensureLightboxSingleton()) ensureLightboxSingleton().openSvg(curSvg, box);
+        });
+        tb.appendChild(focusBtn);
+    }
+
+    function postProcessMermaidContainers(containers) {
+        var themeVars = mermaidTheme();
+        for (var i = 0; i < containers.length; i++) {
+            var box = containers[i];
+            if (!box) continue;
+            var src = box.getAttribute('data-src') || '';
+            var wrap = ensureMermaidWrapper(box);
+            var containerW = (wrap && wrap.clientWidth) || (root && root.clientWidth) || window.innerWidth || 860;
+            var svg = box.querySelector('svg');
+            var nat = getSvgNaturalSize(svg);
+
+            // 大 mindmap 自动切换多列可读排版，不整体缩小字号
+            if (isMindmapSource(src) && !box.getAttribute('data-layout-mode')) {
+                var parsed = parseMindmapSource(src);
+                var topBranches = parsed && parsed.children ? parsed.children.length : 0;
+                if (topBranches >= 4 || nat.width > Math.max(containerW * 1.15, 920)) {
+                    var mmSvg = buildMultiColumnMindmapSvg(src, containerW, themeVars);
+                    if (mmSvg) {
+                        box.innerHTML = '';
+                        box.appendChild(mmSvg);
+                        box.setAttribute('data-layout-mode', 'multicolumn');
+                    }
+                }
+            }
+
+            // 超宽横向 flowchart 自动给出纵向可读列宽排版
+            if (isHorizontalFlowchart(src) && !box.getAttribute('data-layout-mode') && window.mermaid) {
+                var nodeCount = svg ? svg.querySelectorAll('.node').length : 0;
+                if (nodeCount >= 6 && nat.width > Math.max(containerW * 1.6, 1100)) {
+                    applyReadableMermaidLayout(box, 'vertical');
+                    continue;
+                }
+            }
+
+            if (!box.getAttribute('data-layout-mode')) box.setAttribute('data-layout-mode', 'original');
+            enhanceMermaidInteractive(box);
+            updateMermaidToolbar(box);
+        }
+        bindMermaidLightbox(containers);
+    }
+
     function runMermaid(containers) {
         if (!containers || containers.length === 0) return Promise.resolve();
         for (var p = 0; p < containers.length; p++) containers[p].removeAttribute('data-processed');
 
         if (!window.mermaid) {
+            // 即使 Mermaid JS 未加载，大 mindmap 仍可用多列 SVG 直接渲染
+            var fallbackDone = false;
+            var themeVars = mermaidTheme();
             for (var j = 0; j < containers.length; j++) {
                 var box = containers[j];
+                var src = box.getAttribute('data-src') || '';
+                if (isMindmapSource(src)) {
+                    var mmSvg = buildMultiColumnMindmapSvg(src, (root && root.clientWidth) || 860, themeVars);
+                    if (mmSvg) {
+                        box.innerHTML = '';
+                        box.appendChild(mmSvg);
+                        box.setAttribute('data-layout-mode', 'multicolumn');
+                        enhanceMermaidInteractive(box);
+                        updateMermaidToolbar(box);
+                        fallbackDone = true;
+                        continue;
+                    }
+                }
                 var pre2 = document.createElement('pre');
                 pre2.className = 'mermaid-failed';
                 pre2.textContent = box.textContent;
                 box.parentNode.replaceChild(pre2, box);
             }
+            if (fallbackDone) bindMermaidLightbox(containers);
             return Promise.resolve();
         }
 
@@ -353,11 +916,16 @@
                     theme: 'base',
                     darkMode: isDark(),
                     useMaxWidth: false,
+                    fontSize: 15,
                     fontFamily: getComputedStyle(document.body).fontFamily,
+                    flowchart: { useMaxWidth: false, wrappingWidth: 260, nodeSpacing: 36, rankSpacing: 48 },
+                    mindmap: { useMaxWidth: false, padding: 14, maxNodeWidth: 220 },
+                    sequence: { useMaxWidth: false },
+                    gantt: { useMaxWidth: false },
                     themeVariables: mermaidTheme()
                 });
                 return Promise.resolve(window.mermaid.run({ nodes: containers, suppressErrors: true }))
-                    .then(function () { bindMermaidLightbox(containers); })
+                    .then(function () { postProcessMermaidContainers(containers); })
                     .catch(function () { /* 单张图画不出来不影响别的 */ });
             } catch (e) {
                 return Promise.resolve();
@@ -371,11 +939,31 @@
             var box = containers[i];
             if (!box || box.getAttribute('data-lb') === '1') continue;
             box.setAttribute('data-lb', '1');
-            box.title = '点击放大查看图表 / 导出 SVG';
+            box.title = '点击进入 Focus Mode / 导出 SVG·PNG·PDF · Ctrl+点击跳源码行';
             (function (el) {
-                el.addEventListener('click', function () {
+                el.addEventListener('click', function (ev) {
+                    if (ev.target && ev.target.closest && ev.target.closest('.mermaid-toolbar')) return;
+
+                    // Ctrl/⌘ + 点击节点 -> 跳到对应源码行
+                    if (ev.ctrlKey || ev.metaKey) {
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        post('jumpToSourceLine', { line: resolveMermaidNodeLine(el, ev.target) });
+                        return;
+                    }
+
+                    // 点击图内 [[wikilink]] -> 打开对应笔记
+                    var wikiEl = ev.target && ev.target.closest ? ev.target.closest('.mermaid-wiki-link') : null;
+                    if (wikiEl) {
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        var target = wikiEl.getAttribute('data-wiki') || '';
+                        if (target) post('openWiki', target);
+                        return;
+                    }
+
                     var svg = el.querySelector('svg');
-                    if (svg && lightboxApi) lightboxApi.openSvg(svg);
+                    if (svg) ensureLightboxSingleton().openSvg(svg, el);
                 });
             })(box);
         }
@@ -968,15 +1556,20 @@
         }
     }
 
-    // 单例灯箱：分屏每 400ms 刷新正文时不重复创建 .lightbox 和 window 监听器；同时支持图片与 Mermaid SVG 放大/导出。
+    // 单例灯箱 & Diagram Focus Mode：支持 25%-400% 缩放、平移、小地图、节点搜索与 SVG / 2x PNG / 矢量 PDF 导出。
     var lightboxApi = null;
 
     function ensureLightboxSingleton() {
         if (lightboxApi) return lightboxApi;
 
         var overlay = null, imgStage = null, svgStage = null, svgActions = null;
-        var currentSvgXml = '', scale = 1, dragging = false, moved = false;
+        var zoomBar = null, zoomPctEl = null, searchBox = null, searchInput = null, searchCountEl = null;
+        var minimapEl = null, minimapVp = null, minimapSvgHost = null, minimapDragging = false;
+        var currentSvgXml = '', currentSvgSize = { width: 800, height: 600 }, currentSourceBox = null;
+        var mode = 'img'; // 'img' | 'svg'
+        var scale = 1, dragging = false, moved = false;
         var startX = 0, startY = 0, originX = 0, originY = 0, offsetX = 0, offsetY = 0;
+        var searchMatches = [], searchIndex = -1;
 
         function ensureDom() {
             if (overlay) return;
@@ -984,14 +1577,76 @@
             overlay.className = 'lightbox';
             overlay.setAttribute('role', 'dialog');
             overlay.setAttribute('aria-modal', 'true');
-            overlay.setAttribute('aria-label', '放大预览');
+            overlay.setAttribute('aria-label', '图表专注模式 / 放大预览');
 
+            // 左侧：节点搜索条（仅 SVG Focus Mode 显示）
+            searchBox = document.createElement('div');
+            searchBox.className = 'lightbox-search';
+            searchInput = document.createElement('input');
+            searchInput.type = 'text';
+            searchInput.placeholder = '搜索节点… (Ctrl+F)';
+            searchCountEl = document.createElement('span');
+            searchCountEl.className = 'lightbox-search-count';
+            searchCountEl.textContent = '0/0';
+            var prevMatchBtn = document.createElement('button');
+            prevMatchBtn.type = 'button';
+            prevMatchBtn.className = 'lightbox-btn';
+            prevMatchBtn.textContent = '↑';
+            prevMatchBtn.title = '上一个匹配节点 (Shift+Enter)';
+            prevMatchBtn.addEventListener('click', function (e) { e.stopPropagation(); stepSearch(-1); });
+            var nextMatchBtn = document.createElement('button');
+            nextMatchBtn.type = 'button';
+            nextMatchBtn.className = 'lightbox-btn';
+            nextMatchBtn.textContent = '↓';
+            nextMatchBtn.title = '下一个匹配节点 (Enter)';
+            nextMatchBtn.addEventListener('click', function (e) { e.stopPropagation(); stepSearch(1); });
+            searchInput.addEventListener('input', function () { runNodeSearch(searchInput.value); });
+            searchInput.addEventListener('keydown', function (e) {
+                if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); stepSearch(e.shiftKey ? -1 : 1); }
+                else if (e.key === 'Escape') { e.stopPropagation(); searchInput.value = ''; runNodeSearch(''); searchInput.blur(); }
+            });
+            searchBox.appendChild(searchInput);
+            searchBox.appendChild(searchCountEl);
+            searchBox.appendChild(prevMatchBtn);
+            searchBox.appendChild(nextMatchBtn);
+            overlay.appendChild(searchBox);
+
+            // 右侧：缩放工具 + 矢量导出按钮
             var actions = document.createElement('div');
             actions.className = 'lightbox-actions';
 
+            zoomBar = document.createElement('span');
+            zoomBar.className = 'lightbox-zoom-bar';
+            var zoomOutBtn = document.createElement('button');
+            zoomOutBtn.type = 'button';
+            zoomOutBtn.className = 'lightbox-btn';
+            zoomOutBtn.textContent = '−';
+            zoomOutBtn.title = '缩小 (-)';
+            zoomOutBtn.addEventListener('click', function (e) { e.stopPropagation(); setScale(scale / 1.2); });
+            zoomPctEl = document.createElement('span');
+            zoomPctEl.className = 'lightbox-zoom-pct';
+            zoomPctEl.textContent = '100%';
+            var zoomInBtn = document.createElement('button');
+            zoomInBtn.type = 'button';
+            zoomInBtn.className = 'lightbox-btn';
+            zoomInBtn.textContent = '+';
+            zoomInBtn.title = '放大 (+)';
+            zoomInBtn.addEventListener('click', function (e) { e.stopPropagation(); setScale(scale * 1.2); });
+            var fitBtn = document.createElement('button');
+            fitBtn.type = 'button';
+            fitBtn.className = 'lightbox-btn';
+            fitBtn.textContent = '适应';
+            fitBtn.title = '自适应当前视口';
+            fitBtn.addEventListener('click', function (e) { e.stopPropagation(); fitToViewport(); });
+            zoomBar.appendChild(zoomOutBtn);
+            zoomBar.appendChild(zoomPctEl);
+            zoomBar.appendChild(zoomInBtn);
+            zoomBar.appendChild(fitBtn);
+            actions.appendChild(zoomBar);
+
             svgActions = document.createElement('span');
             svgActions.style.display = 'none';
-            svgActions.style.gap = '8px';
+            svgActions.style.gap = '6px';
 
             var saveSvgBtn = document.createElement('button');
             saveSvgBtn.type = 'button';
@@ -1039,9 +1694,25 @@
                 });
             });
 
+            var savePdfBtn = document.createElement('button');
+            savePdfBtn.type = 'button';
+            savePdfBtn.className = 'lightbox-btn';
+            savePdfBtn.textContent = '保存 PDF';
+            savePdfBtn.title = '导出单页真矢量 PDF';
+            savePdfBtn.addEventListener('click', function (e) {
+                e.stopPropagation();
+                if (!currentSvgXml) return;
+                post('exportDiagramPdf', {
+                    svgXml: currentSvgXml,
+                    width: currentSvgSize.width,
+                    height: currentSvgSize.height
+                });
+            });
+
             svgActions.appendChild(saveSvgBtn);
             svgActions.appendChild(copySvgBtn);
             svgActions.appendChild(savePngBtn);
+            svgActions.appendChild(savePdfBtn);
 
             var resetBtn = document.createElement('button');
             resetBtn.type = 'button';
@@ -1067,11 +1738,45 @@
             svgStage = document.createElement('div');
             svgStage.className = 'lightbox-svg-stage';
             svgStage.style.display = 'none';
+            svgStage.addEventListener('click', function (e) {
+                if (moved) return;
+                if (e.ctrlKey || e.metaKey) {
+                    if (currentSourceBox) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        post('jumpToSourceLine', { line: resolveMermaidNodeLine(currentSourceBox, e.target) });
+                    }
+                    return;
+                }
+                var wikiEl = e.target && e.target.closest ? e.target.closest('.mermaid-wiki-link') : null;
+                if (wikiEl) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    var target = wikiEl.getAttribute('data-wiki') || '';
+                    if (target) { close(); post('openWiki', target); }
+                }
+            });
             overlay.appendChild(svgStage);
+
+            // 右下角小地图（仅 SVG Focus Mode 显示）
+            minimapEl = document.createElement('div');
+            minimapEl.className = 'lightbox-minimap';
+            minimapSvgHost = document.createElement('div');
+            minimapSvgHost.style.cssText = 'width:100%;height:100%;display:flex;align-items:center;justify-content:center;';
+            minimapVp = document.createElement('div');
+            minimapVp.className = 'lightbox-minimap-vp';
+            minimapEl.appendChild(minimapSvgHost);
+            minimapEl.appendChild(minimapVp);
+            minimapEl.addEventListener('mousedown', function (e) {
+                e.stopPropagation();
+                minimapDragging = true;
+                panFromMinimap(e);
+            });
+            overlay.appendChild(minimapEl);
 
             var hint = document.createElement('div');
             hint.className = 'lightbox-hint';
-            hint.textContent = '滚轮缩放 · 拖动平移 · 双击或「重置比例」还原 · Esc 关闭';
+            hint.textContent = '滚轮缩放(25%–400%) · 拖动平移 · 右下角小地图导航 · Ctrl+F 搜索节点 · 双击还原 · Esc 关闭';
             overlay.appendChild(hint);
             document.body.appendChild(overlay);
 
@@ -1082,11 +1787,14 @@
             overlay.addEventListener('wheel', function (e) {
                 e.preventDefault();
                 e.stopPropagation();
-                zoom(e.deltaY < 0 ? 1.12 : 1 / 1.12);
+                zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15);
             }, { passive: false });
-            overlay.addEventListener('dblclick', function () { reset(); });
+            overlay.addEventListener('dblclick', function (e) {
+                if (e.target && e.target.closest && e.target.closest('.lightbox-search, .lightbox-actions, .lightbox-minimap')) return;
+                reset();
+            });
             overlay.addEventListener('mousedown', function (e) {
-                if (e.target && e.target.closest && e.target.closest('.lightbox-actions')) return;
+                if (e.target && e.target.closest && e.target.closest('.lightbox-actions, .lightbox-search, .lightbox-minimap')) return;
                 dragging = true;
                 moved = false;
                 startX = e.clientX; startY = e.clientY;
@@ -1094,6 +1802,7 @@
                 overlay.classList.add('dragging');
             });
             window.addEventListener('mousemove', function (e) {
+                if (minimapDragging) { panFromMinimap(e); return; }
                 if (!dragging) return;
                 var dx = e.clientX - startX;
                 var dy = e.clientY - startY;
@@ -1104,23 +1813,87 @@
             });
             window.addEventListener('mouseup', function () {
                 dragging = false;
+                minimapDragging = false;
                 if (overlay) overlay.classList.remove('dragging');
             });
             overlay.addEventListener('dragstart', function (e) { e.preventDefault(); });
+            window.addEventListener('keydown', function (e) {
+                if (!isOpen() || mode !== 'svg') return;
+                if (e.ctrlKey && (e.key === 'f' || e.key === 'F')) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (searchInput) { searchInput.focus(); searchInput.select(); }
+                    return;
+                }
+                if (document.activeElement === searchInput) return;
+                if (e.key === '+' || e.key === '=') { e.preventDefault(); setScale(scale * 1.2); }
+                else if (e.key === '-' || e.key === '_') { e.preventDefault(); setScale(scale / 1.2); }
+                else if (e.key === '0') { e.preventDefault(); reset(); }
+            }, true);
         }
 
         function activeStage() {
-            return svgStage && svgStage.style.display !== 'none' ? svgStage : imgStage;
+            return mode === 'svg' ? svgStage : imgStage;
+        }
+
+        function updateMinimap() {
+            if (!minimapEl || !minimapVp || mode !== 'svg') return;
+            var mmW = 180, mmH = 120;
+            var viewW = Math.max(1, window.innerWidth || 1200);
+            var viewH = Math.max(1, window.innerHeight || 800);
+            var contentW = Math.max(1, currentSvgSize.width * scale);
+            var contentH = Math.max(1, currentSvgSize.height * scale);
+
+            var fracW = Math.min(1, viewW / contentW);
+            var fracH = Math.min(1, viewH / contentH);
+            var vpW = Math.max(14, Math.round(mmW * fracW));
+            var vpH = Math.max(12, Math.round(mmH * fracH));
+            var centerX = 0.5 - (offsetX / contentW);
+            var centerY = 0.5 - (offsetY / contentH);
+            var left = Math.max(0, Math.min(mmW - vpW, Math.round(centerX * mmW - vpW / 2)));
+            var top = Math.max(0, Math.min(mmH - vpH, Math.round(centerY * mmH - vpH / 2)));
+
+            minimapVp.style.width = vpW + 'px';
+            minimapVp.style.height = vpH + 'px';
+            minimapVp.style.left = left + 'px';
+            minimapVp.style.top = top + 'px';
+        }
+
+        function panFromMinimap(e) {
+            if (!minimapEl) return;
+            var rect = minimapEl.getBoundingClientRect ? minimapEl.getBoundingClientRect() : { left: 0, top: 0, width: 180, height: 120 };
+            var nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+            var ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
+            offsetX = (0.5 - nx) * currentSvgSize.width * scale;
+            offsetY = (0.5 - ny) * currentSvgSize.height * scale;
+            applyTransform();
         }
 
         function applyTransform() {
             var target = activeStage();
             if (target) target.style.transform = 'translate(' + offsetX + 'px,' + offsetY + 'px) scale(' + scale + ')';
+            if (zoomPctEl) zoomPctEl.textContent = Math.round(scale * 100) + '%';
+            updateMinimap();
+        }
+
+        function setScale(nextScale) {
+            var minS = mode === 'svg' ? 0.25 : 0.2;
+            var maxS = mode === 'svg' ? 4.0 : 8.0;
+            scale = Math.max(minS, Math.min(maxS, nextScale));
+            applyTransform();
         }
 
         function zoom(factor) {
-            scale = Math.max(0.2, Math.min(8, scale * factor));
-            applyTransform();
+            setScale(scale * factor);
+        }
+
+        function fitToViewport() {
+            if (mode !== 'svg') { reset(); return; }
+            var vw = Math.max(200, (window.innerWidth || 1200) - 80);
+            var vh = Math.max(200, (window.innerHeight || 800) - 140);
+            var s = Math.min(vw / Math.max(1, currentSvgSize.width), vh / Math.max(1, currentSvgSize.height), 1.0);
+            offsetX = 0; offsetY = 0;
+            setScale(s);
         }
 
         function reset() {
@@ -1128,12 +1901,76 @@
             applyTransform();
         }
 
+        function clearSearchHighlight() {
+            if (!svgStage) return;
+            var prev = svgStage.querySelectorAll('.lightbox-node-match, .lightbox-node-active');
+            for (var i = 0; i < prev.length; i++) prev[i].classList.remove('lightbox-node-match', 'lightbox-node-active');
+        }
+
+        function runNodeSearch(rawQuery) {
+            clearSearchHighlight();
+            searchMatches = [];
+            searchIndex = -1;
+            var q = String(rawQuery || '').trim().toLowerCase();
+            if (!q || !svgStage) {
+                if (searchCountEl) searchCountEl.textContent = '0/0';
+                return;
+            }
+            var candidates = svgStage.querySelectorAll('.node, .mindmap-node, .mdv-mm-node, .cluster, text');
+            var seen = [];
+            for (var i = 0; i < candidates.length; i++) {
+                var el = candidates[i];
+                if (el.tagName === 'text' && el.closest && el.closest('.node, .mindmap-node, .mdv-mm-node')) continue;
+                var txt = (el.textContent || '').trim().toLowerCase();
+                if (!txt || txt.indexOf(q) < 0) continue;
+                if (seen.indexOf(el) >= 0) continue;
+                seen.push(el);
+                el.classList.add('lightbox-node-match');
+                searchMatches.push(el);
+            }
+            if (searchMatches.length > 0) {
+                searchIndex = 0;
+                focusMatch(0);
+            } else if (searchCountEl) {
+                searchCountEl.textContent = '0/0';
+            }
+        }
+
+        function focusMatch(idx) {
+            if (searchMatches.length === 0) return;
+            for (var i = 0; i < searchMatches.length; i++)
+                searchMatches[i].classList.toggle('lightbox-node-active', i === idx);
+            if (searchCountEl) searchCountEl.textContent = (idx + 1) + '/' + searchMatches.length;
+            var el = searchMatches[idx];
+            if (el && el.getBoundingClientRect) {
+                var r = el.getBoundingClientRect();
+                var vw = window.innerWidth || 1200;
+                var vh = window.innerHeight || 800;
+                if (r.width > 0 || r.height > 0) {
+                    offsetX += (vw / 2) - (r.left + r.width / 2);
+                    offsetY += (vh / 2) - (r.top + r.height / 2);
+                    applyTransform();
+                }
+            }
+        }
+
+        function stepSearch(delta) {
+            if (searchMatches.length === 0) return;
+            searchIndex = (searchIndex + delta + searchMatches.length) % searchMatches.length;
+            focusMatch(searchIndex);
+        }
+
         function openImage(img) {
             ensureDom();
+            mode = 'img';
             currentSvgXml = '';
+            currentSourceBox = null;
             svgStage.style.display = 'none';
             svgStage.innerHTML = '';
             svgActions.style.display = 'none';
+            if (zoomBar) zoomBar.style.display = 'none';
+            if (searchBox) searchBox.style.display = 'none';
+            if (minimapEl) minimapEl.style.display = 'none';
             imgStage.style.display = '';
             imgStage.src = img.currentSrc || img.src;
             imgStage.alt = img.alt || '';
@@ -1141,18 +1978,41 @@
             overlay.classList.add('on');
         }
 
-        function openSvg(svgEl) {
+        function openSvg(svgEl, sourceBox) {
             ensureDom();
+            mode = 'svg';
+            currentSourceBox = sourceBox || null;
+            currentSvgSize = getSvgNaturalSize(svgEl);
             var clone = svgEl.cloneNode(true);
-            var svgNs = svgEl.namespaceURI || ('http' + '://www.w3.org/2000/svg');
+            var svgNs = svgEl.namespaceURI || svgNsUri();
             if (!clone.getAttribute('xmlns')) clone.setAttribute('xmlns', svgNs);
+            if (!clone.getAttribute('width')) clone.setAttribute('width', String(Math.round(currentSvgSize.width)));
+            if (!clone.getAttribute('height')) clone.setAttribute('height', String(Math.round(currentSvgSize.height)));
             currentSvgXml = new XMLSerializer().serializeToString(clone);
+
             imgStage.style.display = 'none';
             imgStage.removeAttribute('src');
             svgStage.innerHTML = '';
             svgStage.appendChild(clone);
             svgStage.style.display = '';
             svgActions.style.display = 'inline-flex';
+            if (zoomBar) zoomBar.style.display = 'inline-flex';
+            if (searchBox) searchBox.style.display = 'inline-flex';
+            if (searchInput) searchInput.value = '';
+            runNodeSearch('');
+
+            // 小地图缩略图
+            if (minimapEl && minimapSvgHost) {
+                var mmClone = clone.cloneNode(true);
+                mmClone.removeAttribute('width');
+                mmClone.removeAttribute('height');
+                mmClone.style.maxWidth = '100%';
+                mmClone.style.maxHeight = '100%';
+                minimapSvgHost.innerHTML = '';
+                minimapSvgHost.appendChild(mmClone);
+                minimapEl.style.display = 'flex';
+            }
+
             reset();
             overlay.classList.add('on');
         }
@@ -1167,10 +2027,24 @@
             imgStage.removeAttribute('src');
             imgStage.alt = '';
             svgStage.innerHTML = '';
+            if (minimapSvgHost) minimapSvgHost.innerHTML = '';
             currentSvgXml = '';
+            currentSourceBox = null;
+            clearSearchHighlight();
+            searchMatches = [];
+            searchIndex = -1;
         }
 
-        lightboxApi = { openImage: openImage, openSvg: openSvg, close: close, isOpen: isOpen };
+        lightboxApi = {
+            openImage: openImage,
+            openSvg: openSvg,
+            close: close,
+            isOpen: isOpen,
+            setScale: setScale,
+            getScale: function () { return scale; },
+            searchNodes: runNodeSearch,
+            getMatchCount: function () { return searchMatches.length; }
+        };
         window.__mdviewerLightboxClose = close;
         return lightboxApi;
     }
@@ -1387,13 +2261,44 @@
         }
     }
 
-    function restoreScroll(y, ratio) {
+    function scrollToSourceAnchor(sourceLine, sourceLineOffset) {
+        if (typeof sourceLine !== 'number' || !isFinite(sourceLine) || sourceLine < 0) return false;
+        var nodes = root.querySelectorAll('[data-source-line]');
+        if (!nodes || nodes.length === 0) return false;
+        var best = null;
+        var bestLine = -1;
+        for (var i = 0; i < nodes.length; i++) {
+            var ln = parseInt(nodes[i].getAttribute('data-source-line'), 10);
+            if (!isFinite(ln)) continue;
+            if (ln <= sourceLine && ln >= bestLine) {
+                best = nodes[i];
+                bestLine = ln;
+            }
+        }
+        if (!best) best = nodes[0];
+        var rect = best.getBoundingClientRect ? best.getBoundingClientRect() : { top: 0 };
+        var absTop = rect.top + (window.scrollY || 0);
+        var offset = (typeof sourceLineOffset === 'number' && isFinite(sourceLineOffset)) ? sourceLineOffset : 0;
+        var targetTop = Math.max(0, absTop - offset);
+        window.scrollTo(0, targetTop);
+        return targetTop;
+    }
+
+    function restoreScroll(y, ratio, sourceLine, sourceLineOffset) {
         cancelRestore();
 
         var expectedTop = -1;
         var apply = function () {
             var doc = document.documentElement;
             var max = Math.max(0, (doc.scrollHeight || 0) - window.innerHeight);
+            if (typeof sourceLine === 'number' && isFinite(sourceLine) && sourceLine >= 0) {
+                var anchored = scrollToSourceAnchor(sourceLine, sourceLineOffset);
+                if (anchored !== false) {
+                    expectedTop = Math.min(anchored, max);
+                    if (splitMode && M.editor && M.editor.syncScrollFromPage) M.editor.syncScrollFromPage();
+                    return;
+                }
+            }
             var top = 0;
             if (y > 0) top = y;
             else if (ratio > 0) top = ratio * max;
@@ -1612,12 +2517,15 @@
             }
         }
 
+        var preserveScroll = !!data.preserveScroll;
         root.innerHTML = String(data.bodyHtml == null ? '' : data.bodyHtml);
-        window.scrollTo(0, 0);
-        if (document.body) document.body.classList.remove('is-scrolled');
-        if (barFill) barFill.style.width = '0%';
-        if (bar) bar.classList.remove('on');
-        if (backTopBtn) backTopBtn.classList.remove('on');
+        if (!preserveScroll) {
+            window.scrollTo(0, 0);
+            if (document.body) document.body.classList.remove('is-scrolled');
+            if (barFill) barFill.style.width = '0%';
+            if (bar) bar.classList.remove('on');
+            if (backTopBtn) backTopBtn.classList.remove('on');
+        }
 
         var hasVendor = !!vendorBaseUrl();
         var needMath = hasVendor && !window.katex && (!!data.needMath || !!root.querySelector('.math'));
@@ -1661,11 +2569,31 @@
         setupLightbox();
         updateLongDocOptimization();
         refreshMiniToc();
+        if (preserveScroll) {
+            restoreScroll(
+                Number(data.scrollY) || 0,
+                Number(data.scrollRatio) || 0,
+                typeof data.scrollSourceLine === 'number' ? data.scrollSourceLine : -1,
+                Number(data.scrollSourceLineOffset) || 0
+            );
+        }
         onScroll();
 
         if (pending.length > 0) {
             Promise.all(pending).then(
-                function () { if (gen === docGen) notifyReady(); },
+                function () {
+                    if (gen === docGen) {
+                        if (preserveScroll) {
+                            restoreScroll(
+                                Number(data.scrollY) || 0,
+                                Number(data.scrollRatio) || 0,
+                                typeof data.scrollSourceLine === 'number' ? data.scrollSourceLine : -1,
+                                Number(data.scrollSourceLineOffset) || 0
+                            );
+                        }
+                        notifyReady();
+                    }
+                },
                 function () { if (gen === docGen) notifyReady(); }
             );
         } else {
@@ -1726,13 +2654,20 @@
                 if (typeof data === 'string') {
                     try { data = JSON.parse(data) || {}; } catch (e) { data = {}; }
                 }
-                restoreScroll(Number(data.y) || 0, Number(data.ratio) || 0);
+                restoreScroll(
+                    Number(data.y) || 0,
+                    Number(data.ratio) || 0,
+                    typeof data.sourceLine === 'number' ? data.sourceLine : -1,
+                    Number(data.sourceLineOffset) || 0
+                );
             } else if (msg.kind === 'zen') {
                 setZen(payload);
             } else if (msg.kind === 'focusReading') {
                 dispatchExtras('focusReading', payload);
             } else if (msg.kind === 'typewriterMode') {
                 if (M.editor && M.editor.setTypewriterMode) M.editor.setTypewriterMode(payload);
+            } else if (msg.kind === 'editInlinePreview') {
+                if (M.editor && M.editor.setInlinePreviewEnabled) M.editor.setInlinePreviewEnabled(payload);
             } else if (msg.kind === 'editCtrlKLink') {
                 if (document.body) {
                     var onCtrlK = !(payload === false || payload === 0 || payload === '0' || payload === 'false');
@@ -1951,7 +2886,7 @@
             for (var li = 0; li < cloneAll.length && li < liveAll.length; li++) liveOf.set(cloneAll[li], liveAll[li]);
         }
 
-        var junkSel = 'script, style, .code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .heading-anchor, .heading-fold-btn, .annot-pop, #back-top, .bubble, .vditor-ir__marker, .vditor-toolbar, .vditor-counter, .vditor-resize, .vditor-panel, .vditor-tip, .vditor-devtools, .katex-mathml, .lightbox, #readbar, #mini-toc, #goto-panel, #slash-menu, #slideshow, #wiki-backlinks, .source-pane, #split-grip, .ir-tip, #quote-card-stage, .edit-format-bar, .table-picker, .table-edit-toolbar, .img-resize-overlay';
+        var junkSel = 'script, style, .code-toolbar, .mermaid-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .heading-anchor, .heading-fold-btn, .annot-pop, #back-top, .bubble, .vditor-ir__marker, .vditor-toolbar, .vditor-counter, .vditor-resize, .vditor-panel, .vditor-tip, .vditor-devtools, .katex-mathml, .lightbox, #readbar, #mini-toc, #goto-panel, #slash-menu, #slideshow, #wiki-backlinks, #ir-inline-preview, #diagram-pdf-stage, .source-pane, #split-grip, .ir-tip, #quote-card-stage, .edit-format-bar, .table-picker, .table-edit-toolbar, .img-resize-overlay';
         var junk = clone.querySelectorAll(junkSel);
         for (var j = 0; j < junk.length; j++) {
             if (junk[j].parentNode) junk[j].parentNode.removeChild(junk[j]);
@@ -2212,12 +3147,67 @@
     // 宿主通过 ExecuteScriptAsync 调这里
     window.__mdviewer = {
         getScroll: function () {
+            var sourceLine = -1;
+            var sourceLineOffset = 0;
+            var blockPreview = '';
+            if (root && root.querySelectorAll) {
+                var nodes = root.querySelectorAll('[data-source-line]');
+                var bestDist = Infinity;
+                for (var i = 0; i < nodes.length; i++) {
+                    var el = nodes[i];
+                    var rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+                    if (!rect) continue;
+                    if (rect.bottom < 0) continue;
+                    var dist = Math.abs(rect.top);
+                    if (rect.top <= 48 && dist <= bestDist) {
+                        bestDist = dist;
+                        var ln = parseInt(el.getAttribute('data-source-line'), 10);
+                        if (isFinite(ln)) {
+                            sourceLine = ln;
+                            sourceLineOffset = Math.round(rect.top);
+                            blockPreview = (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+                        }
+                    } else if (sourceLine < 0 && rect.top > 0) {
+                        var ln2 = parseInt(el.getAttribute('data-source-line'), 10);
+                        if (isFinite(ln2)) {
+                            sourceLine = ln2;
+                            sourceLineOffset = Math.round(rect.top);
+                            blockPreview = (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+                        }
+                        break;
+                    }
+                }
+            }
             return JSON.stringify({
                 y: window.scrollY || 0,
                 ratio: scrollRatio(),
                 height: (document.documentElement || {}).scrollHeight || 0,
-                anchor: currentAnchor()
+                anchor: currentAnchor(),
+                sourceLine: sourceLine,
+                sourceLineOffset: sourceLineOffset,
+                blockPreview: blockPreview
             });
+        },
+        mountDiagramPdfStage: function (svgXml, width, height) {
+            var old = document.getElementById('diagram-pdf-stage');
+            if (old && old.parentNode) old.parentNode.removeChild(old);
+            var stage = document.createElement('div');
+            stage.id = 'diagram-pdf-stage';
+            stage.innerHTML = String(svgXml || '');
+            var svg = stage.querySelector('svg');
+            if (svg) {
+                if (width > 0) svg.setAttribute('width', String(Math.round(width)));
+                if (height > 0) svg.setAttribute('height', String(Math.round(height)));
+            }
+            document.body.appendChild(stage);
+            document.documentElement.setAttribute('data-diagram-pdf', '1');
+            return true;
+        },
+        unmountDiagramPdfStage: function () {
+            document.documentElement.removeAttribute('data-diagram-pdf');
+            var old = document.getElementById('diagram-pdf-stage');
+            if (old && old.parentNode) old.parentNode.removeChild(old);
+            return true;
         },
         // 编辑态：IR 模式保存/切换前实时从 Vditor 读取最新源码，不丢最后 120ms 防抖内的输入
         getSource: function () {
@@ -2247,7 +3237,7 @@
             if (!sourceEl) return '';
             var clone = sourceEl.cloneNode(true);
             var junk = clone.querySelectorAll(
-                'script, .code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .heading-anchor, .heading-fold-btn, .annot-pop, #back-top, .bubble, .vditor-ir__marker, .vditor-toolbar, .vditor-counter, .vditor-resize, .vditor-panel, .vditor-tip, .vditor-devtools, .katex-mathml');
+                'script, .code-toolbar, .mermaid-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .heading-anchor, .heading-fold-btn, .annot-pop, #back-top, .bubble, #ir-inline-preview, #diagram-pdf-stage, .vditor-ir__marker, .vditor-toolbar, .vditor-counter, .vditor-resize, .vditor-panel, .vditor-tip, .vditor-devtools, .katex-mathml');
             for (var i = 0; i < junk.length; i++) {
                 if (junk[i].parentNode) junk[i].parentNode.removeChild(junk[i]);
             }
@@ -2358,7 +3348,7 @@
             }
 
             var junk = clone.querySelectorAll(
-                'script, link[rel="stylesheet"], .bubble, .annot-pop, #readbar, #back-top, #goto-panel, #mini-toc, #slash-menu, #slideshow, #wiki-backlinks, .heading-anchor, .heading-fold-btn, .code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .lightbox, .source-pane, #split-grip, .ir-tip, #source.ir-source, #source.ir-fallback-source, #quote-card-stage, .edit-format-bar, .table-picker, .table-edit-toolbar, .img-resize-overlay');
+                'script, link[rel="stylesheet"], .bubble, .annot-pop, #readbar, #back-top, #goto-panel, #mini-toc, #slash-menu, #slideshow, #wiki-backlinks, #ir-inline-preview, #diagram-pdf-stage, .heading-anchor, .heading-fold-btn, .code-toolbar, .mermaid-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .lightbox, .source-pane, #split-grip, .ir-tip, #source.ir-source, #source.ir-fallback-source, #quote-card-stage, .edit-format-bar, .table-picker, .table-edit-toolbar, .img-resize-overlay');
             for (var i = 0; i < junk.length; i++) {
                 if (junk[i].parentNode) junk[i].parentNode.removeChild(junk[i]);
             }

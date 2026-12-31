@@ -781,6 +781,11 @@ body.for-export #wiki-backlinks { display: none !important; }
 
 /* ───────────── Mermaid 图表 ───────────── */
 
+.mermaid-wrap {
+    position: relative;
+    margin: 1.4em 0;
+}
+
 .mermaid {
     margin: 1.4em 0;
     text-align: center;
@@ -788,7 +793,65 @@ body.for-export #wiki-backlinks { display: none !important; }
     padding: 8px 0;
 }
 
+.mermaid-wrap > .mermaid {
+    margin: 0;
+}
+
 .mermaid svg { max-width: none; height: auto; cursor: zoom-in; }
+
+.mermaid-toolbar {
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    display: flex;
+    gap: 5px;
+    opacity: 0;
+    transition: opacity .15s ease;
+    z-index: 4;
+    pointer-events: none;
+}
+
+.mermaid-wrap:hover .mermaid-toolbar,
+.mermaid-wrap:focus-within .mermaid-toolbar {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.mermaid-tb-btn {
+    font: inherit;
+    font-size: 11.5px;
+    line-height: 1;
+    padding: 4px 8px;
+    border-radius: 5px;
+    border: 1px solid var(--line);
+    background: var(--card);
+    color: var(--fg-soft, var(--fg));
+    cursor: pointer;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, .08);
+}
+
+.mermaid-tb-btn:hover {
+    border-color: var(--accent);
+    color: var(--accent-text, var(--accent));
+}
+
+.mermaid-wiki-link {
+    color: var(--accent-text, var(--accent)) !important;
+    fill: var(--accent-text, var(--accent)) !important;
+    text-decoration: underline !important;
+    text-underline-offset: 2px;
+    cursor: pointer !important;
+}
+
+.mdv-multicolumn-svg {
+    display: block;
+    margin: 0 auto;
+    max-width: none;
+    cursor: zoom-in;
+}
+
+.mdv-mm-node { cursor: pointer; }
+.mdv-mm-node:hover > rect { stroke: var(--accent); }
 
 /* 库没加载出来时把源码还回去，至少能看 */
 pre.mermaid-failed {
@@ -928,8 +991,90 @@ img.zoomable { cursor: zoom-in; }
     top: 16px;
     right: 20px;
     display: flex;
-    gap: 8px;
-    z-index: 2;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    z-index: 3;
+}
+.lightbox-zoom-bar {
+    display: none;
+    align-items: center;
+    gap: 4px;
+    margin-right: 4px;
+}
+.lightbox-zoom-pct {
+    min-width: 44px;
+    text-align: center;
+    font-size: 12px;
+    color: rgba(255, 255, 255, .92);
+    font-variant-numeric: tabular-nums;
+}
+.lightbox-search {
+    position: absolute;
+    top: 16px;
+    left: 20px;
+    display: none;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 8px;
+    border-radius: 7px;
+    background: rgba(15, 23, 42, .78);
+    border: 1px solid rgba(255, 255, 255, .22);
+    z-index: 3;
+}
+.lightbox-search input {
+    width: 168px;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: #fff;
+    font-size: 12.5px;
+}
+.lightbox-search input::placeholder { color: rgba(255, 255, 255, .52); }
+.lightbox-search-count {
+    font-size: 11.5px;
+    color: rgba(255, 255, 255, .72);
+    min-width: 34px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+.lightbox-minimap {
+    position: absolute;
+    right: 20px;
+    bottom: 44px;
+    width: 180px;
+    height: 120px;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: rgba(15, 23, 42, .78);
+    border: 1px solid rgba(255, 255, 255, .26);
+    border-radius: 8px;
+    overflow: hidden;
+    cursor: crosshair;
+    z-index: 3;
+}
+.lightbox-minimap svg {
+    max-width: 100%;
+    max-height: 100%;
+    pointer-events: none;
+    opacity: .9;
+}
+.lightbox-minimap-vp {
+    position: absolute;
+    border: 2px solid var(--lightbox-accent);
+    background: rgba(59, 130, 246, .16);
+    border-radius: 2px;
+    pointer-events: none;
+    box-sizing: border-box;
+}
+.lightbox-node-match {
+    outline: 2px solid #F59E0B;
+    filter: drop-shadow(0 0 4px rgba(245, 158, 11, .75));
+}
+.lightbox-node-active {
+    outline: 3px solid #3B82F6;
+    filter: drop-shadow(0 0 7px rgba(59, 130, 246, .95));
 }
 .lightbox-btn {
     font: inherit;
@@ -942,6 +1087,78 @@ img.zoomable { cursor: zoom-in; }
     cursor: pointer;
 }
 .lightbox-btn:hover { background: var(--lightbox-accent); border-color: transparent; color: var(--lightbox-on-accent); }
+
+/* 矢量图表 PDF 打印专用舞台 */
+#diagram-pdf-stage { display: none; }
+html[data-diagram-pdf="1"],
+html[data-diagram-pdf="1"] body {
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: none !important;
+    background: var(--bg) !important;
+}
+html[data-diagram-pdf="1"] body > *:not(#diagram-pdf-stage) {
+    display: none !important;
+}
+html[data-diagram-pdf="1"] #diagram-pdf-stage {
+    display: flex !important;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    margin: 0;
+}
+html[data-diagram-pdf="1"] #diagram-pdf-stage svg {
+    display: block;
+    max-width: 100% !important;
+    max-height: 100% !important;
+    width: auto;
+    height: auto;
+}
+
+/* Vditor IR 编辑态原地预览浮层（挂载在 body 下，零污染编辑区 DOM 与 IME） */
+#ir-inline-preview {
+    position: fixed;
+    z-index: 120;
+    display: none;
+    max-width: min(580px, 90vw);
+    max-height: 360px;
+    overflow: auto;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, .18);
+    color: var(--fg);
+    font-size: 13px;
+}
+#ir-inline-preview.on { display: block; }
+#ir-inline-preview .ir-ip-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+    font-size: 11.5px;
+    color: var(--fg-muted-aa, var(--fg-muted));
+}
+#ir-inline-preview .ir-ip-actions { display: flex; gap: 4px; }
+#ir-inline-preview .ir-ip-btn {
+    font: inherit;
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 4px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--fg-soft, var(--fg));
+    cursor: pointer;
+}
+#ir-inline-preview .ir-ip-btn:hover { border-color: var(--accent); color: var(--accent-text, var(--accent)); }
+#ir-inline-preview img { max-width: 100%; max-height: 260px; border-radius: 4px; display: block; cursor: zoom-in; }
+#ir-inline-preview svg { max-width: 100%; height: auto; display: block; cursor: zoom-in; }
+#ir-inline-preview .ir-ip-math { padding: 6px 2px; overflow-x: auto; text-align: center; }
+#ir-inline-preview .ir-ip-err { color: var(--fg-muted-aa, var(--fg-muted)); font-size: 12px; }
 
 .lightbox-hint {
     position: absolute;
@@ -2047,8 +2264,8 @@ body.mode-ir .vditor-reset ::selection { background: var(--accent-soft, rgba(37,
         max-width: none !important;
     }
 
-    #readbar, #back-top, #goto-panel, #mini-toc, #slash-menu, #slideshow, #wiki-backlinks, .heading-anchor, .heading-fold-btn, .annot-pop,
-    .code-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .bubble,
+    #readbar, #back-top, #goto-panel, #mini-toc, #slash-menu, #slideshow, #wiki-backlinks, #ir-inline-preview, .heading-anchor, .heading-fold-btn, .annot-pop,
+    .code-toolbar, .mermaid-toolbar, .copy-btn, .wrap-btn, .fold-btn, .code-lang, .bubble,
     .lightbox, .lightbox-hint, .source-pane, #split-grip, .ir-tip,
     #source.ir-source, #source.ir-fallback-source,
     .vditor-ir__marker, .vditor-toolbar, .vditor-counter { display: none !important; }

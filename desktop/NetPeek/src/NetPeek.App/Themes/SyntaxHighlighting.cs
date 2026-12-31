@@ -1,4 +1,6 @@
 using System.IO;
+using System.Windows;
+using System.Windows.Media;
 using System.Xml;
 using ICSharpCode.AvalonEdit.Highlighting;
 using ICSharpCode.AvalonEdit.Highlighting.Xshd;
@@ -6,18 +8,55 @@ using ICSharpCode.AvalonEdit.Highlighting.Xshd;
 namespace NetPeek.App.Themes;
 
 /// <summary>
-/// Provides high-contrast C# and IL AvalonEdit syntax highlighting palettes
-/// aligned with Cool Graphite Dark and Light themes.
+/// Provides token-driven C# and IL AvalonEdit syntax highlighting palettes
+/// aligned with Cool Graphite Light and Dark theme dictionaries.
 /// </summary>
 public static class SyntaxHighlightingProvider
 {
-    private static readonly Lazy<IHighlightingDefinition> CSharpDark = new(() => LoadXshd(BuildCSharpXshd(isDark: true)));
-    private static readonly Lazy<IHighlightingDefinition> CSharpLight = new(() => LoadXshd(BuildCSharpXshd(isDark: false)));
-    private static readonly Lazy<IHighlightingDefinition> IlDark = new(() => LoadXshd(BuildIlXshd(isDark: true)));
-    private static readonly Lazy<IHighlightingDefinition> IlLight = new(() => LoadXshd(BuildIlXshd(isDark: false)));
+    private static readonly Dictionary<string, IHighlightingDefinition> CSharpCache = new(StringComparer.Ordinal);
+    private static readonly Dictionary<string, IHighlightingDefinition> IlCache = new(StringComparer.Ordinal);
 
-    public static IHighlightingDefinition GetCSharp(bool isDark) => isDark ? CSharpDark.Value : CSharpLight.Value;
-    public static IHighlightingDefinition GetIL(bool isDark) => isDark ? IlDark.Value : IlLight.Value;
+    public static IHighlightingDefinition GetCSharp(bool isDark)
+    {
+        var kw = ResolveColorHex("Color.Syntax.Keyword", isDark ? "#7CB7FF" : "#1D4ED8");
+        var type = ResolveColorHex("Color.Syntax.Type", isDark ? "#5CC9B5" : "#0F766E");
+        var str = ResolveColorHex("Color.Syntax.String", isDark ? "#E6A87C" : "#B45309");
+        var comment = ResolveColorHex("Color.Syntax.Comment", isDark ? "#6E7B8B" : "#64748B");
+        var num = ResolveColorHex("Color.Syntax.Number", isDark ? "#C4A8F8" : "#6D28D9");
+        var pre = ResolveColorHex("Color.Syntax.Preprocessor", isDark ? "#9CA6B2" : "#4E5866");
+        var key = $"{isDark}|{kw}|{type}|{str}|{comment}|{num}|{pre}";
+
+        if (!CSharpCache.TryGetValue(key, out var def))
+        {
+            def = LoadXshd(BuildCSharpXshd(kw, type, str, comment, num, pre));
+            CSharpCache[key] = def;
+        }
+        return def;
+    }
+
+    public static IHighlightingDefinition GetIL(bool isDark)
+    {
+        var directive = ResolveColorHex("Color.Syntax.Keyword", isDark ? "#7CB7FF" : "#1D4ED8");
+        var opcode = ResolveColorHex("Color.Syntax.Type", isDark ? "#5CC9B5" : "#0F766E");
+        var label = ResolveColorHex("Color.Syntax.Label", isDark ? "#D99B26" : "#B45309");
+        var str = ResolveColorHex("Color.Syntax.String", isDark ? "#E6A87C" : "#B45309");
+        var comment = ResolveColorHex("Color.Syntax.Comment", isDark ? "#6E7B8B" : "#64748B");
+        var key = $"{isDark}|{directive}|{opcode}|{label}|{str}|{comment}";
+
+        if (!IlCache.TryGetValue(key, out var def))
+        {
+            def = LoadXshd(BuildIlXshd(directive, opcode, label, str, comment));
+            IlCache[key] = def;
+        }
+        return def;
+    }
+
+    private static string ResolveColorHex(string resourceKey, string fallback)
+    {
+        if (Application.Current?.TryFindResource(resourceKey) is Color c)
+            return $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+        return fallback;
+    }
 
     private static IHighlightingDefinition LoadXshd(string xshd)
     {
@@ -26,15 +65,8 @@ public static class SyntaxHighlightingProvider
         return HighlightingLoader.Load(xr, HighlightingManager.Instance);
     }
 
-    private static string BuildCSharpXshd(bool isDark)
+    private static string BuildCSharpXshd(string kw, string type, string str, string comment, string num, string pre)
     {
-        string kw = isDark ? "#7CB7FF" : "#1D4ED8";
-        string type = isDark ? "#5CC9B5" : "#0F766E";
-        string str = isDark ? "#E6A87C" : "#B45309";
-        string comment = isDark ? "#6E7B8B" : "#64748B";
-        string num = isDark ? "#C4A8F8" : "#6D28D9";
-        string pre = isDark ? "#9CA6B2" : "#4E5866";
-
         return $$"""
 <?xml version="1.0"?>
 <SyntaxDefinition name="NetPeekCSharp" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
@@ -95,14 +127,8 @@ public static class SyntaxHighlightingProvider
 """;
     }
 
-    private static string BuildIlXshd(bool isDark)
+    private static string BuildIlXshd(string directive, string opcode, string label, string str, string comment)
     {
-        string directive = isDark ? "#7CB7FF" : "#1D4ED8";
-        string opcode = isDark ? "#5CC9B5" : "#0F766E";
-        string label = isDark ? "#D99B26" : "#B45309";
-        string str = isDark ? "#E6A87C" : "#B45309";
-        string comment = isDark ? "#6E7B8B" : "#64748B";
-
         return $$"""
 <?xml version="1.0"?>
 <SyntaxDefinition name="NetPeekIL" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">

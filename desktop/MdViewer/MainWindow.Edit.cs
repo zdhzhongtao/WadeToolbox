@@ -425,6 +425,67 @@ namespace MdViewer
             }
         }
 
+        /// <summary>直接从系统剪贴板插入图片（支持位图截图与复制的图片文件）。</summary>
+        private void PasteClipboardImage()
+        {
+            if (!_session.HasDocument || _currentKind == KindEpub)
+            {
+                StatusRight.Text = "请先打开一篇可编辑的 Markdown 文档";
+                return;
+            }
+            if (_currentMode == ModeRead)
+            {
+                StatusRight.Text = "请先切换到「分屏」或「即时渲染」编辑模式后再粘贴图片";
+                return;
+            }
+
+            try
+            {
+                if (Clipboard.ContainsImage())
+                {
+                    var img = Clipboard.GetImage();
+                    if (img != null)
+                    {
+                        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(img));
+                        using (var ms = new MemoryStream())
+                        {
+                            encoder.Save(ms);
+                            SavePastedImage(ms.ToArray(), "png");
+                            StatusRight.Text = "已从剪贴板插入截图并落盘到附件目录";
+                            return;
+                        }
+                    }
+                }
+
+                if (Clipboard.ContainsFileDropList())
+                {
+                    var files = Clipboard.GetFileDropList();
+                    int inserted = 0;
+                    foreach (string file in files)
+                    {
+                        if (string.IsNullOrWhiteSpace(file) || !File.Exists(file)) continue;
+                        string ext = Path.GetExtension(file).TrimStart('.');
+                        if (!ImageStore.IsSafeImageExtension(ext)) continue;
+                        SavePastedImage(File.ReadAllBytes(file), ext);
+                        inserted++;
+                    }
+                    if (inserted > 0)
+                    {
+                        StatusRight.Text = string.Format("已插入 {0} 张剪贴板图片", inserted);
+                        return;
+                    }
+                }
+
+                StatusRight.Text = "剪贴板里没有可插入的图片";
+            }
+            catch (Exception ex)
+            {
+                Log.Error("从剪贴板插入图片失败", ex);
+                StatusRight.Text = "插入剪贴板图片失败：" + ex.Message;
+            }
+        }
+
         private void SavePastedImage(byte[] bytes, string ext)
         {
             if (string.IsNullOrEmpty(_draftId)) _draftId = ImageStore.NewDraftId();
@@ -521,7 +582,13 @@ namespace MdViewer
                         text = ReplaceAssetLinks(text, promotedMap);
                     }
 
-                    // 覆盖磁盘文件前把上一版正文记入本地时光机（与最新快照相同会自动去重）
+                    // 覆盖磁盘文件前把上一版正文记入本地时光机，并保留旧正文用于附件生命周期回收
+                    string previousDiskText = null;
+                    if (!string.IsNullOrEmpty(target) && File.Exists(target))
+                    {
+                        try { previousDiskText = TextLoader.ReadAllText(target); }
+                        catch (Exception) { previousDiskText = null; }
+                    }
                     await Task.Run(() => CapturePreSaveSnapshot(target));
                     AtomicFile.WriteAllText(target, text, false);
                     _lastKnownDiskText = text;
@@ -540,6 +607,33 @@ namespace MdViewer
                     _draftId = ImageStore.NewDraftId();
 
                     bool pathChanged = _session.IsUntitled || !NoteStore.SamePath(target, oldPath);
+
+                    // 附件生命周期管理：删除图片链接并保存时，自动回收不再被引用的受管附件图片至回收站
+                    if (!saveAs && !pathChanged && App.Settings != null && App.Settings.RecycleUnusedAssets
+                        && previousDiskText != null && !string.Equals(previousDiskText, text, StringComparison.Ordinal))
+                    {
+                        string savedTarget = target;
+                        string prevSnap = previousDiskText;
+                        string currSnap = text;
+                        _ = Task.Run(() =>
+                        {
+                            try
+                            {
+                                var removed = AttachmentLifecycle.FindRemovedAssets(prevSnap, currSnap, savedTarget);
+                                if (removed.Count == 0) return;
+                                AttachmentLifecycle.RecycleAssets(removed, savedTarget, out var recycled, out _);
+                                if (recycled.Count > 0)
+                                {
+                                    Dispatcher.BeginInvoke(new Action(() =>
+                                    {
+                                        ShowToast("已回收未引用附件",
+                                            string.Format("已将 {0} 张已移除链接的图片移入回收站", recycled.Count), null);
+                                    }));
+                                }
+                            }
+                            catch (Exception ex) { Log.Error("回收未引用附件失败：" + savedTarget, ex); }
+                        });
+                    }
                     _currentText = text;
                     _editDirty = false;
 

@@ -106,6 +106,9 @@ namespace MdViewer
         private bool _restorePending { get { return _session.RestorePending; } set { _session.RestorePending = value; } }
         private double _restoreY { get { return _session.RestoreY; } set { _session.RestoreY = value; } }
         private double _restoreRatio { get { return _session.RestoreRatio; } set { _session.RestoreRatio = value; } }
+        private int _restoreSourceLine { get { return _session.RestoreSourceLine; } set { _session.RestoreSourceLine = value; } }
+        private double _restoreSourceLineOffset { get { return _session.RestoreSourceLineOffset; } set { _session.RestoreSourceLineOffset = value; } }
+        private bool _reloadPreserveScroll;
         private bool _closingAfterSave;
 
         /// <summary>页面回报的「最后一次滚动比例」，关窗/切文档时同步落盘用。</summary>
@@ -835,6 +838,17 @@ namespace MdViewer
                             PostToPage("typewriterMode", "1");
                         if (App.Settings != null && !App.Settings.EditCtrlKInsertsLink)
                             PostToPage("editCtrlKLink", "0");
+                        if (App.Settings != null)
+                            PostToPage("editInlinePreview", App.Settings.EditInlinePreview ? "1" : "0");
+                        if (_pendingGotoLine > 0)
+                        {
+                            int targetLine = _pendingGotoLine;
+                            _pendingGotoLine = 0;
+                            int totalLines = string.IsNullOrEmpty(_currentText)
+                                ? targetLine
+                                : _currentText.Replace("\r\n", "\n").Split('\n').Length;
+                            PostObjectToPage("gotoLine", new { totalLines = Math.Max(totalLines, targetLine), line = targetLine });
+                        }
                         if (_autoScrollSpeed > 0)
                             PostToPage("autoScroll", _autoScrollSpeed.ToString(CultureInfo.InvariantCulture));
                         PostSidebarStateToPage();
@@ -935,6 +949,29 @@ namespace MdViewer
                             ? back.GetString()
                             : null;
                         OpenBacklink(backlink);
+                    }
+                    else if (kind == "jumpToSourceLine")
+                    {
+                        int line = 1;
+                        if (json.RootElement.TryGetProperty("payload", out var jp)
+                            && jp.ValueKind == JsonValueKind.Object
+                            && jp.TryGetProperty("line", out var lp)
+                            && lp.TryGetInt32(out int parsedLine))
+                        {
+                            line = parsedLine;
+                        }
+                        _ = JumpToSourceLineFromDiagramAsync(line);
+                    }
+                    else if (kind == "exportDiagramPdf")
+                    {
+                        if (json.RootElement.TryGetProperty("payload", out var pdfP)
+                            && pdfP.ValueKind == JsonValueKind.Object)
+                        {
+                            string svgXml = pdfP.TryGetProperty("svgXml", out var sx) ? sx.GetString() : null;
+                            double wPx = pdfP.TryGetProperty("width", out var wp) && wp.TryGetDouble(out double wv) ? wv : 800;
+                            double hPx = pdfP.TryGetProperty("height", out var hp) && hp.TryGetDouble(out double hv) ? hv : 600;
+                            _ = ExportDiagramPdfAsync(svgXml, wPx, hPx);
+                        }
                     }
                     else if (kind == "filterTag")
                     {
@@ -1660,6 +1697,8 @@ namespace MdViewer
                 if (canHotSwap)
                 {
                     if (FindBar != null && FindBar.Visibility != Visibility.Visible) CancelFind();
+                    bool preserve = _reloadPreserveScroll;
+                    if (preserve) _restorePending = false;
                     PostSwapDocToPage(new SwapDocPayload
                     {
                         docId = _currentDocId,
@@ -1668,7 +1707,12 @@ namespace MdViewer
                         wide = App.Settings.WideMode,
                         needMath = App.VendorReady && _doc.HasMath,
                         needMermaid = App.VendorReady && _doc.HasMermaid,
-                        needHighlight = App.VendorReady && _doc.HasHighlightedCodeBlock
+                        needHighlight = App.VendorReady && _doc.HasHighlightedCodeBlock,
+                        preserveScroll = preserve,
+                        scrollY = preserve ? (int)Math.Round(_restoreY) : 0,
+                        scrollRatio = preserve ? _restoreRatio : 0,
+                        scrollSourceLine = preserve ? _restoreSourceLine : -1,
+                        scrollSourceLineOffset = preserve ? _restoreSourceLineOffset : 0
                     });
                 }
                 else
@@ -2015,7 +2059,9 @@ namespace MdViewer
                 var payload = new ScrollPayload
                 {
                     y = (int)Math.Round(_restoreY),
-                    ratio = _restoreRatio
+                    ratio = _restoreRatio,
+                    sourceLine = _restoreSourceLine,
+                    sourceLineOffset = _restoreSourceLineOffset
                 };
                 // payload 必须是对象：app.js 的 restore 分支直接读 data.y / data.ratio，
                 // 走 PostToPage 那种「字符串 payload」会拿到 undefined，结果滚回顶部。
@@ -2060,6 +2106,14 @@ namespace MdViewer
                     JsonElement element;
                     if (document.RootElement.TryGetProperty("y", out element)) _restoreY = element.GetDouble();
                     if (document.RootElement.TryGetProperty("ratio", out element)) _restoreRatio = element.GetDouble();
+                    if (document.RootElement.TryGetProperty("sourceLine", out element) && element.TryGetInt32(out int sl))
+                        _restoreSourceLine = sl;
+                    else
+                        _restoreSourceLine = -1;
+                    if (document.RootElement.TryGetProperty("sourceLineOffset", out element) && element.TryGetDouble(out double slo))
+                        _restoreSourceLineOffset = slo;
+                    else
+                        _restoreSourceLineOffset = 0;
                     if (markForRestore) _restorePending = true;
                 }
             }
@@ -2104,6 +2158,8 @@ namespace MdViewer
             HistoryStore.TouchScroll(App.Settings.History, path);
             _restoreY = 0;
             _restoreRatio = ratio;
+            _restoreSourceLine = -1;
+            _restoreSourceLineOffset = 0;
             return true;
         }
 

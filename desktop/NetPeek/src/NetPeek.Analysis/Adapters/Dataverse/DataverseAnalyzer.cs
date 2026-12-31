@@ -6,6 +6,7 @@ using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Text;
 using System.Xml.Linq;
+using NetPeek.Analysis.IL;
 using NetPeek.Analysis.Metadata;
 using NetPeek.Core.Abstractions;
 using NetPeek.Core.Models;
@@ -443,7 +444,7 @@ public sealed class DataverseAnalyzer : IDataverseAnalyzer, IPlatformAdapter
 
         string messageName;
         var confidence = AnalysisConfidence.Exact;
-        string? diag = null;
+        var diagnostics = new List<string>();
 
         if (!string.IsNullOrEmpty(rawMsgName))
         {
@@ -457,17 +458,27 @@ public sealed class DataverseAnalyzer : IDataverseAnalyzer, IPlatformAdapter
         {
             messageName = $"Unknown ({rawMsgId})";
             confidence = AnalysisConfidence.Unknown;
-            diag = "Unrecognized SdkMessageId GUID; message name cannot be resolved statically.";
+            diagnostics.Add("Unrecognized SdkMessageId GUID; message name cannot be resolved statically.");
         }
         else
         {
             messageName = "Unknown";
             confidence = AnalysisConfidence.Unknown;
-            diag = "Both SdkMessageName and SdkMessageId are missing.";
+            diagnostics.Add("Both SdkMessageName and SdkMessageId are missing.");
         }
 
-        var primaryEntity = el.Element("PrimaryEntity")?.Value?.Trim();
-        if (string.IsNullOrEmpty(primaryEntity)) primaryEntity = string.IsNullOrEmpty(rawMsgName) ? "Unknown" : "none (CustomAPI)";
+        var primaryEntityRaw = el.Element("PrimaryEntity")?.Value?.Trim();
+        string primaryEntity;
+        if (string.IsNullOrEmpty(primaryEntityRaw))
+        {
+            primaryEntity = "Unknown";
+            confidence = AnalysisConfidence.Unknown;
+            diagnostics.Add("PrimaryEntity is missing from step definition.");
+        }
+        else
+        {
+            primaryEntity = primaryEntityRaw;
+        }
 
         var secondaryEntity = el.Element("SecondaryEntity")?.Value?.Trim() ?? "";
 
@@ -498,12 +509,29 @@ public sealed class DataverseAnalyzer : IDataverseAnalyzer, IPlatformAdapter
                        .OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
 
         var stateRaw = el.Element("StateCode")?.Value?.Trim();
-        string enabledState = stateRaw switch
+        string enabledState;
+        switch (stateRaw)
         {
-            "0" => "Enabled",
-            "1" => "Disabled",
-            _ => "Enabled (default)"
-        };
+            case "0":
+                enabledState = "Enabled";
+                break;
+            case "1":
+                enabledState = "Disabled";
+                break;
+            case null:
+            case "":
+                enabledState = "Unknown";
+                confidence = AnalysisConfidence.Unknown;
+                diagnostics.Add("StateCode is missing from step definition.");
+                break;
+            default:
+                enabledState = $"Unknown ({stateRaw})";
+                confidence = AnalysisConfidence.Unknown;
+                diagnostics.Add($"StateCode '{stateRaw}' is unrecognized.");
+                break;
+        }
+
+        string? diag = diagnostics.Count > 0 ? string.Join("; ", diagnostics) : null;
 
         // SECURITY: Only store SHA-256 fingerprint of configurations, NEVER plaintext!
         var unsecRaw = el.Element("Configuration")?.Value;
@@ -656,6 +684,7 @@ public sealed class DataverseAnalyzer : IDataverseAnalyzer, IPlatformAdapter
 
                 string? lastString = null;
                 string? prevString = null;
+                int messageNameContextWindow = 0;
                 int pos = 0;
                 while (pos < il.Length)
                 {
@@ -665,8 +694,10 @@ public sealed class DataverseAnalyzer : IDataverseAnalyzer, IPlatformAdapter
                         if (pos >= il.Length) break;
                         op = (ushort)(0xFE00 | il[pos++]);
                     }
-                    int sz = GetOpSize(op, il, pos);
+                    int sz = Ecma335OpCodeTable.GetOperandSize(op, il, pos);
                     if (sz < 0 || pos + sz > il.Length) break;
+
+                    bool refreshedMessageWindow = false;
 
                     if (op == 0x72 && sz == 4) // ldstr
                     {
@@ -698,8 +729,29 @@ public sealed class DataverseAnalyzer : IDataverseAnalyzer, IPlatformAdapter
                             foreach (var cm in KnownContextMembers)
                             {
                                 if (target.Contains("::" + cm, StringComparison.Ordinal))
+                                {
                                     Add("ExecutionContextCall", cm.Replace("get_", ""), mName);
+                                    if (cm == "get_MessageName")
+                                    {
+                                        messageNameContextWindow = 6;
+                                        refreshedMessageWindow = true;
+                                    }
+                                }
                             }
+                        }
+                        else if (op == 0x73 && lastString is not null &&
+                                 target.StartsWith("Microsoft.Xrm.Sdk.OrganizationRequest::.ctor", StringComparison.Ordinal))
+                        {
+                            if (LooksLikeMessageName(lastString))
+                                Add("MessageName", lastString, mName);
+                        }
+                        else if (messageNameContextWindow > 0 && lastString is not null &&
+                                 (target.StartsWith("System.String::Equals", StringComparison.Ordinal) ||
+                                  target.StartsWith("System.String::op_Equality", StringComparison.Ordinal) ||
+                                  target.StartsWith("System.String::op_Inequality", StringComparison.Ordinal)))
+                        {
+                            if (LooksLikeMessageName(lastString))
+                                Add("MessageName", lastString, mName);
                         }
                         else if (lastString is not null || prevString is not null)
                         {
@@ -732,11 +784,14 @@ public sealed class DataverseAnalyzer : IDataverseAnalyzer, IPlatformAdapter
                         prevString = null;
                         lastString = null;
                     }
-                    else if (op is not (0x00 or 0x16 or 0x17 or 0x18))
+                    else if (op is not (0x00 or >= 0x15 and <= 0x1F))
                     {
                         prevString = null;
                         lastString = null;
                     }
+
+                    if (!refreshedMessageWindow && messageNameContextWindow > 0)
+                        messageNameContextWindow--;
 
                     pos += sz;
                 }
@@ -755,6 +810,17 @@ public sealed class DataverseAnalyzer : IDataverseAnalyzer, IPlatformAdapter
                 return false;
         }
         return char.IsAsciiLetterLower(s[0]);
+    }
+
+    private static bool LooksLikeMessageName(string s)
+    {
+        if (s.Length is < 2 or > 80) return false;
+        foreach (var ch in s)
+        {
+            if (char.IsWhiteSpace(ch) || char.IsControl(ch))
+                return false;
+        }
+        return true;
     }
 
     private static string? ReadZipTextEntry(ZipArchive zip, string entryName, int maxBytes)
@@ -798,19 +864,4 @@ public sealed class DataverseAnalyzer : IDataverseAnalyzer, IPlatformAdapter
 
     private static string HashText(string value)
         => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
-
-    private static int GetOpSize(ushort op, byte[] il, int pos) => op switch
-    {
-        0x0E or 0x0F or 0x10 or 0x11 or 0x12 or 0x13 or 0x1F or >= 0x2B and <= 0x37 or 0xDE or 0xFE12 => 1,
-        0xFE09 or 0xFE0A or 0xFE0B or 0xFE0C or 0xFE0D or 0xFE0E => 2,
-        0x20 or 0x22 or 0x27 or 0x28 or 0x29 or >= 0x38 and <= 0x44 or 0x6F or 0x70 or 0x71 or 0x72 or 0x73
-            or 0x74 or 0x75 or 0x79 or 0x7B or 0x7C or 0x7D or 0x7E or 0x7F or 0x80 or 0x81 or 0x8C or 0x8D
-            or 0x8F or 0xA3 or 0xA4 or 0xA5 or 0xC2 or 0xC6 or 0xD0 or 0xDD
-            or 0xFE06 or 0xFE07 or 0xFE15 or 0xFE16 or 0xFE1C => 4,
-        0x21 or 0x23 => 8,
-        0x45 => pos + 4 <= il.Length
-            ? 4 + (int)Math.Min(BinaryPrimitives.ReadUInt32LittleEndian(il.AsSpan(pos, 4)), 1_000_000u) * 4
-            : -1,
-        _ => 0
-    };
 }

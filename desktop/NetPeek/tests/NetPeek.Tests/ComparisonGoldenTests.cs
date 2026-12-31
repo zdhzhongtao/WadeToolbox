@@ -267,4 +267,53 @@ public sealed class ComparisonGoldenTests
         Assert.Equal(0, res.RemovedLines);
         Assert.Equal(res.LeftLines.Count, res.RightLines.Count);
     }
+
+    [Fact]
+    public async Task PairFiles_TwoStageIdentityMatching_MarksHeuristicAndPrioritizesVersion()
+    {
+        using var ws = new TempWorkspace();
+        var dirA = ws.PathOf("RenameA");
+        var dirB = ws.PathOf("RenameB");
+        Directory.CreateDirectory(dirA);
+        Directory.CreateDirectory(dirB);
+
+        var v1Src = """
+            [assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+            namespace R { public sealed class Worker { public int Calc(int x) => x + 1; } }
+            """;
+        var v2Src = """
+            [assembly: System.Reflection.AssemblyVersion("2.0.0.0")]
+            namespace R { public sealed class Worker { public int Calc(int x) => x + 2; } }
+            """;
+
+        var builtA = await TestAssemblyCompiler.CompileLibraryAsync(Path.Combine(dirA, "SharedIdentity.dll"), v1Src);
+        var builtB = await TestAssemblyCompiler.CompileLibraryAsync(Path.Combine(dirB, "SharedIdentity.dll"), v2Src);
+        File.Move(builtA, Path.Combine(dirA, "OldName.dll"));
+        File.Move(builtB, Path.Combine(dirB, "NewName.dll"));
+
+        var report = await CreateEngine().CompareAsync(
+            ComparisonSource.FromPath(dirA), ComparisonSource.FromPath(dirB), new ComparisonOptions { UseCache = false });
+
+        Assert.Equal(1, report.Summary.TotalAssembliesPaired);
+        var asm = Assert.Single(report.Assemblies);
+        Assert.Equal(AnalysisConfidence.Heuristic, asm.Confidence);
+        Assert.All(asm.Differences.Where(d => d.DifferenceType != DifferenceType.Unknown),
+            d => Assert.Equal(AnalysisConfidence.Heuristic, d.Confidence));
+    }
+
+    [Fact]
+    public async Task CompareAssembly_MultiVersionAndResourceChanges_DoNotThrow()
+    {
+        using var ws = new TempWorkspace();
+        var r1 = ws.PathOf("r1.txt");
+        await File.WriteAllTextAsync(r1, "A");
+        var a = await TestAssemblyCompiler.CompileLibraryAsync(ws.PathOf("a", "Dup.dll"), BaseSource, r1, "Res.One");
+        var b = await TestAssemblyCompiler.CompileLibraryAsync(ws.PathOf("b", "Dup.dll"), BaseSource, r1, "Res.Two");
+
+        var report = await CreateEngine().CompareAsync(
+            ComparisonSource.FromPath(a), ComparisonSource.FromPath(b), new ComparisonOptions { UseCache = false });
+        Assert.Equal(1, report.ExitCode);
+        Assert.Contains(report.Assemblies.SelectMany(x => x.Differences), d => d.ChangeCategory == ChangeCategory.Resource && d.DifferenceType == DifferenceType.Removed);
+        Assert.Contains(report.Assemblies.SelectMany(x => x.Differences), d => d.ChangeCategory == ChangeCategory.Resource && d.DifferenceType == DifferenceType.Added);
+    }
 }

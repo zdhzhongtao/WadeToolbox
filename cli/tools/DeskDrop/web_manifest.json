@@ -1,0 +1,146 @@
+{
+  "schema_version": 1,
+  "id": "deskdrop",
+  "name": "局域网扫码快传",
+  "package": "deskdrop",
+  "src_dir": "src",
+  "entry": "deskdrop.cmd",
+  "description": "零依赖局域网扫码双向无损快传（支持 Android APK 直装热更、流式大文件/目录 ZIP 与会话内存剪贴板）",
+  "icon": "smartphone",
+  "color": "#0ea5e9",
+  "order": 40,
+  "watch_paths": [
+    "%APPDATA%/DeskDrop/config.toml",
+    "%LOCALAPPDATA%/DeskDrop/session.lock"
+  ],
+  "log_files": [
+    {
+      "id": "session-log",
+      "label": "会话审计日志",
+      "path": "%LOCALAPPDATA%/DeskDrop/logs/session.log",
+      "format": "text"
+    }
+  ],
+  "groups": [
+    { "id": "session", "label": "扫码快传", "commands": ["session-view", "status", "interfaces"] },
+    { "id": "control", "label": "会话控制", "commands": ["send", "recv", "clip", "stop", "init"] }
+  ],
+  "config_view": [
+    {
+      "label": "当前快传会话状态",
+      "command": "status",
+      "path": "%APPDATA%/DeskDrop/config.toml",
+      "action_command": "init",
+      "action_label": "初始化配置目录"
+    }
+  ],
+  "commands": [
+    {
+      "id": "session-view",
+      "argv": ["status"],
+      "label": "快传工作台",
+      "description": "展示大号矢量 SVG 二维码、PIN 码、共享/接收文件列表、内存剪贴板与实时审计记录",
+      "mode": "read",
+      "output": "json",
+      "auto_run": true,
+      "hide_form": true,
+      "view": "session",
+      "view_path": "webui/views/session.js"
+    },
+    {
+      "id": "status",
+      "argv": ["status"],
+      "label": "会话状态",
+      "description": "查看当前会话、可用物理网卡与近期审计日志",
+      "mode": "read",
+      "output": "json",
+      "params": []
+    },
+    {
+      "id": "send",
+      "argv": ["send"],
+      "label": "分享并启动快传",
+      "description": "后台启动局域网快传服务并分享指定文件或目录（支持 APK 热更监听）",
+      "mode": "write",
+      "confirm": false,
+      "previewable": false,
+      "output": "json",
+      "inject_args": ["--background"],
+      "params": [
+        { "name": "paths", "label": "要分享的文件或目录路径", "kind": "positional", "position": 0, "type": "string", "required": true },
+        { "name": "bind", "label": "监听网卡 IP（可选）", "kind": "option", "flag": "--bind", "type": "string" },
+        { "name": "port", "label": "监听端口（默认 8790 起顺延）", "kind": "option", "flag": "--port", "type": "int" },
+        { "name": "pin_len", "label": "PIN 位数", "kind": "option", "flag": "--pin-len", "type": "enum", "enum": ["4", "6"], "default": "4" },
+        { "name": "idle_timeout", "label": "空闲超时（分钟，0 为不超时）", "kind": "option", "flag": "--idle-timeout", "type": "int", "default": 30 },
+        { "name": "watch", "label": "监听重建热更（--watch）", "kind": "flag", "flag": "--watch", "type": "bool" },
+        { "name": "once", "label": "完成一次下载后自动退出（--once）", "kind": "flag", "flag": "--once", "type": "bool" },
+        { "name": "send_only", "label": "仅发送禁止上传（--send-only）", "kind": "flag", "flag": "--send-only", "type": "bool" }
+      ]
+    },
+    {
+      "id": "recv",
+      "argv": ["recv"],
+      "label": "启动仅接收模式",
+      "description": "后台启动仅接收会话（不暴露任何本机文件）",
+      "mode": "write",
+      "confirm": false,
+      "previewable": false,
+      "output": "json",
+      "inject_args": ["--background"],
+      "params": [
+        { "name": "bind", "label": "监听网卡 IP（可选）", "kind": "option", "flag": "--bind", "type": "string" },
+        { "name": "port", "label": "监听端口（默认 8790 起顺延）", "kind": "option", "flag": "--port", "type": "int" },
+        { "name": "pin_len", "label": "PIN 位数", "kind": "option", "flag": "--pin-len", "type": "enum", "enum": ["4", "6"], "default": "4" },
+        { "name": "idle_timeout", "label": "空闲超时（分钟，0 为不超时）", "kind": "option", "flag": "--idle-timeout", "type": "int", "default": 30 },
+        { "name": "once", "label": "完成一次上传后自动退出（--once）", "kind": "flag", "flag": "--once", "type": "bool" }
+      ]
+    },
+    {
+      "id": "clip",
+      "argv": ["clip"],
+      "label": "发送/清空剪贴板",
+      "description": "向当前运行中的快传会话发送文字或清空内存剪贴板（审计自动脱敏）",
+      "mode": "write",
+      "confirm": false,
+      "previewable": false,
+      "output": "json",
+      "params": [
+        { "name": "text", "label": "要发送到手机的文本", "kind": "option", "flag": "--text", "type": "string", "sensitive": true },
+        { "name": "clear", "label": "清空内存剪贴板", "kind": "flag", "flag": "--clear", "type": "bool" }
+      ]
+    },
+    {
+      "id": "stop",
+      "argv": ["stop"],
+      "label": "停止当前会话",
+      "description": "优雅停止后台 DeskDrop 会话并销毁内存剪贴板与凭证",
+      "mode": "write",
+      "confirm": false,
+      "previewable": false,
+      "output": "json",
+      "params": []
+    },
+    {
+      "id": "interfaces",
+      "argv": ["interfaces"],
+      "label": "探测局域网网卡",
+      "description": "列出推荐物理局域网 IPv4 及已过滤的虚拟网卡",
+      "mode": "read",
+      "output": "json",
+      "params": []
+    },
+    {
+      "id": "init",
+      "argv": ["init"],
+      "label": "初始化配置目录",
+      "description": "生成默认 %APPDATA%\\DeskDrop\\config.toml 与日志目录",
+      "mode": "write",
+      "confirm": true,
+      "previewable": false,
+      "output": "json",
+      "params": [
+        { "name": "force", "label": "覆盖已有配置", "kind": "flag", "flag": "--force", "type": "bool", "risk": "danger" }
+      ]
+    }
+  ]
+}

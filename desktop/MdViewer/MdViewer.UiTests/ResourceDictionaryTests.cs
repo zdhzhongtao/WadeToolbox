@@ -71,6 +71,13 @@ namespace MdViewer.UiTests
                     ensure("EnsureFolderPanel");
                     ensure("EnsureNotesPanel");
                     ensure("EnsureFallbackPanel");
+                    ensure("EnsurePalettePopup");
+
+                    // 冷启动骨架屏必须横向自适应铺满，不设 MaxWidth 限制
+                    var skeleton = window.FindName("LoadingSkeleton") as System.Windows.Controls.Grid;
+                    bool skeletonFullWidth = skeleton != null
+                        && double.IsPositiveInfinity(skeleton.MaxWidth)
+                        && skeleton.HorizontalAlignment == System.Windows.HorizontalAlignment.Stretch;
 
                     // 多行输入框（批注弹窗、纯文本降级页）的内容区必须撑满整个框，不能沿用单行输入框的垂直居中
                     var multiBox = field("PlainText") as System.Windows.Controls.TextBox;
@@ -123,6 +130,13 @@ namespace MdViewer.UiTests
                         && field("FolderModeTasks") != null
                         && field("FolderTagsView") != null
                         && field("FolderTasksView") != null
+                        && skeletonFullWidth
+                        && field("PaletteScopeAll") != null
+                        && field("PaletteScopeNotebook") != null
+                        && field("PaletteContentToggle") != null
+                        && field("PaletteCaseToggle") != null
+                        && field("PaletteRegexToggle") != null
+                        && field("PaletteFuzzyToggle") != null
                         && window.FindName("WindowOuterBorder") != null
                         && field("InsertTocMenuItem") != null
                         && field("FocusReadingMenuItem") != null
@@ -155,17 +169,20 @@ namespace MdViewer.UiTests
                         && settingsWin.FindName("ShowBreadcrumbBox") != null
                         && settingsWin.FindName("QuietStatusBarBox") != null
                         && settingsWin.FindName("SmartHtmlPasteBox") != null
+                        && settingsWin.FindName("RecycleUnusedAssetsBox") != null
+                        && settingsWin.FindName("EditInlinePreviewBox") != null
                         && settingsWin.FindName("MarkItDownPathBox") != null
                         && settingsWin.FindName("ClearSnapshotsButton") != null
                         && settingsWin.FindName("NavShortcuts") != null
                         && settingsWin.FindName("PageShortcuts") != null;
                     settingsWin.Close();
 
-                    // 本地时光机列表弹窗 / 导出长图版式弹窗：构造阶段就要能解析主题资源且不抛异常
+                    // 本地时光机列表弹窗 / 导出长图版式弹窗 / 工作区变更与快照弹窗：构造阶段就要能解析主题资源且不抛异常
                     var historyDlg = new MdViewer.HistoryDialog(null, "a.md",
                         new System.Collections.Generic.List<MdViewer.Core.SnapshotEntry>());
                     var pngDlg = new MdViewer.PngExportDialog(null);
-                    loaded = loaded && historyDlg != null && pngDlg != null;
+                    var changesDlg = new MdViewer.ChangesDialog(null, dataDir, null);
+                    loaded = loaded && historyDlg != null && pngDlg != null && changesDlg != null;
 
                     MethodInfo showFind = typeof(MdViewer.MainWindow).GetMethod(
                         "ShowFindBar", BindingFlags.NonPublic | BindingFlags.Instance);

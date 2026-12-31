@@ -93,6 +93,128 @@ namespace MdViewer.Core
             return Compute(oldText, newText, contextLines).Hunks;
         }
 
+        /// <summary>
+        /// 将旧文档的 0-based 源码行号映射到新文档对应的 0-based 行号（外部修改保活滚动位置用）。
+        /// 越界时安全钳制到 [0, maxLine]。
+        /// </summary>
+        public static int MapLine(string oldText, string newText, int oldZeroBasedLine)
+        {
+            if (oldZeroBasedLine <= 0) return 0;
+            string[] oldLines = SplitLines(oldText);
+            string[] newLines = SplitLines(newText);
+            if (newLines.Length == 0) return 0;
+            if (oldLines.Length == 0) return 0;
+
+            int target = Math.Min(oldZeroBasedLine, oldLines.Length - 1);
+            List<EditOp> ops = oldLines.Length + newLines.Length > MaxExactLines
+                ? ComputeFallbackChunkDiff(oldLines, newLines)
+                : ComputeMyersWithTrim(oldLines, newLines);
+
+            int lastNewLine = 0;
+            int pendingOldDeleted = 0;
+            bool inDeletedTarget = false;
+            int deleteStartNew = 0;
+
+            for (int i = 0; i < ops.Count; i++)
+            {
+                var op = ops[i];
+                if (op.NewIndex >= 0)
+                {
+                    if (inDeletedTarget)
+                        return Math.Max(0, Math.Min(newLines.Length - 1, op.NewIndex));
+                    lastNewLine = op.NewIndex;
+                }
+
+                if (op.OldIndex == target)
+                {
+                    if (op.Kind == ' ' && op.NewIndex >= 0)
+                        return op.NewIndex;
+
+                    // 目标行本身被删除：映射到替换块同偏移处或删除点后的第一行
+                    inDeletedTarget = true;
+                    deleteStartNew = lastNewLine;
+                    pendingOldDeleted = 0;
+                }
+                else if (inDeletedTarget && op.Kind == '-')
+                {
+                    pendingOldDeleted++;
+                }
+            }
+
+            return Math.Max(0, Math.Min(newLines.Length - 1, inDeletedTarget ? deleteStartNew : lastNewLine));
+        }
+
+        /// <summary>
+        /// 将 <paramref name="currentText"/> 中第 <paramref name="hunkIndex"/> 个变更块（contextLines = 0）
+        /// 恢复为 <paramref name="snapshotText"/> 里的对应内容，其余改动保持不变，并保留换行风格。
+        /// </summary>
+        public static string RevertHunk(string snapshotText, string currentText, int hunkIndex)
+        {
+            if (hunkIndex < 0) return currentText ?? string.Empty;
+            return RevertHunks(snapshotText, currentText, new[] { hunkIndex });
+        }
+
+        /// <summary>
+        /// 将 <paramref name="currentText"/> 中指定的若干变更块（contextLines = 0 下标）
+        /// 批量恢复为 <paramref name="snapshotText"/> 里的对应内容。
+        /// </summary>
+        public static string RevertHunks(string snapshotText, string currentText, IEnumerable<int> hunkIndices)
+        {
+            string snap = snapshotText ?? string.Empty;
+            string cur = currentText ?? string.Empty;
+            if (hunkIndices == null) return cur;
+
+            var selected = new HashSet<int>();
+            foreach (int idx in hunkIndices)
+                if (idx >= 0) selected.Add(idx);
+            if (selected.Count == 0) return cur;
+
+            string[] oldLines = SplitLines(snap);
+            string[] newLines = SplitLines(cur);
+            if (string.Equals(snap, cur, StringComparison.Ordinal)) return cur;
+
+            List<EditOp> ops = oldLines.Length + newLines.Length > MaxExactLines
+                ? ComputeFallbackChunkDiff(oldLines, newLines)
+                : ComputeMyersWithTrim(oldLines, newLines);
+
+            var result = new List<string>(Math.Max(oldLines.Length, newLines.Length));
+            int hunkIdx = -1;
+            int i = 0;
+            while (i < ops.Count)
+            {
+                if (ops[i].Kind == ' ')
+                {
+                    result.Add(ops[i].Text);
+                    i++;
+                    continue;
+                }
+
+                hunkIdx++;
+                int start = i;
+                while (i < ops.Count && ops[i].Kind != ' ') i++;
+
+                bool revert = selected.Contains(hunkIdx);
+                for (int k = start; k < i; k++)
+                {
+                    if (revert)
+                    {
+                        if (ops[k].Kind == '-') result.Add(ops[k].Text);
+                    }
+                    else
+                    {
+                        if (ops[k].Kind == '+') result.Add(ops[k].Text);
+                    }
+                }
+            }
+
+            string eol = cur.Contains("\r\n") ? "\r\n" : "\n";
+            // 如果原 currentText 全文为空而 snapshot 不为空且被还原，沿用 snapshot 的换行风格
+            if (cur.Length == 0 && snap.Contains("\r\n")) eol = "\r\n";
+
+            if (result.Count == 0) return string.Empty;
+            return string.Join(eol, result);
+        }
+
         private static string[] SplitLines(string text)
         {
             if (string.IsNullOrEmpty(text)) return Array.Empty<string>();

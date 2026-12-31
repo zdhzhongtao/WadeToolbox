@@ -26,6 +26,9 @@ public sealed partial class CodeTabViewModel : ObservableObject
 
     [ObservableProperty] private CodeViewMode _viewMode = CodeViewMode.CSharp;
     [ObservableProperty] private string _cSharpCode = "";
+    [ObservableProperty] private IReadOnlyList<SymbolReferenceSpan> _cSharpSymbolSpans = Array.Empty<SymbolReferenceSpan>();
+    [ObservableProperty] private int _highlightLineNumber;
+    [ObservableProperty] private int _highlightRequestVersion;
     [ObservableProperty] private string _ilCode = "";
     [ObservableProperty] private bool _isLoading;
     [ObservableProperty] private string _statusNote = "";

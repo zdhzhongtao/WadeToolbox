@@ -1,7 +1,7 @@
 {
   "name": "wadetoolbox-web",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "description": "WadeToolbox Web 多页应用集合（统一 Vite 7 + React 19 + TypeScript + Tailwind v4 框架，产出多个独立 HTML）",
   "scripts": {

@@ -26,14 +26,6 @@ public static class NormalizedILEncoder
     public const int MaxIlBytes = 16 * 1024 * 1024;
     public const int MaxExceptionRegions = 10_000;
 
-    private enum OperandKind : byte
-    {
-        None,
-        I1, U1, I2, U2, I4, I8, R4, R8,
-        BrS, Br, Switch,
-        Token, String, Sig
-    }
-
     private readonly record struct DecodedInstruction(
         int Offset,
         ushort OpCode,
@@ -87,71 +79,71 @@ public static class NormalizedILEncoder
                     op = (ushort)(0xFE00 | il[pos++]);
                 }
 
-                var kind = GetOperandKind(op);
+                var kind = Ecma335OpCodeTable.GetOperandKind(op);
                 string? operandText = null;
                 int[]? targets = null;
 
                 switch (kind)
                 {
-                    case OperandKind.None:
+                    case IlOperandKind.None:
                         (op, operandText) = CanonicalizeZeroArgMacro(op);
                         break;
-                    case OperandKind.I1:
+                    case IlOperandKind.I1:
                         EnsureRemaining(il, pos, 1, start);
                         operandText = ((sbyte)il[pos]).ToString(CultureInfo.InvariantCulture);
                         pos += 1;
                         op = CanonicalizeShortOperandOp(op);
                         break;
-                    case OperandKind.U1:
+                    case IlOperandKind.U1:
                         EnsureRemaining(il, pos, 1, start);
                         operandText = il[pos].ToString(CultureInfo.InvariantCulture);
                         pos += 1;
                         op = CanonicalizeShortOperandOp(op);
                         break;
-                    case OperandKind.I2:
+                    case IlOperandKind.I2:
                         EnsureRemaining(il, pos, 2, start);
                         operandText = BinaryPrimitives.ReadInt16LittleEndian(il.AsSpan(pos, 2)).ToString(CultureInfo.InvariantCulture);
                         pos += 2;
                         break;
-                    case OperandKind.U2:
+                    case IlOperandKind.U2:
                         EnsureRemaining(il, pos, 2, start);
                         operandText = BinaryPrimitives.ReadUInt16LittleEndian(il.AsSpan(pos, 2)).ToString(CultureInfo.InvariantCulture);
                         pos += 2;
                         break;
-                    case OperandKind.I4:
+                    case IlOperandKind.I4:
                         EnsureRemaining(il, pos, 4, start);
                         operandText = BinaryPrimitives.ReadInt32LittleEndian(il.AsSpan(pos, 4)).ToString(CultureInfo.InvariantCulture);
                         pos += 4;
                         break;
-                    case OperandKind.I8:
+                    case IlOperandKind.I8:
                         EnsureRemaining(il, pos, 8, start);
                         operandText = BinaryPrimitives.ReadInt64LittleEndian(il.AsSpan(pos, 8)).ToString(CultureInfo.InvariantCulture);
                         pos += 8;
                         break;
-                    case OperandKind.R4:
+                    case IlOperandKind.R4:
                         EnsureRemaining(il, pos, 4, start);
                         operandText = $"r4:0x{BinaryPrimitives.ReadUInt32LittleEndian(il.AsSpan(pos, 4)):X8}";
                         pos += 4;
                         break;
-                    case OperandKind.R8:
+                    case IlOperandKind.R8:
                         EnsureRemaining(il, pos, 8, start);
                         operandText = $"r8:0x{BinaryPrimitives.ReadUInt64LittleEndian(il.AsSpan(pos, 8)):X16}";
                         pos += 8;
                         break;
-                    case OperandKind.BrS:
+                    case IlOperandKind.BrS:
                         EnsureRemaining(il, pos, 1, start);
                         int deltaS = (sbyte)il[pos];
                         pos += 1;
                         targets = [pos + deltaS];
                         op = CanonicalizeShortBranch(op);
                         break;
-                    case OperandKind.Br:
+                    case IlOperandKind.Br:
                         EnsureRemaining(il, pos, 4, start);
                         int deltaL = BinaryPrimitives.ReadInt32LittleEndian(il.AsSpan(pos, 4));
                         pos += 4;
                         targets = [pos + deltaL];
                         break;
-                    case OperandKind.Switch:
+                    case IlOperandKind.Switch:
                         EnsureRemaining(il, pos, 4, start);
                         uint count = BinaryPrimitives.ReadUInt32LittleEndian(il.AsSpan(pos, 4));
                         pos += 4;
@@ -166,7 +158,7 @@ public static class NormalizedILEncoder
                             targets[i] = baseOffset + d;
                         }
                         break;
-                    case OperandKind.String:
+                    case IlOperandKind.String:
                         EnsureRemaining(il, pos, 4, start);
                         int strToken = BinaryPrimitives.ReadInt32LittleEndian(il.AsSpan(pos, 4));
                         pos += 4;
@@ -174,8 +166,8 @@ public static class NormalizedILEncoder
                         var literal = mr.GetUserString(usHandle);
                         operandText = $"str({literal.Length}):{literal}";
                         break;
-                    case OperandKind.Token:
-                    case OperandKind.Sig:
+                    case IlOperandKind.Token:
+                    case IlOperandKind.Sig:
                         EnsureRemaining(il, pos, 4, start);
                         int token = BinaryPrimitives.ReadInt32LittleEndian(il.AsSpan(pos, 4));
                         pos += 4;
@@ -331,27 +323,5 @@ public static class NormalizedILEncoder
         0x37 => 0x44,
         0xDE => 0xDD,
         _ => op
-    };
-
-    private static OperandKind GetOperandKind(ushort op) => op switch
-    {
-        0x0E or 0x0F or 0x10 or 0x11 or 0x12 or 0x13 => OperandKind.U1,
-        0x1F => OperandKind.I1,
-        0x20 => OperandKind.I4,
-        0x21 => OperandKind.I8,
-        0x22 => OperandKind.R4,
-        0x23 => OperandKind.R8,
-        0x27 or 0x28 or 0x6F or 0x70 or 0x71 or 0x73 or 0x74 or 0x75 or 0x79
-            or 0x7B or 0x7C or 0x7D or 0x7E or 0x7F or 0x80 or 0x81 or 0x8C
-            or 0x8D or 0x8F or 0xA3 or 0xA4 or 0xA5 or 0xC2 or 0xC6 or 0xD0 => OperandKind.Token,
-        0x29 => OperandKind.Sig,
-        >= 0x2B and <= 0x37 or 0xDE => OperandKind.BrS,
-        >= 0x38 and <= 0x44 or 0xDD => OperandKind.Br,
-        0x45 => OperandKind.Switch,
-        0x72 => OperandKind.String,
-        0xFE06 or 0xFE07 or 0xFE15 or 0xFE16 or 0xFE1C => OperandKind.Token,
-        0xFE09 or 0xFE0A or 0xFE0B or 0xFE0C or 0xFE0D or 0xFE0E => OperandKind.U2,
-        0xFE12 => OperandKind.U1,
-        _ => OperandKind.None
     };
 }

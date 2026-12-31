@@ -463,7 +463,7 @@
 
 
         <DataTemplate x:Key="PalettePopupTemplate">
-            <Grid Width="540">
+            <Grid Width="620">
                 <Border CornerRadius="11" Background="{DynamicResource ThemeCardBg}" IsHitTestVisible="False">
                     <Border.Effect>
                         <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.16" Color="#000000" />
@@ -472,16 +472,43 @@
                 <Border Background="{DynamicResource ThemeCardBg}" CornerRadius="11"
                         BorderBrush="{DynamicResource ThemeCardBorder}" BorderThickness="1" Padding="12">
                 <DockPanel>
-                    <TextBox x:Name="PaletteInput" DockPanel.Dock="Top" Margin="0,0,0,8"
-                             Style="{StaticResource SearchTextBox}" Tag="输入文件名搜索，输入 &gt; 查命令/主题，输入 @ 跳标题…"
+                    <TextBox x:Name="PaletteInput" DockPanel.Dock="Top" Margin="0,0,0,6"
+                             Style="{StaticResource SearchTextBox}" Tag="输入关键词搜索，> 命令，@ 大纲，# 标签，! 待办，? 全文…"
                              FontSize="13" Height="36"
                              TextChanged="PaletteInput_TextChanged"
                              PreviewKeyDown="PaletteInput_KeyDown" />
 
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <ToggleButton x:Name="PaletteCaseToggle" Content="Aa" Width="28" Height="22" Padding="0"
+                                          FontSize="11" Style="{StaticResource StatusIconToggle}"
+                                          ToolTip="区分大小写" Click="PaletteOption_Changed" />
+                            <ToggleButton x:Name="PaletteRegexToggle" Content=".*" Width="28" Height="22" Padding="0"
+                                          Margin="3,0,0,0" FontSize="11" Style="{StaticResource StatusIconToggle}"
+                                          ToolTip="正则表达式匹配" Click="PaletteOption_Changed" />
+                            <ToggleButton x:Name="PaletteFuzzyToggle" Content="~" Width="26" Height="22" Padding="0"
+                                          Margin="3,0,0,0" FontSize="12" IsChecked="True" Style="{StaticResource StatusIconToggle}"
+                                          ToolTip="模糊子序列匹配" Click="PaletteOption_Changed" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <RadioButton x:Name="PaletteScopeAll" Content="全库" GroupName="paletteScope"
+                                         IsChecked="True" Style="{StaticResource SidebarTabButton}"
+                                         Height="22" Padding="8,0" FontSize="11"
+                                         ToolTip="在全部已添加的书库与最近文档中搜索" Checked="PaletteOption_Changed" />
+                            <RadioButton x:Name="PaletteScopeNotebook" Content="当前笔记本" GroupName="paletteScope"
+                                         Style="{StaticResource SidebarTabButton}"
+                                         Height="22" Padding="8,0" Margin="3,0,0,0" FontSize="11"
+                                         ToolTip="仅在当前文档所属书库目录中搜索" Checked="PaletteOption_Changed" />
+                            <ToggleButton x:Name="PaletteContentToggle" Content="全文" Height="22" Padding="8,0"
+                                          Margin="6,0,0,0" FontSize="11" Style="{StaticResource StatusIconToggle}"
+                                          ToolTip="全文检索模式（等效 ? 前缀）" Click="PaletteOption_Changed" />
+                        </StackPanel>
+                    </DockPanel>
+
                     <Border DockPanel.Dock="Bottom" Margin="0,8,0,0" Padding="0,8,0,0"
                             BorderBrush="{DynamicResource ThemeDivider}" BorderThickness="0,1,0,0">
                         <DockPanel>
-                            <TextBlock x:Name="PaletteHint" Text="文档快切 · 输入 &gt; 切到命令面板，输入 @ 跳转标题"
+                            <TextBlock x:Name="PaletteHint" Text="文档快切 · > 命令 · @ 大纲 · # 标签 · ! 待办 · ? 全文"
                                        Style="{StaticResource MutedText}" FontSize="11" VerticalAlignment="Center" />
                             <TextBlock DockPanel.Dock="Right" Text="↑↓ 选择 · Enter 执行 · Esc 关闭"
                                        Style="{StaticResource MutedText}" FontSize="11"
@@ -758,6 +785,7 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
 
                                 <TextBox x:Name="FolderSearchBox" Grid.Column="0"
@@ -766,15 +794,23 @@
                                          KeyDown="FolderSearch_KeyDown"
                                          ToolTip="搜索书库里所有 .md 文档正文，回车打开首条，Esc 清空" />
 
-                                <Button x:Name="PickFolderButton" Grid.Column="1"
+                                <Button x:Name="FolderChangesButton" Grid.Column="1"
                                         Style="{StaticResource FlatIconButton}" Width="28" Height="28"
                                         Margin="4,0,0,0" VerticalAlignment="Center"
+                                        Click="WorkspaceChanges_Click"
+                                        ToolTip="工作区变更与快照 (Changes)" AutomationProperties.Name="工作区变更与快照">
+                                    <Path Style="{StaticResource StatusIconPath}"
+                                          Data="M3,4 H9 M3,8 H13 M3,12 H7 M10,10.5 L12,12.5 L14.5,9.5" />
+                                </Button>
+                                <Button x:Name="PickFolderButton" Grid.Column="2"
+                                        Style="{StaticResource FlatIconButton}" Width="28" Height="28"
+                                        Margin="1,0,0,0" VerticalAlignment="Center"
                                         Click="PickFolder_Click"
                                         ToolTip="添加书库文件夹（可多选）" AutomationProperties.Name="添加书库文件夹">
                                     <Path Style="{StaticResource StatusIconPath}"
                                           Data="M2,4.4 A1,1 0 0 1 3,3.4 H6.1 L7.5,5 H13 A1,1 0 0 1 14,6 V11.8 A1,1 0 0 1 13,12.8 H3 A1,1 0 0 1 2,11.8 Z" />
                                 </Button>
-                                <Button x:Name="ReloadFolderButton" Grid.Column="2"
+                                <Button x:Name="ReloadFolderButton" Grid.Column="3"
                                         Style="{StaticResource FlatIconButton}" Width="28" Height="28"
                                         Margin="1,0,0,0" VerticalAlignment="Center"
                                         Click="ReloadFolder_Click"
@@ -782,7 +818,7 @@
                                     <Path Style="{StaticResource StatusIconPath}"
                                           Data="M12.8,5.2 A5,5 0 1 0 13.2,9.5 M13.2,2.8 V6.2 H9.8" />
                                 </Button>
-                                <Button x:Name="ClearFoldersButton" Grid.Column="3"
+                                <Button x:Name="ClearFoldersButton" Grid.Column="4"
                                         Style="{StaticResource FlatIconButton}" Width="28" Height="28"
                                         Margin="1,0,0,0" VerticalAlignment="Center"
                                         Click="ClearFolders_Click"
@@ -1332,7 +1368,7 @@
                     <!-- 冷启动骨架屏：WebView2 首帧到达前先给主题色加载占位，随后整块替换为正文页 -->
                     <Border x:Name="LoadingHost" Visibility="Collapsed"
                             Background="{DynamicResource ThemeCardBg}">
-                        <Grid x:Name="LoadingSkeleton" MaxWidth="860" Margin="48,48,48,24"
+                        <Grid x:Name="LoadingSkeleton" Margin="48,48,48,24"
                               VerticalAlignment="Top" HorizontalAlignment="Stretch">
                             <StackPanel>
                                 <Border Height="24" Width="200" HorizontalAlignment="Left" CornerRadius="6"

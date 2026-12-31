@@ -40,7 +40,8 @@ internal static class TestAssemblyCompiler
         string? embeddedResourcePath = null,
         string? embeddedResourceName = null,
         string? addModulePath = null,
-        bool deterministic = false)
+        bool deterministic = false,
+        IReadOnlyList<string>? extraReferences = null)
     {
         var dir = Path.GetDirectoryName(outputDllPath)!;
         Directory.CreateDirectory(dir);
@@ -52,6 +53,14 @@ internal static class TestAssemblyCompiler
             extra += $" -resource:\"{embeddedResourcePath}\",{embeddedResourceName}";
         if (!string.IsNullOrEmpty(addModulePath))
             extra += $" -addmodule:\"{addModulePath}\"";
+        if (extraReferences is not null)
+        {
+            foreach (var r in extraReferences)
+            {
+                if (!string.IsNullOrWhiteSpace(r))
+                    extra += $" -r:\"{r}\"";
+            }
+        }
 
         var detFlag = deterministic ? "-deterministic+" : "-deterministic-";
         var args = $"-target:library -optimize+ {detFlag}{extra} -out:\"{outputDllPath}\" {RefArgs.Value} \"{srcPath}\"";
@@ -75,6 +84,21 @@ internal static class TestAssemblyCompiler
             throw new InvalidOperationException($"csc module compile failed ({code}):\n{output}");
 
         return outputModulePath;
+    }
+
+    public static async Task<string> CompileExeAsync(string outputExePath, string csharpSource)
+    {
+        var dir = Path.GetDirectoryName(outputExePath)!;
+        Directory.CreateDirectory(dir);
+        var srcPath = Path.Combine(dir, Path.GetFileNameWithoutExtension(outputExePath) + "_" + Guid.NewGuid().ToString("N")[..6] + ".cs");
+        await File.WriteAllTextAsync(srcPath, csharpSource);
+
+        var args = $"-target:exe -optimize+ -deterministic- -out:\"{outputExePath}\" {RefArgs.Value} \"{srcPath}\"";
+        var (code, output) = await RunCscAsync(args);
+        if (code != 0)
+            throw new InvalidOperationException($"csc exe compile failed ({code}):\n{output}");
+
+        return outputExePath;
     }
 
     private static async Task<(int ExitCode, string Output)> RunCscAsync(string args)

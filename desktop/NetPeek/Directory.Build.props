@@ -5,7 +5,7 @@
     <LangVersion>13</LangVersion>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
-    <Version>0.1.0</Version>
+    <Version>0.1.1</Version>
     <Company>WadeToolbox</Company>
     <Product>NetPeek</Product>
   </PropertyGroup>

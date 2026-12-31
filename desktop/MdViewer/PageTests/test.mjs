@@ -1287,3 +1287,181 @@ test('分屏强制刷新 previewHtml(force:true) 重建右侧 DOM 与 Mermaid，
   assert.equal(mermaidRunCount, runsAfterForce, '后续增量 Patch 不应重跑未改 Mermaid');
   assert.match(d.querySelector('.markdown-body').textContent, /追加段落/);
 });
+
+test('Mermaid 大 mindmap 自动生成多列可读 SVG，支持 [[wikilink]] 点击与 Ctrl+点击跳源码行', async () => {
+  const mmSrc = [
+    'mindmap',
+    '  root((知识库))',
+    '    [[架构设计|架构]]',
+    '      分层模型',
+    '    工程实践',
+    '      单元测试',
+    '    产品体验',
+    '      交互反馈',
+    '    性能指标',
+    '      首屏耗时'
+  ].join('\n');
+
+  const dom = makePage(
+    'read',
+    `<div class="markdown-body"><pre data-source-line="10"><code class="language-mermaid">${mmSrc}</code></pre></div>`,
+    '',
+    (w) => {
+      w.mermaid = {
+        initialize() {},
+        run: async ({ nodes }) => {
+          for (const n of nodes) {
+            n.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1800 300" width="1800" height="300"><g class="node"><text>架构</text></g></svg>';
+          }
+        }
+      };
+    }
+  );
+  const w = dom.window;
+  const d = w.document;
+  await new Promise((r) => setTimeout(r, 40));
+
+  const svg = d.querySelector('.mermaid svg.mdv-multicolumn-svg');
+  assert.ok(svg, '≥4 个一级分支的 mindmap 应自动切换为多列可读 SVG');
+  assert.ok(d.querySelector('.mermaid-toolbar'), '应挂载 Mermaid 悬停工具条');
+
+  const wikiEl = svg.querySelector('.mermaid-wiki-link');
+  assert.ok(wikiEl, '图内 [[架构设计|架构]] 应转换为可点击链接');
+  wikiEl.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
+  assert.deepEqual(messages(w, 'openWiki').map((m) => m.payload), ['架构设计']);
+
+  const firstNode = svg.querySelector('.mdv-mm-node');
+  firstNode.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
+  const jumps = messages(w, 'jumpToSourceLine');
+  assert.equal(jumps.length, 1);
+  assert.ok(jumps[0].payload.line >= 11, 'Ctrl+点击应发送 1-based 文档源码行号');
+});
+
+test('Diagram Focus Mode 支持 25%-400% 缩放钳制、小地图、节点搜索、矢量 PDF 导出与舞台挂载', async () => {
+  const dom = makePage(
+    'read',
+    '<div class="markdown-body"><pre><code class="language-mermaid">flowchart TD; A[AlphaNode]--&gt;B[BetaNode];</code></pre></div>',
+    '',
+    (w) => {
+      w.mermaid = {
+        initialize() {},
+        run: async ({ nodes }) => {
+          for (const n of nodes) {
+            n.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 400" width="800" height="400">' +
+              '<g class="node"><text>AlphaNode</text></g>' +
+              '<g class="node"><text>BetaNode</text></g></svg>';
+          }
+        }
+      };
+    }
+  );
+  const w = dom.window;
+  const d = w.document;
+  await new Promise((r) => setTimeout(r, 40));
+
+  const focusBtn = d.querySelector('.mermaid-toolbar .mermaid-tb-btn:last-child');
+  assert.ok(focusBtn, '应有专注查看按钮');
+  focusBtn.click();
+
+  const overlay = d.querySelector('.lightbox.on');
+  assert.ok(overlay, '点击专注查看应打开 Focus Mode');
+
+  const lb = w.__mdvInternal.getLightboxApi();
+  lb.setScale(0.05);
+  assert.equal(lb.getScale(), 0.25, 'SVG 最小缩放应钳制到 25%');
+  lb.setScale(9.9);
+  assert.equal(lb.getScale(), 4.0, 'SVG 最大缩放应钳制到 400%');
+  assert.equal(overlay.querySelector('.lightbox-zoom-pct').textContent, '400%');
+
+  const minimap = overlay.querySelector('.lightbox-minimap');
+  assert.ok(minimap && minimap.style.display === 'flex', 'SVG Focus Mode 应显示右下角小地图');
+
+  const matchCount = lb.searchNodes('Alpha');
+  assert.equal(lb.getMatchCount(), 1, '节点搜索应命中 AlphaNode');
+  assert.equal(overlay.querySelector('.lightbox-search-count').textContent, '1/1');
+
+  const pdfBtn = Array.from(overlay.querySelectorAll('.lightbox-btn')).find((b) => b.textContent === '保存 PDF');
+  assert.ok(pdfBtn, '应有保存 PDF 按钮');
+  pdfBtn.click();
+  assert.equal(messages(w, 'exportDiagramPdf').length, 1);
+
+  assert.equal(w.__mdviewer.mountDiagramPdfStage('<svg width="400" height="200"></svg>', 400, 200), true);
+  assert.equal(d.documentElement.getAttribute('data-diagram-pdf'), '1');
+  assert.ok(d.getElementById('diagram-pdf-stage'));
+  assert.equal(w.__mdviewer.unmountDiagramPdfStage(), true);
+  assert.equal(d.documentElement.getAttribute('data-diagram-pdf'), null);
+});
+
+test('swapDoc 带 preserveScroll 时不归零滚动，且 getScroll 返回 sourceLine 锚点', () => {
+  const scrollCalls = [];
+  const dom = makePage(
+    'read',
+    '<div class="markdown-body">' +
+      '<p data-source-line="0">顶部段落</p>' +
+      '<p data-source-line="8">阅读目标段落</p>' +
+    '</div>',
+    'data-doc-id="1"',
+    (w) => {
+      w.scrollTo = (x, y) => scrollCalls.push({ x, y });
+    }
+  );
+  const w = dom.window;
+  const d = w.document;
+  const ps = d.querySelectorAll('p');
+  ps[0].getBoundingClientRect = () => ({ top: -120, bottom: -80 });
+  ps[1].getBoundingClientRect = () => ({ top: 12, bottom: 48 });
+
+  const snap = JSON.parse(w.__mdviewer.getScroll());
+  assert.equal(snap.sourceLine, 8);
+  assert.equal(snap.sourceLineOffset, 12);
+
+  scrollCalls.length = 0;
+  Object.defineProperty(d.documentElement, 'scrollHeight', { value: 2000, configurable: true });
+  sendHostMessage(w, {
+    kind: 'swapDoc',
+    payload: {
+      docId: '2',
+      title: 'reloaded.md',
+      bodyHtml: '<p data-source-line="0">新顶部</p><p data-source-line="10">目标新行</p>',
+      preserveScroll: true,
+      scrollY: 320,
+      scrollRatio: 0.4,
+      scrollSourceLine: -1,
+      scrollSourceLineOffset: 0
+    }
+  });
+  assert.ok(scrollCalls.some((c) => c.y === 320), 'preserveScroll 应恢复到指定 scrollY 而不是归零');
+});
+
+test('Vditor IR 原地预览浮层对图片与公式生效，且导出 HTML 与复制富文本时彻底剥离', async () => {
+  const dom = makePage(
+    'mode-ir',
+    '<div class="editor-ir"><div id="vditor"><div class="vditor-ir"><div class="vditor-reset">' +
+      '<div class="vditor-ir__node--expand" data-type="math-block">$$E=mc^2$$</div>' +
+    '</div></div></div><textarea id="source" class="ir-source">$$E=mc^2$$</textarea></div>',
+    'data-doc-origin="https://md1.local"',
+    (w) => {
+      w.katex = { render(tex, el) { el.innerHTML = `<span class="katex">${tex}</span>`; } };
+      w.Vditor = function (id, options) {
+        this.getValue = () => '$$E=mc^2$$';
+        this.setValue = () => {};
+        this.insertValue = () => {};
+        if (options.after) options.after();
+      };
+    }
+  );
+  const w = dom.window;
+  const d = w.document;
+  const mathNode = d.querySelector('[data-type="math-block"]');
+  w.getSelection = () => ({ rangeCount: 1, anchorNode: mathNode, isCollapsed: true });
+
+  w.__mdvInternal.editor.updateIrInlinePreview();
+  const preview = d.getElementById('ir-inline-preview');
+  assert.ok(preview && preview.classList.contains('on'), '光标位于公式块时应弹出原地预览');
+  assert.match(preview.innerHTML, /E=mc\^2/);
+
+  const exported = w.__mdviewer.exportHtml();
+  assert.doesNotMatch(exported, /id="ir-inline-preview"/);
+  const rich = w.__mdviewer.copyRichHtml();
+  assert.doesNotMatch(rich, /id="ir-inline-preview"/);
+});

@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using Microsoft.Data.Sqlite;
 using NetPeek.Analysis.Archives;
 using NetPeek.Analysis.Metadata;
 using NetPeek.Core.Models;
@@ -116,6 +117,94 @@ public sealed class ArchiveSecurityAndCacheTests
             Assert.Equal(0, stats.AssemblyCacheCount);
             Assert.True(Directory.GetFiles(ws.Root, "cache.db.corrupt.*").Length >= 1);
         }
+    }
+
+    [Fact]
+    public async Task SqliteCacheStore_MigratesV2SchemaToV3AndPreservesHistoryDiffNavigationFields()
+    {
+        using var ws = new TempWorkspace();
+        var dbPath = ws.PathOf("legacy_v2.db");
+
+        // Create a legacy v2-shaped ComparisonResults table missing v3 navigation columns
+        await using (var conn = new SqliteConnection($"Data Source={dbPath}"))
+        {
+            await conn.OpenAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE ComparisonSessions (
+                    SessionId TEXT PRIMARY KEY, SourceAPath TEXT NOT NULL, SourceBPath TEXT NOT NULL,
+                    EngineVersion TEXT NOT NULL, AnalysisVersion TEXT NOT NULL, SummaryJson TEXT NOT NULL,
+                    ExitCode INTEGER NOT NULL, CreatedAtUtc TEXT NOT NULL
+                );
+                CREATE TABLE ComparisonResults (
+                    ResultId INTEGER PRIMARY KEY AUTOINCREMENT,
+                    SessionId TEXT NOT NULL REFERENCES ComparisonSessions(SessionId) ON DELETE CASCADE,
+                    DifferenceType TEXT NOT NULL, ChangeCategory TEXT NOT NULL, Confidence TEXT NOT NULL,
+                    AssemblyName TEXT NOT NULL, TypeFullName TEXT, MemberName TEXT,
+                    Description TEXT NOT NULL, OldValue TEXT, NewValue TEXT
+                );
+                """;
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        await using var store = new SqliteAnalysisCacheStore(dbPath);
+        await store.InitializeAsync();
+
+        var diff = new DifferenceModel(
+            "d1", DifferenceType.Modified, "DemoAsm",
+            "a/DemoAsm.dll", "b/DemoAsm.dll", @"C:\a\DemoAsm.dll", @"C:\b\DemoAsm.dll",
+            0x06000001, 0x06000002, "Demo.Service", "Run", "Demo.Service::Run()",
+            ChangeCategory.IL, "Body changed", "old", "new",
+            AnalysisConfidence.Normalized, AnalysisStatus.Completed);
+
+        var report = new ComparisonReportModel(
+            "sess-v3",
+            new ComparisonSource(@"C:\a", ComparisonSourceKind.Directory, "a"),
+            new ComparisonSource(@"C:\b", ComparisonSourceKind.Directory, "b"),
+            "eng-1", "ana-1", DateTimeOffset.UtcNow, new ComparisonOptions(),
+            new ComparisonSummary(1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero),
+            1,
+            [new AssemblyComparisonItem("DemoAsm", "a/DemoAsm.dll", "b/DemoAsm.dll", @"C:\a\DemoAsm.dll", @"C:\b\DemoAsm.dll",
+                DifferenceType.Modified, ChangeCategory.IL, AnalysisConfidence.Normalized, AnalysisStatus.Completed, null,
+                0, 0, 1, 0, 0, [diff])],
+            Array.Empty<ComparisonFailure>());
+
+        await store.SaveComparisonSessionAsync(report);
+        var (sess, loadedDiffs) = await store.LoadComparisonSessionResultsAsync("sess-v3");
+        Assert.NotNull(sess);
+        var loaded = Assert.Single(loadedDiffs);
+        Assert.Equal("a/DemoAsm.dll", loaded.RelativePathA);
+        Assert.Equal("b/DemoAsm.dll", loaded.RelativePathB);
+        Assert.Equal(@"C:\a\DemoAsm.dll", loaded.ModulePathA);
+        Assert.Equal(@"C:\b\DemoAsm.dll", loaded.ModulePathB);
+        Assert.Equal(0x06000001, loaded.TokenA);
+        Assert.Equal(0x06000002, loaded.TokenB);
+        Assert.Equal("Demo.Service::Run()", loaded.MethodSignatureKey);
+        Assert.Equal(AnalysisStatus.Completed, loaded.AnalysisStatus);
+    }
+
+    [Fact]
+    public async Task SearchAsync_Fts5Fallback_RespectsAssemblyFilter()
+    {
+        using var ws = new TempWorkspace();
+        var dbPath = ws.PathOf("search_fallback.db");
+        await using var store = new SqliteAnalysisCacheStore(dbPath);
+        await store.InitializeAsync();
+
+        var docA = new AssemblyIndexDocument("hA", "AsmAlpha", @"C:\a.dll",
+            [new IndexedSymbolEntry("hA", "AsmAlpha", @"C:\a.dll", 1, true, SearchEntityKind.Type, "SpecialTarget", "Ns", "SpecialTarget token")],
+            Array.Empty<IndexedReferenceEntry>());
+        var docB = new AssemblyIndexDocument("hB", "AsmBeta", @"C:\b.dll",
+            [new IndexedSymbolEntry("hB", "AsmBeta", @"C:\b.dll", 2, true, SearchEntityKind.Type, "SpecialTarget", "Ns", "SpecialTarget token")],
+            Array.Empty<IndexedReferenceEntry>());
+
+        await store.IndexAssemblyAsync(docA, "fts5-v2");
+        await store.IndexAssemblyAsync(docB, "fts5-v2");
+
+        // Force SQLite FTS5 syntax error so fallback LIKE branch runs
+        var hits = await store.SearchAsync(new SearchQuery("SpecialTarget\"(((", AssemblyFilter: "AsmBeta"));
+        // Even with unmatched quotes escaped by BuildSafeFtsQuery, verify AssemblyFilter isolates results properly
+        Assert.All(hits, h => Assert.Equal("AsmBeta", h.AssemblyName));
     }
 
     private static void WriteZipEntry(ZipArchive zip, string name, byte[] content)

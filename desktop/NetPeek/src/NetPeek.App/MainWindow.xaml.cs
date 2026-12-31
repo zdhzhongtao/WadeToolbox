@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using Microsoft.Win32;
+using NetPeek.App.Controls;
 using NetPeek.App.ViewModels;
 using NetPeek.App.Views;
 using NetPeek.Core.Models;
@@ -47,6 +48,35 @@ public partial class MainWindow : Window
             await _vm.LoadPathsAsync([dlg.FolderName]);
     }
 
+    private void RecentButton_Click(object sender, RoutedEventArgs e)
+    {
+        _vm.RefreshRecentOpenItems();
+        RecentPopup.IsOpen = !RecentPopup.IsOpen;
+    }
+
+    private async void OpenRecentItem_Click(object sender, RoutedEventArgs e)
+    {
+        RecentPopup.IsOpen = false;
+        if (sender is FrameworkElement fe && fe.DataContext is RecentOpenItemViewModel item)
+            await _vm.OpenRecentEntryAsync(item);
+    }
+
+    private void RemoveRecentItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.DataContext is RecentOpenItemViewModel item)
+            _vm.RemoveRecentEntry(item);
+    }
+
+    private void ClearRecentItems_Click(object sender, RoutedEventArgs e)
+    {
+        _vm.ClearRecentEntries();
+    }
+
+    private async void CodeEditor_SymbolNavigateRequested(object sender, SymbolNavigateEventArgs e)
+    {
+        await _vm.NavigateToSymbolAsync(e.Span);
+    }
+
     private async void OpenDataverse_Click(object sender, RoutedEventArgs e)
     {
         var dlg = new OpenFileDialog
@@ -60,7 +90,7 @@ public partial class MainWindow : Window
 
     private async void OpenCompareDialog_Click(object sender, RoutedEventArgs e)
     {
-        var dlg = new CompareDialog { Owner = this };
+        var dlg = new CompareDialog(isDarkTheme: _vm.IsDarkTheme) { Owner = this };
         if (dlg.ShowDialog() == true)
             await _vm.RunComparisonAsync(dlg.SourceAPath, dlg.SourceBPath, dlg.UseCache);
     }
@@ -104,11 +134,27 @@ public partial class MainWindow : Window
 
     private async void SearchResultsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        await OpenSelectedSearchHitAsync();
+    }
+
+    private async void SearchResultsList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        await OpenSelectedSearchHitAsync();
+    }
+
+    private async Task OpenSelectedSearchHitAsync()
+    {
         if (SearchResultsList.SelectedItem is SearchHit hit && hit.MetadataToken != 0)
             await _vm.OpenSymbolByTokenAsync(hit.ModuleFilePath, hit.MetadataToken, hit.DisplayName, $"{hit.AssemblyName} › {hit.ContainerName} › {hit.DisplayName}", hit.IsType);
     }
 
     private async void MemberDiffList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (MemberDiffList.SelectedItem is DifferenceModel diff)
+            await _vm.OpenDifferenceSideBySideAsync(diff);
+    }
+
+    private async void MemberDiffList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
         if (MemberDiffList.SelectedItem is DifferenceModel diff)
             await _vm.OpenDifferenceSideBySideAsync(diff);
@@ -120,7 +166,19 @@ public partial class MainWindow : Window
             await _vm.OpenDataversePluginTypeAsync(plugin);
     }
 
+    private async void DataversePluginList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (DataversePluginList.SelectedItem is DataversePluginTypeInfo plugin)
+            await _vm.OpenDataversePluginTypeAsync(plugin);
+    }
+
     private async void DataverseStepsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (DataverseStepsList.SelectedItem is DataversePluginStepInfo step)
+            await _vm.OpenDataverseStepAsync(step);
+    }
+
+    private async void DataverseStepsList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
         if (DataverseStepsList.SelectedItem is DataversePluginStepInfo step)
             await _vm.OpenDataverseStepAsync(step);
@@ -135,9 +193,43 @@ public partial class MainWindow : Window
 
     private async void CompareCurrentDataverse_Click(object sender, RoutedEventArgs e)
     {
-        var dlg = new CompareDialog(initialA: _vm.CurrentDataverseSolution?.SourcePath) { Owner = this };
+        var dlg = new CompareDialog(initialA: _vm.CurrentDataverseSolution?.SourcePath, isDarkTheme: _vm.IsDarkTheme) { Owner = this };
         if (dlg.ShowDialog() == true)
             await _vm.RunComparisonAsync(dlg.SourceAPath, dlg.SourceBPath, dlg.UseCache);
+    }
+
+    private async void OpenSettings_Click(object sender, RoutedEventArgs e)
+    {
+        CacheStats? stats = null;
+        try { stats = await _vm.GetCacheStatsAsync(); } catch { }
+
+        var dlg = new SettingsDialog(
+            showNamespaces: _vm.ShowNamespaces,
+            showCompilerGenerated: _vm.ShowCompilerGenerated,
+            decompileAttributes: _vm.DecompileAttributes,
+            decompileAsyncAwait: _vm.DecompileAsyncAwait,
+            decompileLambdas: _vm.DecompileLambdas,
+            decompilePropertiesAndEvents: _vm.DecompilePropertiesAndEvents,
+            additionalSearchPaths: _vm.AdditionalSearchPaths,
+            cacheMaxSizeMb: _vm.CacheMaxSizeMb,
+            cacheStats: stats,
+            clearCacheCallback: _vm.ClearCacheAndReturnStatsAsync,
+            isDarkTheme: _vm.IsDarkTheme)
+        {
+            Owner = this
+        };
+        if (dlg.ShowDialog() == true)
+        {
+            await _vm.ApplyDecompilerAndSearchSettingsAsync(
+                dlg.ShowNamespaces,
+                dlg.ShowCompilerGenerated,
+                dlg.DecompileAttributes,
+                dlg.DecompileAsyncAwait,
+                dlg.DecompileLambdas,
+                dlg.DecompilePropertiesAndEvents,
+                dlg.AdditionalSearchPaths,
+                dlg.CacheMaxSizeMb);
+        }
     }
 
     private void OpenHelp_Click(object sender, RoutedEventArgs e)
@@ -147,7 +239,7 @@ public partial class MainWindow : Window
             _helpWindow.Activate();
             return;
         }
-        _helpWindow = new HelpWindow { Owner = this };
+        _helpWindow = new HelpWindow(isDarkTheme: _vm.IsDarkTheme) { Owner = this };
         _helpWindow.Closed += (_, _) => _helpWindow = null;
         _helpWindow.Show();
     }
@@ -185,6 +277,11 @@ public partial class MainWindow : Window
         if (_vm.ActiveTab is null || !_vm.ActiveTab.IsCodeTab) return;
         if (_vm.ActiveTab.IsCSharpOnly) PrimaryCSharpEditor.OpenFindBar();
         else if (_vm.ActiveTab.IsIlOnly) PrimaryIlEditor.OpenFindBar();
+        else if (_vm.ActiveTab.IsSplitMode)
+        {
+            if (SplitIlEditor.IsKeyboardFocusWithin) SplitIlEditor.OpenFindBar();
+            else SplitCSharpEditor.OpenFindBar();
+        }
     }
 
     private void DiagTabDeps_Click(object sender, RoutedEventArgs e) => _vm.SelectedDiagnosticsTabIndex = 0;

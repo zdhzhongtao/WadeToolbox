@@ -168,7 +168,7 @@ public sealed class AssemblyComparisonEngine : IAssemblyComparisonEngine
 
             var finalAssemblies = options.IncludeUnchangedInReport
                 ? orderedAssemblies
-                : orderedAssemblies.Where(a => a.OverallDifference != DifferenceType.Unchanged || orderedAssemblies.Count <= 50).ToList();
+                : orderedAssemblies.Where(a => a.OverallDifference != DifferenceType.Unchanged).ToList();
 
             var retainedDirs = options.KeepExtractedArchives
                 ? disposables.OfType<ArchiveExtractionResult>()
@@ -297,37 +297,70 @@ public sealed class AssemblyComparisonEngine : IAssemblyComparisonEngine
 
         var unmatchedB = filesB.Where(b => !matchedBKeys.Contains(b.RelativePath)).ToList();
 
-        // Pass 2: Auxiliary Assembly Identity match (Name + PublicKeyToken) for moved/renamed assemblies
+        // Pass 2: Two-stage auxiliary Assembly Identity match for moved/renamed assemblies
+        //   2a: Exact (Name, PublicKeyToken, Version) unique 1:1 pairing
+        //   2b: Remaining unmatched (Name, PublicKeyToken) unique 1:1 pairing
         if (unmatchedA.Count > 0 && unmatchedB.Count > 0)
         {
-            var idB = unmatchedB
-                .Select(b => (File: b, Id: ReadQuickAssemblyIdentity(b.FullPath)))
-                .Where(x => x.Id is not null)
-                .GroupBy(x => x.Id!.Value, EqualityComparer<(string Name, string Pkt)>.Default)
-                .Where(g => g.Count() == 1)
-                .ToDictionary(g => g.Key, g => g.First().File);
-
             var idAGroups = unmatchedA
                 .Select(a => (File: a, Id: ReadQuickAssemblyIdentity(a.FullPath)))
                 .ToList();
+            var idBGroups = unmatchedB
+                .Select(b => (File: b, Id: ReadQuickAssemblyIdentity(b.FullPath)))
+                .ToList();
 
-            var idACounts = idAGroups
+            var pairedA = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var pairedB = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            // Pass 2a: exact (Name, Pkt, Version)
+            var exactB = idBGroups
+                .Where(x => x.Id is not null)
+                .GroupBy(x => x.Id!.Value)
+                .Where(g => g.Count() == 1)
+                .ToDictionary(g => g.Key, g => g.First().File);
+            var exactACounts = idAGroups
                 .Where(x => x.Id is not null)
                 .GroupBy(x => x.Id!.Value)
                 .ToDictionary(g => g.Key, g => g.Count());
 
-            var pairedB = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var (a, id) in idAGroups)
             {
-                if (id is not null && idACounts[id.Value] == 1 && idB.TryGetValue(id.Value, out var b) && pairedB.Add(b.RelativePath))
+                if (id is not null && exactACounts[id.Value] == 1 && exactB.TryGetValue(id.Value, out var b) && pairedB.Add(b.RelativePath))
                 {
+                    pairedA.Add(a.RelativePath);
                     pairs.Add(new FilePair($"{id.Value.Name} ({a.RelativePath} → {b.RelativePath})",
                         a.RelativePath, a.FullPath, b.RelativePath, b.FullPath, IsHeuristicRename: true));
                 }
-                else
+            }
+
+            // Pass 2b: remaining unmatched by (Name, Pkt)
+            var remA = idAGroups.Where(x => !pairedA.Contains(x.File.RelativePath)).ToList();
+            var remB = idBGroups.Where(x => !pairedB.Contains(x.File.RelativePath)).ToList();
+
+            var softB = remB
+                .Where(x => x.Id is not null)
+                .GroupBy(x => (x.Id!.Value.Name, x.Id!.Value.Pkt))
+                .Where(g => g.Count() == 1)
+                .ToDictionary(g => g.Key, g => g.First().File);
+            var softACounts = remA
+                .Where(x => x.Id is not null)
+                .GroupBy(x => (x.Id!.Value.Name, x.Id!.Value.Pkt))
+                .ToDictionary(g => g.Key, g => g.Count());
+
+            foreach (var (a, id) in remA)
+            {
+                if (id is not null)
                 {
-                    pairs.Add(new FilePair(a.RelativePath, a.RelativePath, a.FullPath, null, null, false));
+                    var key = (id.Value.Name, id.Value.Pkt);
+                    if (softACounts[key] == 1 && softB.TryGetValue(key, out var b) && pairedB.Add(b.RelativePath))
+                    {
+                        pairedA.Add(a.RelativePath);
+                        pairs.Add(new FilePair($"{id.Value.Name} ({a.RelativePath} → {b.RelativePath})",
+                            a.RelativePath, a.FullPath, b.RelativePath, b.FullPath, IsHeuristicRename: true));
+                        continue;
+                    }
                 }
+                pairs.Add(new FilePair(a.RelativePath, a.RelativePath, a.FullPath, null, null, false));
             }
 
             foreach (var b in unmatchedB)
@@ -347,7 +380,7 @@ public sealed class AssemblyComparisonEngine : IAssemblyComparisonEngine
         return pairs;
     }
 
-    private static (string Name, string Pkt)? ReadQuickAssemblyIdentity(string path)
+    private static (string Name, string Pkt, string Version)? ReadQuickAssemblyIdentity(string path)
     {
         try
         {
@@ -358,7 +391,7 @@ public sealed class AssemblyComparisonEngine : IAssemblyComparisonEngine
             if (!mr.IsAssembly) return null;
             var ad = mr.GetAssemblyDefinition();
             var pk = ad.PublicKey.IsNil ? Array.Empty<byte>() : mr.GetBlobBytes(ad.PublicKey);
-            return (mr.GetString(ad.Name), MetadataNameHelper.ComputePublicKeyToken(pk, true));
+            return (mr.GetString(ad.Name), MetadataNameHelper.ComputePublicKeyToken(pk, true), ad.Version.ToString());
         }
         catch
         {
@@ -510,7 +543,7 @@ public sealed class AssemblyComparisonEngine : IAssemblyComparisonEngine
             : diffs.Any(d => d.ChangeCategory == ChangeCategory.Resource) ? ChangeCategory.Resource
             : diffs.First().ChangeCategory;
         var overallConf = unknown > 0 ? AnalysisConfidence.Unknown
-            : diffs.Any(d => d.Confidence == AnalysisConfidence.Heuristic) ? AnalysisConfidence.Heuristic
+            : pair.IsHeuristicRename || diffs.Any(d => d.Confidence == AnalysisConfidence.Heuristic) ? AnalysisConfidence.Heuristic
             : AnalysisConfidence.Normalized;
 
         return new AssemblyComparisonItem(
@@ -535,28 +568,39 @@ public sealed class AssemblyComparisonEngine : IAssemblyComparisonEngine
         // 2. Assembly Custom Attributes (ignoring purely informational/debuggable noise? Keep exact attribute diffs!)
         CompareAttributes(diffs, asmName, pair, null, null, a.FilePath, b.FilePath, null, null, a.CustomAttributes, b.CustomAttributes);
 
-        // 3. Assembly References
-        var refsA = a.AssemblyReferences.ToDictionary(r => r.Name, StringComparer.OrdinalIgnoreCase);
-        var refsB = b.AssemblyReferences.ToDictionary(r => r.Name, StringComparer.OrdinalIgnoreCase);
-        foreach (var (name, ra) in refsA)
+        // 3. Assembly References (group by FullName first to handle duplicate Name with different versions safely)
+        var refsA = BuildUniqueMap(a.AssemblyReferences, r => r.FullName, StringComparer.OrdinalIgnoreCase,
+            out var dupRefsA);
+        var refsB = BuildUniqueMap(b.AssemblyReferences, r => r.FullName, StringComparer.OrdinalIgnoreCase,
+            out var dupRefsB);
+        foreach (var dup in dupRefsA.Union(dupRefsB, StringComparer.OrdinalIgnoreCase))
         {
-            if (!refsB.TryGetValue(name, out var rb))
-                diffs.Add(MakeDiff(DifferenceType.Removed, asmName, pair, a.FilePath, b.FilePath, null, null, null, name, null,
-                    ChangeCategory.Reference, $"Removed assembly reference '{ra.FullName}'", ra.FullName, null, AnalysisConfidence.Exact));
-            else if (ra.FullName != rb.FullName)
-                diffs.Add(MakeDiff(DifferenceType.Modified, asmName, pair, a.FilePath, b.FilePath, null, null, null, name, null,
-                    ChangeCategory.Reference, $"Assembly reference version/token changed for '{name}'", ra.FullName, rb.FullName, AnalysisConfidence.Exact));
+            diffs.Add(MakeDiff(DifferenceType.Unknown, asmName, pair, a.FilePath, b.FilePath, null, null, null, dup, null,
+                ChangeCategory.Reference, $"Duplicate assembly reference '{dup}' detected; exact pairing is ambiguous.",
+                dupRefsA.Contains(dup) ? "duplicate" : null, dupRefsB.Contains(dup) ? "duplicate" : null, AnalysisConfidence.Unknown));
         }
-        foreach (var (name, rb) in refsB)
+        foreach (var (fullName, ra) in refsA)
         {
-            if (!refsA.ContainsKey(name))
-                diffs.Add(MakeDiff(DifferenceType.Added, asmName, pair, a.FilePath, b.FilePath, null, null, null, name, null,
+            if (!refsB.ContainsKey(fullName))
+                diffs.Add(MakeDiff(DifferenceType.Removed, asmName, pair, a.FilePath, b.FilePath, null, null, null, ra.Name, null,
+                    ChangeCategory.Reference, $"Removed assembly reference '{ra.FullName}'", ra.FullName, null, AnalysisConfidence.Exact));
+        }
+        foreach (var (fullName, rb) in refsB)
+        {
+            if (!refsA.ContainsKey(fullName))
+                diffs.Add(MakeDiff(DifferenceType.Added, asmName, pair, a.FilePath, b.FilePath, null, null, null, rb.Name, null,
                     ChangeCategory.Reference, $"Added assembly reference '{rb.FullName}'", null, rb.FullName, AnalysisConfidence.Exact));
         }
 
         // 4. Resources (Name + Type + Length + Content SHA-256!)
-        var resA = a.Resources.ToDictionary(r => r.Name, StringComparer.Ordinal);
-        var resB = b.Resources.ToDictionary(r => r.Name, StringComparer.Ordinal);
+        var resA = BuildUniqueMap(a.Resources, r => r.Name, StringComparer.Ordinal, out var dupResA);
+        var resB = BuildUniqueMap(b.Resources, r => r.Name, StringComparer.Ordinal, out var dupResB);
+        foreach (var dup in dupResA.Union(dupResB, StringComparer.Ordinal))
+        {
+            diffs.Add(MakeDiff(DifferenceType.Unknown, asmName, pair, a.FilePath, b.FilePath, null, null, null, dup, null,
+                ChangeCategory.Resource, $"Duplicate resource name '{dup}' detected; cannot compare deterministically.",
+                dupResA.Contains(dup) ? "duplicate" : null, dupResB.Contains(dup) ? "duplicate" : null, AnalysisConfidence.Unknown));
+        }
         foreach (var (rName, ra) in resA)
         {
             if (!resB.TryGetValue(rName, out var rb))
@@ -587,8 +631,14 @@ public sealed class AssemblyComparisonEngine : IAssemblyComparisonEngine
         }
 
         // 5. Types (flatten nested types, skip Level-1 attributed state machines whose bodies are already folded into their source methods!)
-        var typesA = FlattenTypes(a.AllTypes).ToDictionary(t => t.FullName, StringComparer.Ordinal);
-        var typesB = FlattenTypes(b.AllTypes).ToDictionary(t => t.FullName, StringComparer.Ordinal);
+        var typesA = BuildUniqueMap(FlattenTypes(a.AllTypes), t => t.FullName, StringComparer.Ordinal, out var dupTypesA);
+        var typesB = BuildUniqueMap(FlattenTypes(b.AllTypes), t => t.FullName, StringComparer.Ordinal, out var dupTypesB);
+        foreach (var dup in dupTypesA.Union(dupTypesB, StringComparer.Ordinal))
+        {
+            diffs.Add(MakeDiff(DifferenceType.Unknown, asmName, pair, a.FilePath, b.FilePath, null, null, dup, null, null,
+                ChangeCategory.Metadata, $"Duplicate type full name '{dup}' detected across modules or obfuscation; marked Unknown.",
+                dupTypesA.Contains(dup) ? "duplicate" : null, dupTypesB.Contains(dup) ? "duplicate" : null, AnalysisConfidence.Unknown));
+        }
 
         foreach (var (tName, ta) in typesA)
         {
@@ -674,10 +724,37 @@ public sealed class AssemblyComparisonEngine : IAssemblyComparisonEngine
         CompareMethods(diffs, asmName, pair, a, b);
     }
 
+    private static Dictionary<string, T> BuildUniqueMap<T>(
+        IEnumerable<T> items,
+        Func<T, string> keySelector,
+        StringComparer comparer,
+        out HashSet<string> duplicateKeys)
+    {
+        var map = new Dictionary<string, T>(comparer);
+        duplicateKeys = new HashSet<string>(comparer);
+        foreach (var item in items)
+        {
+            var key = keySelector(item);
+            if (duplicateKeys.Contains(key)) continue;
+            if (!map.TryAdd(key, item))
+            {
+                map.Remove(key);
+                duplicateKeys.Add(key);
+            }
+        }
+        return map;
+    }
+
     private static void CompareFields(List<DifferenceModel> diffs, string asmName, FilePair pair, TypeModel a, TypeModel b)
     {
-        var mapA = a.Fields.ToDictionary(f => f.Name, StringComparer.Ordinal);
-        var mapB = b.Fields.ToDictionary(f => f.Name, StringComparer.Ordinal);
+        var mapA = BuildUniqueMap(a.Fields, f => f.Name, StringComparer.Ordinal, out var dupA);
+        var mapB = BuildUniqueMap(b.Fields, f => f.Name, StringComparer.Ordinal, out var dupB);
+        foreach (var dup in dupA.Union(dupB, StringComparer.Ordinal))
+        {
+            diffs.Add(MakeDiff(DifferenceType.Unknown, asmName, pair, a.ModuleFilePath, b.ModuleFilePath, null, null,
+                a.FullName, dup, null, ChangeCategory.Metadata, $"Duplicate field name '{dup}' on '{a.FullName}'; marked Unknown.",
+                dupA.Contains(dup) ? "duplicate" : null, dupB.Contains(dup) ? "duplicate" : null, AnalysisConfidence.Unknown));
+        }
 
         foreach (var (name, fa) in mapA)
         {
@@ -708,8 +785,14 @@ public sealed class AssemblyComparisonEngine : IAssemblyComparisonEngine
     private static void CompareProperties(List<DifferenceModel> diffs, string asmName, FilePair pair, TypeModel a, TypeModel b)
     {
         static string PropKey(PropertyModel p) => $"{p.Name}[{string.Join(",", p.IndexerParameterTypes)}]";
-        var mapA = a.Properties.ToDictionary(PropKey, StringComparer.Ordinal);
-        var mapB = b.Properties.ToDictionary(PropKey, StringComparer.Ordinal);
+        var mapA = BuildUniqueMap(a.Properties, PropKey, StringComparer.Ordinal, out var dupA);
+        var mapB = BuildUniqueMap(b.Properties, PropKey, StringComparer.Ordinal, out var dupB);
+        foreach (var dup in dupA.Union(dupB, StringComparer.Ordinal))
+        {
+            diffs.Add(MakeDiff(DifferenceType.Unknown, asmName, pair, a.ModuleFilePath, b.ModuleFilePath, null, null,
+                a.FullName, dup, null, ChangeCategory.Signature, $"Duplicate property key '{dup}' on '{a.FullName}'; marked Unknown.",
+                dupA.Contains(dup) ? "duplicate" : null, dupB.Contains(dup) ? "duplicate" : null, AnalysisConfidence.Unknown));
+        }
 
         foreach (var (key, pa) in mapA)
         {
@@ -741,8 +824,14 @@ public sealed class AssemblyComparisonEngine : IAssemblyComparisonEngine
 
     private static void CompareEvents(List<DifferenceModel> diffs, string asmName, FilePair pair, TypeModel a, TypeModel b)
     {
-        var mapA = a.Events.ToDictionary(e => e.Name, StringComparer.Ordinal);
-        var mapB = b.Events.ToDictionary(e => e.Name, StringComparer.Ordinal);
+        var mapA = BuildUniqueMap(a.Events, e => e.Name, StringComparer.Ordinal, out var dupA);
+        var mapB = BuildUniqueMap(b.Events, e => e.Name, StringComparer.Ordinal, out var dupB);
+        foreach (var dup in dupA.Union(dupB, StringComparer.Ordinal))
+        {
+            diffs.Add(MakeDiff(DifferenceType.Unknown, asmName, pair, a.ModuleFilePath, b.ModuleFilePath, null, null,
+                a.FullName, dup, null, ChangeCategory.Signature, $"Duplicate event name '{dup}' on '{a.FullName}'; marked Unknown.",
+                dupA.Contains(dup) ? "duplicate" : null, dupB.Contains(dup) ? "duplicate" : null, AnalysisConfidence.Unknown));
+        }
         foreach (var (name, ea) in mapA)
         {
             if (!mapB.TryGetValue(name, out var eb))
@@ -776,12 +865,20 @@ public sealed class AssemblyComparisonEngine : IAssemblyComparisonEngine
     /// </summary>
     private static void CompareMethods(List<DifferenceModel> diffs, string asmName, FilePair pair, TypeModel a, TypeModel b)
     {
-        var mapB = b.Methods.ToDictionary(m => m.SignatureKey, StringComparer.Ordinal);
+        var mapB = BuildUniqueMap(b.Methods, m => m.SignatureKey, StringComparer.Ordinal, out var dupSigB);
+        var mapAUnique = BuildUniqueMap(a.Methods, m => m.SignatureKey, StringComparer.Ordinal, out var dupSigA);
+        foreach (var dup in dupSigA.Union(dupSigB, StringComparer.Ordinal))
+        {
+            diffs.Add(MakeDiff(DifferenceType.Unknown, asmName, pair, a.ModuleFilePath, b.ModuleFilePath, null, null,
+                a.FullName, dup, dup, ChangeCategory.Signature, $"Duplicate method signature '{dup}' on '{a.FullName}'; marked Unknown.",
+                dupSigA.Contains(dup) ? "duplicate" : null, dupSigB.Contains(dup) ? "duplicate" : null, AnalysisConfidence.Unknown));
+        }
+
         var unmatchedA = new List<MethodModel>();
         var matchedBKeys = new HashSet<string>(StringComparer.Ordinal);
 
         // Step 1: Exact signature pairing
-        foreach (var ma in a.Methods)
+        foreach (var ma in mapAUnique.Values)
         {
             if (mapB.TryGetValue(ma.SignatureKey, out var mb))
             {
@@ -794,7 +891,7 @@ public sealed class AssemblyComparisonEngine : IAssemblyComparisonEngine
             }
         }
 
-        var unmatchedB = b.Methods.Where(m => !matchedBKeys.Contains(m.SignatureKey)).ToList();
+        var unmatchedB = mapB.Values.Where(m => !matchedBKeys.Contains(m.SignatureKey)).ToList();
         if (unmatchedA.Count == 0 && unmatchedB.Count == 0) return;
 
         // Group remaining unmatched methods by Name
@@ -1054,11 +1151,14 @@ public sealed class AssemblyComparisonEngine : IAssemblyComparisonEngine
         ChangeCategory category, string desc, string? oldVal, string? newVal,
         AnalysisConfidence confidence)
     {
+        var effectiveConfidence = pair.IsHeuristicRename && confidence != AnalysisConfidence.Unknown
+            ? AnalysisConfidence.Heuristic
+            : confidence;
         var status = diffType == DifferenceType.Unknown ? AnalysisStatus.Unknown : AnalysisStatus.Completed;
         return new DifferenceModel(
             MakeId(), diffType, asmName, pair.RelativePathA, pair.RelativePathB,
             modA, modB, tokA, tokB, typeFullName, memberName, methodSigKey,
-            category, desc, oldVal, newVal, confidence, status);
+            category, desc, oldVal, newVal, effectiveConfidence, status);
     }
 
     private static int SortOrder(DifferenceType t) => t switch

@@ -19,6 +19,10 @@ namespace NetPeek.Storage;
 /// </summary>
 public sealed class SqliteAnalysisCacheStore : IAnalysisCacheStore, ISearchIndexStore
 {
+    public const int DefaultCacheMaxSizeMb = UserPreferencesStore.DefaultCacheMaxSizeMb;
+    public const int MinCacheMaxSizeMb = UserPreferencesStore.MinCacheMaxSizeMb;
+    public const int MaxCacheMaxSizeMb = UserPreferencesStore.MaxCacheMaxSizeMb;
+
     private const int CurrentSchemaVersion = 2;
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -30,9 +34,13 @@ public sealed class SqliteAnalysisCacheStore : IAnalysisCacheStore, ISearchIndex
     private readonly string _connectionString;
     private readonly ILogger<SqliteAnalysisCacheStore>? _logger;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
+    private int _cacheMaxSizeMb;
     private bool _initialized;
 
-    public SqliteAnalysisCacheStore(string? databasePath = null, ILogger<SqliteAnalysisCacheStore>? logger = null)
+    public SqliteAnalysisCacheStore(
+        string? databasePath = null,
+        ILogger<SqliteAnalysisCacheStore>? logger = null,
+        int cacheMaxSizeMb = DefaultCacheMaxSizeMb)
     {
         _dbPath = string.IsNullOrWhiteSpace(databasePath)
             ? Path.Combine(
@@ -47,10 +55,17 @@ public sealed class SqliteAnalysisCacheStore : IAnalysisCacheStore, ISearchIndex
             Cache = SqliteCacheMode.Shared
         }.ToString();
         _logger = logger;
+        _cacheMaxSizeMb = Math.Clamp(cacheMaxSizeMb, MinCacheMaxSizeMb, MaxCacheMaxSizeMb);
     }
 
     public string DatabasePath => _dbPath;
     public static int SchemaVersion => CurrentSchemaVersion;
+
+    public int CacheMaxSizeMb
+    {
+        get => _cacheMaxSizeMb;
+        set => _cacheMaxSizeMb = Math.Clamp(value, MinCacheMaxSizeMb, MaxCacheMaxSizeMb);
+    }
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
@@ -96,6 +111,7 @@ public sealed class SqliteAnalysisCacheStore : IAnalysisCacheStore, ISearchIndex
 
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
+            PRAGMA auto_vacuum = INCREMENTAL;
             PRAGMA journal_mode = WAL;
             PRAGMA synchronous = NORMAL;
             PRAGMA temp_store = MEMORY;
@@ -154,7 +170,15 @@ public sealed class SqliteAnalysisCacheStore : IAnalysisCacheStore, ISearchIndex
                 MemberName          TEXT,
                 Description         TEXT NOT NULL,
                 OldValue            TEXT,
-                NewValue            TEXT
+                NewValue            TEXT,
+                RelativePathA       TEXT,
+                RelativePathB       TEXT,
+                ModulePathA         TEXT,
+                ModulePathB         TEXT,
+                TokenA              INTEGER,
+                TokenB              INTEGER,
+                MethodSignatureKey  TEXT,
+                AnalysisStatus      TEXT
             );
             CREATE INDEX IF NOT EXISTS IX_CompResults_Session ON ComparisonResults(SessionId, DifferenceType, ChangeCategory);
 
@@ -203,6 +227,45 @@ public sealed class SqliteAnalysisCacheStore : IAnalysisCacheStore, ISearchIndex
             VALUES (2, datetime('now'), 'P4 FTS5 search index and static symbol reference graph');
             """;
         await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+
+        // Schema v3: additive navigation columns on ComparisonResults for direct history side-by-side diff
+        var existingCols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        await using (var infoCmd = conn.CreateCommand())
+        {
+            infoCmd.CommandText = "PRAGMA table_info(ComparisonResults);";
+            await using var r = await infoCmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await r.ReadAsync(ct).ConfigureAwait(false))
+                existingCols.Add(r.GetString(1));
+        }
+
+        var v3Columns = new (string Name, string SqlType)[]
+        {
+            ("RelativePathA", "TEXT"),
+            ("RelativePathB", "TEXT"),
+            ("ModulePathA", "TEXT"),
+            ("ModulePathB", "TEXT"),
+            ("TokenA", "INTEGER"),
+            ("TokenB", "INTEGER"),
+            ("MethodSignatureKey", "TEXT"),
+            ("AnalysisStatus", "TEXT")
+        };
+
+        foreach (var (colName, sqlType) in v3Columns)
+        {
+            if (existingCols.Contains(colName)) continue;
+            await using var alterCmd = conn.CreateCommand();
+            alterCmd.CommandText = $"ALTER TABLE ComparisonResults ADD COLUMN {colName} {sqlType};";
+            await alterCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        await using (var migCmd = conn.CreateCommand())
+        {
+            migCmd.CommandText = """
+                INSERT OR IGNORE INTO SchemaMigrations (Version, AppliedAtUtc, Description)
+                VALUES (3, datetime('now'), 'P7 ComparisonResults navigation columns for direct history side-by-side diff');
+                """;
+            await migCmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
     }
 
     private void RecoverCorruptDatabase()
@@ -299,7 +362,13 @@ public sealed class SqliteAnalysisCacheStore : IAnalysisCacheStore, ISearchIndex
             cmd.Parameters.AddWithValue("$o", optionsHash);
 
             var raw = await cmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-            return raw is byte[] gzBytes ? DecompressModel(gzBytes) : null;
+            if (raw is not byte[] gzBytes)
+                return null;
+
+            var model = DecompressModel(gzBytes);
+            if (model is not null)
+                await TouchAssemblyAccessTimeAsync(fileHash, engineVersion, analysisVersion, optionsHash, cancellationToken).ConfigureAwait(false);
+            return model;
         }
         catch (SqliteException ex) when (ex.SqliteErrorCode is 11 or 26)
         {
@@ -338,6 +407,9 @@ public sealed class SqliteAnalysisCacheStore : IAnalysisCacheStore, ISearchIndex
             await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
         finally { _writeLock.Release(); }
+
+        if (GetTotalDatabaseSizeBytes() > (long)_cacheMaxSizeMb * 1024L * 1024L)
+            await EnforceQuotaAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task SaveComparisonSessionAsync(ComparisonReportModel report, CancellationToken cancellationToken = default)
@@ -374,8 +446,10 @@ public sealed class SqliteAnalysisCacheStore : IAnalysisCacheStore, ISearchIndex
                 rCmd.Transaction = tx;
                 rCmd.CommandText = """
                     INSERT INTO ComparisonResults
-                        (SessionId, DifferenceType, ChangeCategory, Confidence, AssemblyName, TypeFullName, MemberName, Description, OldValue, NewValue)
-                    VALUES ($sid, $dt, $cc, $cf, $asm, $tp, $mb, $desc, $old, $new);
+                        (SessionId, DifferenceType, ChangeCategory, Confidence, AssemblyName, TypeFullName, MemberName, Description, OldValue, NewValue,
+                         RelativePathA, RelativePathB, ModulePathA, ModulePathB, TokenA, TokenB, MethodSignatureKey, AnalysisStatus)
+                    VALUES ($sid, $dt, $cc, $cf, $asm, $tp, $mb, $desc, $old, $new,
+                            $rpa, $rpb, $mpa, $mpb, $ta, $tb, $sig, $st);
                     """;
                 var pSid = rCmd.Parameters.Add("$sid", SqliteType.Text);
                 var pDt = rCmd.Parameters.Add("$dt", SqliteType.Text);
@@ -387,6 +461,14 @@ public sealed class SqliteAnalysisCacheStore : IAnalysisCacheStore, ISearchIndex
                 var pDesc = rCmd.Parameters.Add("$desc", SqliteType.Text);
                 var pOld = rCmd.Parameters.Add("$old", SqliteType.Text);
                 var pNew = rCmd.Parameters.Add("$new", SqliteType.Text);
+                var pRpa = rCmd.Parameters.Add("$rpa", SqliteType.Text);
+                var pRpb = rCmd.Parameters.Add("$rpb", SqliteType.Text);
+                var pMpa = rCmd.Parameters.Add("$mpa", SqliteType.Text);
+                var pMpb = rCmd.Parameters.Add("$mpb", SqliteType.Text);
+                var pTa = rCmd.Parameters.Add("$ta", SqliteType.Integer);
+                var pTb = rCmd.Parameters.Add("$tb", SqliteType.Integer);
+                var pSig = rCmd.Parameters.Add("$sig", SqliteType.Text);
+                var pSt = rCmd.Parameters.Add("$st", SqliteType.Text);
 
                 pSid.Value = report.SessionId;
                 foreach (var asm in report.Assemblies)
@@ -402,6 +484,14 @@ public sealed class SqliteAnalysisCacheStore : IAnalysisCacheStore, ISearchIndex
                         pDesc.Value = d.ChangeDescription;
                         pOld.Value = (object?)d.OldValue ?? DBNull.Value;
                         pNew.Value = (object?)d.NewValue ?? DBNull.Value;
+                        pRpa.Value = (object?)d.RelativePathA ?? DBNull.Value;
+                        pRpb.Value = (object?)d.RelativePathB ?? DBNull.Value;
+                        pMpa.Value = (object?)d.ModulePathA ?? DBNull.Value;
+                        pMpb.Value = (object?)d.ModulePathB ?? DBNull.Value;
+                        pTa.Value = d.TokenA.HasValue ? d.TokenA.Value : DBNull.Value;
+                        pTb.Value = d.TokenB.HasValue ? d.TokenB.Value : DBNull.Value;
+                        pSig.Value = (object?)d.MethodSignatureKey ?? DBNull.Value;
+                        pSt.Value = d.AnalysisStatus.ToString();
                         await rCmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                     }
                 }
@@ -472,7 +562,8 @@ public sealed class SqliteAnalysisCacheStore : IAnalysisCacheStore, ISearchIndex
         await using (var rCmd = conn.CreateCommand())
         {
             rCmd.CommandText = """
-                SELECT ResultId, DifferenceType, ChangeCategory, Confidence, AssemblyName, TypeFullName, MemberName, Description, OldValue, NewValue
+                SELECT ResultId, DifferenceType, ChangeCategory, Confidence, AssemblyName, TypeFullName, MemberName, Description, OldValue, NewValue,
+                       RelativePathA, RelativePathB, ModulePathA, ModulePathB, TokenA, TokenB, MethodSignatureKey, AnalysisStatus
                 FROM ComparisonResults WHERE SessionId = $id ORDER BY ResultId;
                 """;
             rCmd.Parameters.AddWithValue("$id", sessionId);
@@ -482,14 +573,24 @@ public sealed class SqliteAnalysisCacheStore : IAnalysisCacheStore, ISearchIndex
                 Enum.TryParse<DifferenceType>(r.GetString(1), out var dt);
                 Enum.TryParse<ChangeCategory>(r.GetString(2), out var cc);
                 Enum.TryParse<AnalysisConfidence>(r.GetString(3), out var cf);
+                var status = !r.IsDBNull(17) && Enum.TryParse<AnalysisStatus>(r.GetString(17), out var parsedStatus)
+                    ? parsedStatus
+                    : (dt == DifferenceType.Unknown ? AnalysisStatus.Unknown : AnalysisStatus.Completed);
                 diffs.Add(new DifferenceModel(
-                    $"hist-{r.GetInt64(0)}", dt, r.GetString(4), null, null, null, null, null, null,
+                    $"hist-{r.GetInt64(0)}", dt, r.GetString(4),
+                    r.IsDBNull(10) ? null : r.GetString(10),
+                    r.IsDBNull(11) ? null : r.GetString(11),
+                    r.IsDBNull(12) ? null : r.GetString(12),
+                    r.IsDBNull(13) ? null : r.GetString(13),
+                    r.IsDBNull(14) ? null : r.GetInt32(14),
+                    r.IsDBNull(15) ? null : r.GetInt32(15),
                     r.IsDBNull(5) ? null : r.GetString(5),
                     r.IsDBNull(6) ? null : r.GetString(6),
-                    null, cc, r.GetString(7),
+                    r.IsDBNull(16) ? null : r.GetString(16),
+                    cc, r.GetString(7),
                     r.IsDBNull(8) ? null : r.GetString(8),
                     r.IsDBNull(9) ? null : r.GetString(9),
-                    cf, AnalysisStatus.Completed));
+                    cf, status));
             }
         }
         return (session, diffs);
@@ -615,6 +716,9 @@ public sealed class SqliteAnalysisCacheStore : IAnalysisCacheStore, ISearchIndex
             await tx.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
         finally { _writeLock.Release(); }
+
+        if (GetTotalDatabaseSizeBytes() > (long)_cacheMaxSizeMb * 1024L * 1024L)
+            await EnforceQuotaAsync(cancellationToken).ConfigureAwait(false);
     }
 
     public async Task IndexDecompiledTextAsync(
@@ -701,10 +805,12 @@ public sealed class SqliteAnalysisCacheStore : IAnalysisCacheStore, ISearchIndex
                 FROM SearchIndex
                 WHERE (DisplayName LIKE $like OR BodyText LIKE $like)
                 AND ($k IS NULL OR EntityKind = $k)
+                AND ($a IS NULL OR AssemblyName = $a)
                 LIMIT $lim;
                 """;
             fb.Parameters.AddWithValue("$like", $"%{query.Query.Trim()}%");
             fb.Parameters.AddWithValue("$k", (object?)kindFilter ?? DBNull.Value);
+            fb.Parameters.AddWithValue("$a", string.IsNullOrWhiteSpace(query.AssemblyFilter) ? DBNull.Value : query.AssemblyFilter);
             fb.Parameters.AddWithValue("$lim", Math.Clamp(query.Limit, 1, 1000));
             await using var r = await fb.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await r.ReadAsync(cancellationToken).ConfigureAwait(false))
@@ -783,10 +889,63 @@ public sealed class SqliteAnalysisCacheStore : IAnalysisCacheStore, ISearchIndex
         return new ReferenceAnalysisResult(needle, incoming, outgoing, impls);
     }
 
+    public Task<int> EnforceQuotaAsync(CancellationToken cancellationToken = default)
+        => EnforceQuotaBytesAsync((long)_cacheMaxSizeMb * 1024L * 1024L, cancellationToken);
+
+    public async Task<int> EnforceQuotaBytesAsync(long maxBytes, CancellationToken cancellationToken = default)
+    {
+        if (maxBytes <= 0) return 0;
+        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        if (GetTotalDatabaseSizeBytes() <= maxBytes)
+            return 0;
+
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (GetTotalDatabaseSizeBytes() <= maxBytes)
+                return 0;
+
+            int totalDeleted = 0;
+            await using var conn = new SqliteConnection(_connectionString);
+            await conn.OpenAsync(cancellationToken).ConfigureAwait(false);
+
+            await ReclaimDiskSpaceAsync(conn, cancellationToken).ConfigureAwait(false);
+            if (GetTotalDatabaseSizeBytes() <= maxBytes)
+                return 0;
+
+            for (int round = 0; round < 64; round++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                long currentBytes = GetTotalDatabaseSizeBytes();
+                if (currentBytes <= maxBytes)
+                    break;
+
+                long targetBytesToFree = currentBytes - maxBytes;
+                int deleted = await DeleteOldestBatchAsync(conn, targetBytesToFree, cancellationToken).ConfigureAwait(false);
+                if (deleted == 0)
+                    break;
+
+                totalDeleted += deleted;
+                await ReclaimDiskSpaceAsync(conn, cancellationToken).ConfigureAwait(false);
+                if (GetTotalDatabaseSizeBytes() <= maxBytes)
+                    break;
+            }
+
+            if (totalDeleted > 0)
+                _logger?.LogInformation("Evicted {Count} cache entries to enforce {MaxBytes} byte quota at {DbPath}", totalDeleted, maxBytes, _dbPath);
+
+            return totalDeleted;
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
     public async Task<CacheStats> GetStatsAsync(CancellationToken cancellationToken = default)
     {
         await InitializeAsync(cancellationToken).ConfigureAwait(false);
-        long size = File.Exists(_dbPath) ? new FileInfo(_dbPath).Length : 0;
+        long size = GetTotalDatabaseSizeBytes();
         await using var conn = new SqliteConnection(_connectionString);
         await conn.OpenAsync(cancellationToken).ConfigureAwait(false);
 
@@ -794,7 +953,7 @@ public sealed class SqliteAnalysisCacheStore : IAnalysisCacheStore, ISearchIndex
         int asmCount = await ScalarCountAsync(conn, "SELECT COUNT(*) FROM AssemblyCache;", cancellationToken).ConfigureAwait(false);
         int sesCount = await ScalarCountAsync(conn, "SELECT COUNT(*) FROM ComparisonSessions;", cancellationToken).ConfigureAwait(false);
 
-        return new CacheStats(_dbPath, size, fhCount, asmCount, sesCount);
+        return new CacheStats(_dbPath, size, fhCount, asmCount, sesCount, _cacheMaxSizeMb);
     }
 
     public async Task ClearAllAsync(CancellationToken cancellationToken = default)
@@ -814,11 +973,193 @@ public sealed class SqliteAnalysisCacheStore : IAnalysisCacheStore, ISearchIndex
                 DELETE FROM IndexedAssemblies;
                 DELETE FROM SymbolReferences;
                 DELETE FROM SearchIndex;
+                PRAGMA auto_vacuum = INCREMENTAL;
                 VACUUM;
+                PRAGMA wal_checkpoint(TRUNCATE);
                 """;
             await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
         finally { _writeLock.Release(); }
+    }
+
+    private long GetTotalDatabaseSizeBytes()
+    {
+        long total = 0;
+        foreach (var suffix in new[] { "", "-wal", "-shm" })
+        {
+            var path = _dbPath + suffix;
+            try
+            {
+                if (File.Exists(path))
+                    total += new FileInfo(path).Length;
+            }
+            catch
+            {
+                // Ignore transient file access races while sizing
+            }
+        }
+        return total;
+    }
+
+    private async Task TouchAssemblyAccessTimeAsync(
+        string fileHash, string engineVersion, string analysisVersion, string optionsHash, CancellationToken ct)
+    {
+        try
+        {
+            await _writeLock.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await using var conn = new SqliteConnection(_connectionString);
+                await conn.OpenAsync(ct).ConfigureAwait(false);
+                await using var cmd = conn.CreateCommand();
+                cmd.CommandText = """
+                    UPDATE AssemblyCache
+                    SET LastAccessedAtUtc = $now
+                    WHERE FileHash = $h AND EngineVersion = $e AND AnalysisVersion = $a AND OptionsHash = $o;
+                    """;
+                cmd.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O"));
+                cmd.Parameters.AddWithValue("$h", fileHash);
+                cmd.Parameters.AddWithValue("$e", engineVersion);
+                cmd.Parameters.AddWithValue("$a", analysisVersion);
+                cmd.Parameters.AddWithValue("$o", optionsHash);
+                await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                _writeLock.Release();
+            }
+        }
+        catch
+        {
+            // Updating LRU timestamp must never break a cache hit read
+        }
+    }
+
+    private static async Task<int> DeleteOldestBatchAsync(SqliteConnection conn, long targetBytesToFree, CancellationToken ct)
+    {
+        // 1. Prefer evicting least recently accessed AssemblyCache blobs first,
+        //    collecting just enough oldest entries to cover targetBytesToFree (min 1)
+        //    so hot recently-accessed entries are preserved.
+        var rowIdsToDelete = new List<long>();
+        long accumulatedBytes = 0;
+        await using (var sel = conn.CreateCommand())
+        {
+            sel.CommandText = """
+                SELECT rowid, PayloadBytes FROM AssemblyCache
+                ORDER BY LastAccessedAtUtc ASC
+                LIMIT 50;
+                """;
+            await using var r = await sel.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await r.ReadAsync(ct).ConfigureAwait(false))
+            {
+                rowIdsToDelete.Add(r.GetInt64(0));
+                accumulatedBytes += Math.Max(0L, r.GetInt64(1));
+                if (accumulatedBytes >= targetBytesToFree)
+                    break;
+            }
+        }
+
+        if (rowIdsToDelete.Count > 0)
+        {
+            await using var cmd = conn.CreateCommand();
+            var idParams = new List<string>(rowIdsToDelete.Count);
+            for (int i = 0; i < rowIdsToDelete.Count; i++)
+            {
+                var pName = $"$r{i}";
+                idParams.Add(pName);
+                cmd.Parameters.AddWithValue(pName, rowIdsToDelete[i]);
+            }
+            cmd.CommandText = $"DELETE FROM AssemblyCache WHERE rowid IN ({string.Join(", ", idParams)});";
+            int n = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            if (n > 0) return n;
+        }
+
+        // 2. Next evict oldest FileHashCache entries
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                DELETE FROM FileHashCache
+                WHERE rowid IN (
+                    SELECT rowid FROM FileHashCache
+                    ORDER BY UpdatedAtUtc ASC
+                    LIMIT 50
+                );
+                """;
+            int n = await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            if (n > 0) return n;
+        }
+
+        // 3. Next evict oldest IndexedAssemblies and their FTS5/reference rows
+        var hashesToDrop = new List<string>();
+        await using (var sel = conn.CreateCommand())
+        {
+            sel.CommandText = """
+                SELECT FileHash FROM IndexedAssemblies
+                ORDER BY IndexedAtUtc ASC
+                LIMIT 5;
+                """;
+            await using var r = await sel.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await r.ReadAsync(ct).ConfigureAwait(false))
+                hashesToDrop.Add(r.GetString(0));
+        }
+
+        if (hashesToDrop.Count > 0)
+        {
+            await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct).ConfigureAwait(false);
+            foreach (var h in hashesToDrop)
+            {
+                await using var del = conn.CreateCommand();
+                del.Transaction = tx;
+                del.CommandText = """
+                    DELETE FROM SearchIndex WHERE FileHash = $h;
+                    DELETE FROM SymbolReferences WHERE FileHash = $h;
+                    DELETE FROM IndexedAssemblies WHERE FileHash = $h;
+                    """;
+                del.Parameters.AddWithValue("$h", h);
+                await del.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+            await tx.CommitAsync(ct).ConfigureAwait(false);
+            return hashesToDrop.Count;
+        }
+
+        // 4. Finally evict oldest ComparisonSessions (cascades ComparisonResults)
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                DELETE FROM ComparisonSessions
+                WHERE SessionId IN (
+                    SELECT SessionId FROM ComparisonSessions
+                    ORDER BY CreatedAtUtc ASC
+                    LIMIT 5
+                );
+                """;
+            return await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task ReclaimDiskSpaceAsync(SqliteConnection conn, CancellationToken ct)
+    {
+        int autoVacuum;
+        await using (var avCmd = conn.CreateCommand())
+        {
+            avCmd.CommandText = "PRAGMA auto_vacuum;";
+            autoVacuum = Convert.ToInt32(await avCmd.ExecuteScalarAsync(ct).ConfigureAwait(false));
+        }
+
+        await using var cmd = conn.CreateCommand();
+        if (autoVacuum == 2)
+        {
+            cmd.CommandText = "PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);";
+        }
+        else if (autoVacuum == 0)
+        {
+            cmd.CommandText = "PRAGMA auto_vacuum = INCREMENTAL; VACUUM; PRAGMA wal_checkpoint(TRUNCATE);";
+        }
+        else
+        {
+            cmd.CommandText = "PRAGMA wal_checkpoint(TRUNCATE);";
+        }
+        await cmd.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
     private static string BuildSafeFtsQuery(string raw)

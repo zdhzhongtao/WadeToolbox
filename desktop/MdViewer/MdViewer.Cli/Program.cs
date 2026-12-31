@@ -77,6 +77,17 @@ namespace MdViewer.Cli
                 {
                     case "search":
                         return RunSearch(args, dataDir, stdout, stderr);
+                    case "links":
+                    case "backlinks":
+                        return RunLinks(args, dataDir, stdout, stderr);
+                    case "tags":
+                        return RunTags(args, dataDir, stdout, stderr);
+                    case "files":
+                        return RunFiles(args, dataDir, stdout, stderr);
+                    case "snapshot":
+                        return RunSnapshot(args, dataDir, stdout, stderr);
+                    case "mcp":
+                        return RunMcp(args, dataDir);
                     case "outline":
                         return RunOutline(args, stdout, stderr);
                     case "tasks":
@@ -141,11 +152,17 @@ namespace MdViewer.Cli
             string tag = null;
             int limit = 50;
             bool json = false;
+            bool useRegex = false;
+            bool caseSensitive = false;
+            bool fuzzy = false;
 
             for (int i = 1; i < args.Length; i++)
             {
                 string a = args[i];
                 if (a == "--json") json = true;
+                else if (a == "--regex") useRegex = true;
+                else if (a == "--case-sensitive") caseSensitive = true;
+                else if (a == "--fuzzy") fuzzy = true;
                 else if (a == "--root" && i + 1 < args.Length) roots.Add(args[++i]);
                 else if (a == "--tag" && i + 1 < args.Length) tag = args[++i];
                 else if (a == "--limit" && i + 1 < args.Length && int.TryParse(args[++i], out int lim) && lim > 0) limit = lim;
@@ -156,7 +173,7 @@ namespace MdViewer.Cli
             string query = string.Join(" ", queryParts).Trim();
             if (query.Length == 0 && string.IsNullOrWhiteSpace(tag))
             {
-                stderr.WriteLine("用法：MdViewer.Cli search <query> [--root <dir>] [--tag <tag>] [--limit 50] [--json]");
+                stderr.WriteLine("用法：MdViewer.Cli search <query> [--root <dir>] [--tag <tag>] [--regex] [--case-sensitive] [--fuzzy] [--limit 50] [--json]");
                 return ExitError;
             }
 
@@ -167,11 +184,20 @@ namespace MdViewer.Cli
                 return ExitError;
             }
 
+            if (useRegex && query.Length > 0 && !SearchMatcher.TryValidateRegex(query, caseSensitive, out _, out string rxErr))
+            {
+                stderr.WriteLine(rxErr);
+                return ExitError;
+            }
+
             var index = new WorkspaceIndex();
             index.BuildOrRefresh(effectiveRoots);
             var hits = index.Search(query, new WorkspaceSearchOptions
             {
                 Tag = tag,
+                UseRegex = useRegex,
+                CaseSensitive = caseSensitive,
+                Fuzzy = fuzzy,
                 Limit = limit
             });
 
@@ -535,15 +561,353 @@ namespace MdViewer.Cli
             return ExitOk;
         }
 
+        private static int RunLinks(string[] args, string dataDir, TextWriter stdout, TextWriter stderr)
+        {
+            var roots = new List<string>();
+            string file = null;
+            bool json = false;
+
+            for (int i = 1; i < args.Length; i++)
+            {
+                string a = args[i];
+                if (a == "--json") json = true;
+                else if (a == "--root" && i + 1 < args.Length) roots.Add(args[++i]);
+                else if (!a.StartsWith("-", StringComparison.Ordinal) && file == null) file = a;
+                else { stderr.WriteLine("不支持的参数：" + a); return ExitError; }
+            }
+
+            if (string.IsNullOrWhiteSpace(file))
+            {
+                stderr.WriteLine("用法：MdViewer.Cli links <file> [--root <dir>] [--json]");
+                return ExitError;
+            }
+
+            string full = Path.GetFullPath(file.Trim().Trim('"'));
+            if (!File.Exists(full))
+            {
+                stderr.WriteLine("文件不存在：" + full);
+                return ExitError;
+            }
+
+            var effectiveRoots = ResolveRoots(roots, dataDir);
+            if (effectiveRoots.Count == 0) effectiveRoots.Add(Path.GetDirectoryName(full));
+
+            var index = new WorkspaceIndex();
+            index.BuildOrRefresh(effectiveRoots);
+            var outgoing = index.GetOutgoingLinks(full);
+            var backlinks = index.GetBacklinks(full);
+
+            if (json)
+            {
+                stdout.WriteLine(JsonSerializer.Serialize(new
+                {
+                    path = full,
+                    outgoing = outgoing.Select(o => new { target = o.Target, resolvedPath = o.ResolvedPath, exists = o.Exists, snippet = o.Snippet }),
+                    backlinks = backlinks.Select(b => new { path = b.Path, relativePath = b.RelativePath, title = b.Title, snippet = b.Snippet })
+                }, JsonOpts));
+            }
+            else
+            {
+                stdout.WriteLine("正向双链 (" + outgoing.Count + "):");
+                foreach (var o in outgoing)
+                    stdout.WriteLine(string.Format("  -> [[{0}]] {1}", o.Target, o.Exists ? ("(" + o.ResolvedPath + ")") : "[缺失]"));
+                stdout.WriteLine("反向链接 (" + backlinks.Count + "):");
+                foreach (var b in backlinks)
+                    stdout.WriteLine(string.Format("  <- {0} ({1})", b.Title, b.RelativePath));
+            }
+
+            return (outgoing.Count > 0 || backlinks.Count > 0) ? ExitOk : ExitNoMatch;
+        }
+
+        private static int RunTags(string[] args, string dataDir, TextWriter stdout, TextWriter stderr)
+        {
+            var roots = new List<string>();
+            string tagFilter = null;
+            bool json = false;
+
+            for (int i = 1; i < args.Length; i++)
+            {
+                string a = args[i];
+                if (a == "--json") json = true;
+                else if (a == "--root" && i + 1 < args.Length) roots.Add(args[++i]);
+                else if (a == "--tag" && i + 1 < args.Length) tagFilter = args[++i];
+                else { stderr.WriteLine("不支持的参数：" + a); return ExitError; }
+            }
+
+            var effectiveRoots = ResolveRoots(roots, dataDir);
+            if (effectiveRoots.Count == 0)
+            {
+                stderr.WriteLine("未指定 --root 且 MdViewer 配置中无有效书库目录。");
+                return ExitError;
+            }
+
+            var index = new WorkspaceIndex();
+            index.BuildOrRefresh(effectiveRoots);
+
+            if (!string.IsNullOrWhiteSpace(tagFilter))
+            {
+                var docs = index.GetDocumentsByTag(tagFilter);
+                if (json)
+                {
+                    stdout.WriteLine(JsonSerializer.Serialize(new
+                    {
+                        tag = tagFilter,
+                        count = docs.Count,
+                        documents = docs.Select(d => new { path = d.Path, relativePath = d.RelativePath, title = d.Title })
+                    }, JsonOpts));
+                }
+                else
+                {
+                    foreach (var d in docs)
+                        stdout.WriteLine(string.Format("{0}  ({1})", d.Title, d.RelativePath));
+                }
+                return docs.Count > 0 ? ExitOk : ExitNoMatch;
+            }
+
+            var tags = index.GetAllTags();
+            if (json)
+            {
+                stdout.WriteLine(JsonSerializer.Serialize(new
+                {
+                    count = tags.Count,
+                    tags = tags.Select(t => new { tag = t.Tag, count = t.Count })
+                }, JsonOpts));
+            }
+            else
+            {
+                foreach (var t in tags)
+                    stdout.WriteLine(string.Format("#{0} ({1})", t.Tag, t.Count));
+            }
+            return tags.Count > 0 ? ExitOk : ExitNoMatch;
+        }
+
+        private static int RunFiles(string[] args, string dataDir, TextWriter stdout, TextWriter stderr)
+        {
+            var roots = new List<string>();
+            string query = null;
+            int limit = 200;
+            bool json = false;
+
+            for (int i = 1; i < args.Length; i++)
+            {
+                string a = args[i];
+                if (a == "--json") json = true;
+                else if (a == "--root" && i + 1 < args.Length) roots.Add(args[++i]);
+                else if (a == "--query" && i + 1 < args.Length) query = args[++i];
+                else if (a == "--limit" && i + 1 < args.Length && int.TryParse(args[++i], out int lim) && lim > 0) limit = lim;
+                else { stderr.WriteLine("不支持的参数：" + a); return ExitError; }
+            }
+
+            var effectiveRoots = ResolveRoots(roots, dataDir);
+            if (effectiveRoots.Count == 0)
+            {
+                stderr.WriteLine("未指定 --root 且 MdViewer 配置中无有效书库目录。");
+                return ExitError;
+            }
+
+            var index = new WorkspaceIndex();
+            index.BuildOrRefresh(effectiveRoots);
+            var files = index.ListFiles(query, limit);
+
+            if (json)
+            {
+                stdout.WriteLine(JsonSerializer.Serialize(new
+                {
+                    count = files.Count,
+                    files = files.Select(f => new
+                    {
+                        path = f.Path,
+                        relativePath = f.RelativePath,
+                        title = f.Title,
+                        tags = f.Tags,
+                        headingCount = f.Headings?.Count ?? 0,
+                        taskCount = f.Tasks?.Count ?? 0
+                    })
+                }, JsonOpts));
+            }
+            else
+            {
+                foreach (var f in files)
+                    stdout.WriteLine(string.Format("{0}  ({1})", f.RelativePath, f.Title));
+            }
+            return files.Count > 0 ? ExitOk : ExitNoMatch;
+        }
+
+        private static int RunSnapshot(string[] args, string dataDir, TextWriter stdout, TextWriter stderr)
+        {
+            if (args.Length < 2)
+            {
+                stderr.WriteLine("用法：MdViewer.Cli snapshot create|list|diff|restore ...");
+                return ExitError;
+            }
+
+            string sub = (args[1] ?? string.Empty).Trim().ToLowerInvariant();
+            var roots = new List<string>();
+            string label = null;
+            string reason = WorkspaceSnapshotStore.ReasonAgent;
+            string sessionId = null;
+            string relFile = null;
+            int? hunkIndex = null;
+            bool json = false;
+
+            for (int i = 2; i < args.Length; i++)
+            {
+                string a = args[i];
+                if (a == "--json") json = true;
+                else if (a == "--root" && i + 1 < args.Length) roots.Add(args[++i]);
+                else if (a == "--label" && i + 1 < args.Length) label = args[++i];
+                else if (a == "--reason" && i + 1 < args.Length) reason = args[++i];
+                else if (a == "--file" && i + 1 < args.Length) relFile = args[++i];
+                else if (a == "--hunk" && i + 1 < args.Length && int.TryParse(args[++i], out int hk)) hunkIndex = hk;
+                else if (!a.StartsWith("-", StringComparison.Ordinal) && sessionId == null) sessionId = a;
+                else { stderr.WriteLine("不支持的参数：" + a); return ExitError; }
+            }
+
+            if (sub == "create")
+            {
+                var effectiveRoots = ResolveRoots(roots, dataDir);
+                if (effectiveRoots.Count == 0)
+                {
+                    stderr.WriteLine("未指定 --root 且 MdViewer 配置中无有效书库目录。");
+                    return ExitError;
+                }
+                var session = WorkspaceSnapshotStore.Capture(dataDir, effectiveRoots[0], reason, label);
+                if (session == null) { stderr.WriteLine("拍摄快照失败"); return ExitError; }
+                if (json)
+                {
+                    stdout.WriteLine(JsonSerializer.Serialize(new
+                    {
+                        id = session.Id,
+                        rootPath = session.RootPath,
+                        timestamp = session.Timestamp,
+                        reason = session.Reason,
+                        label = session.Label,
+                        fileCount = session.FileCount,
+                        totalBytes = session.TotalBytes
+                    }, JsonOpts));
+                }
+                else
+                {
+                    stdout.WriteLine("已拍摄快照：" + session.Id + " (" + session.FileCount + " 文件)");
+                }
+                return ExitOk;
+            }
+
+            if (sub == "list")
+            {
+                string rootFilter = roots.Count > 0 ? Path.GetFullPath(roots[0].Trim().Trim('"')) : null;
+                var list = WorkspaceSnapshotStore.ListSessions(dataDir, rootFilter);
+                if (json)
+                {
+                    stdout.WriteLine(JsonSerializer.Serialize(new
+                    {
+                        count = list.Count,
+                        sessions = list.Select(s => new
+                        {
+                            id = s.Id,
+                            rootPath = s.RootPath,
+                            timestamp = s.Timestamp,
+                            reason = s.Reason,
+                            label = s.Label,
+                            fileCount = s.FileCount,
+                            totalBytes = s.TotalBytes
+                        })
+                    }, JsonOpts));
+                }
+                else
+                {
+                    foreach (var s in list)
+                        stdout.WriteLine(string.Format("{0}  [{1}]  {2}  ({3} 文件)", s.Id, s.Reason, s.RootPath, s.FileCount));
+                }
+                return list.Count > 0 ? ExitOk : ExitNoMatch;
+            }
+
+            if (sub == "diff")
+            {
+                if (string.IsNullOrWhiteSpace(sessionId)) { stderr.WriteLine("缺少 sessionId"); return ExitError; }
+                var session = WorkspaceSnapshotStore.GetSession(dataDir, sessionId);
+                if (session == null) { stderr.WriteLine("找不到快照会话：" + sessionId); return ExitError; }
+                var changes = WorkspaceSnapshotStore.ComputeDiff(dataDir, session);
+                if (json)
+                {
+                    stdout.WriteLine(JsonSerializer.Serialize(new
+                    {
+                        sessionId = session.Id,
+                        rootPath = session.RootPath,
+                        count = changes.Count,
+                        changes = changes.Select(c => new
+                        {
+                            relativePath = c.RelativePath,
+                            kind = c.Kind,
+                            addedLines = c.AddedLines,
+                            removedLines = c.RemovedLines
+                        })
+                    }, JsonOpts));
+                }
+                else
+                {
+                    foreach (var c in changes)
+                        stdout.WriteLine(string.Format("[{0}] {1} (+{2}/-{3})", c.Kind, c.RelativePath, c.AddedLines, c.RemovedLines));
+                }
+                return changes.Count > 0 ? ExitOk : ExitNoMatch;
+            }
+
+            if (sub == "restore")
+            {
+                if (string.IsNullOrWhiteSpace(sessionId)) { stderr.WriteLine("缺少 sessionId"); return ExitError; }
+                var session = WorkspaceSnapshotStore.GetSession(dataDir, sessionId);
+                if (session == null) { stderr.WriteLine("找不到快照会话：" + sessionId); return ExitError; }
+
+                if (!string.IsNullOrWhiteSpace(relFile))
+                {
+                    bool ok = hunkIndex.HasValue
+                        ? WorkspaceSnapshotStore.RestoreHunk(dataDir, session, relFile, hunkIndex.Value, out string err)
+                        : WorkspaceSnapshotStore.RestoreFile(dataDir, session, relFile, out err);
+                    if (!ok) { stderr.WriteLine(err ?? "恢复失败"); return ExitError; }
+                    if (json)
+                        stdout.WriteLine(JsonSerializer.Serialize(new { success = true, sessionId, file = relFile, hunk = hunkIndex }, JsonOpts));
+                    else
+                        stdout.WriteLine("已恢复：" + relFile + (hunkIndex.HasValue ? (" 块 #" + hunkIndex.Value) : string.Empty));
+                    return ExitOk;
+                }
+
+                var res = WorkspaceSnapshotStore.RestoreSession(dataDir, session);
+                if (json)
+                    stdout.WriteLine(JsonSerializer.Serialize(new { success = res.Errors.Count == 0, sessionId, restoredFiles = res.RestoredFiles, recycledFiles = res.RecycledFiles, backupSessionId = res.BackupSessionId, errors = res.Errors }, JsonOpts));
+                else
+                    stdout.WriteLine(string.Format("已回滚会话：恢复 {0} 个、回收 {1} 个", res.RestoredFiles, res.RecycledFiles));
+                return res.Errors.Count == 0 ? ExitOk : ExitError;
+            }
+
+            stderr.WriteLine("未知 snapshot 子命令：" + sub);
+            return ExitError;
+        }
+
+        private static int RunMcp(string[] args, string dataDir)
+        {
+            var roots = new List<string>();
+            for (int i = 1; i < args.Length; i++)
+            {
+                if (args[i] == "--root" && i + 1 < args.Length) roots.Add(args[++i]);
+            }
+            var effectiveRoots = ResolveRoots(roots, dataDir);
+            return McpServer.Run(Console.In, Console.Out, effectiveRoots, dataDir);
+        }
+
         private static void PrintHelp(TextWriter w)
         {
-            w.WriteLine("MdViewer.Cli " + VersionText + " — MdViewer 书库索引、大纲、待办、批注与文档转换命令行工具");
+            w.WriteLine("MdViewer.Cli " + VersionText + " — MdViewer 书库索引、双链、大纲、快照与 stdio MCP 工具");
             w.WriteLine();
             w.WriteLine("用法：");
-            w.WriteLine("  MdViewer.Cli search <query> [--root <dir>] [--tag <tag>] [--limit 50] [--json]");
+            w.WriteLine("  MdViewer.Cli search <query> [--root <dir>] [--tag <tag>] [--regex] [--case-sensitive] [--fuzzy] [--limit 50] [--json]");
             w.WriteLine("  MdViewer.Cli outline <file> [--json]");
+            w.WriteLine("  MdViewer.Cli links <file> [--root <dir>] [--json]");
+            w.WriteLine("  MdViewer.Cli tags [--root <dir>] [--tag <name>] [--json]");
+            w.WriteLine("  MdViewer.Cli files [--root <dir>] [--query <q>] [--limit 200] [--json]");
             w.WriteLine("  MdViewer.Cli tasks [--root <dir>] [--status open|done|all] [--json]");
             w.WriteLine("  MdViewer.Cli notes [file] [--json]");
+            w.WriteLine("  MdViewer.Cli snapshot create|list|diff|restore ... [--json]");
+            w.WriteLine("  MdViewer.Cli mcp [--root <dir>]");
             w.WriteLine("  MdViewer.Cli convert <input> [-o <out.md>] [--json]");
             w.WriteLine("  MdViewer.Cli export <file> --format html|docx -o <out>");
             w.WriteLine("  MdViewer.Cli --version | --help");

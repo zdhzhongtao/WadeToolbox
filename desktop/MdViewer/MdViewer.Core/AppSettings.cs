@@ -229,6 +229,14 @@ namespace MdViewer.Core
 
         /// <summary>编辑态打字机模式：自动将光标所在行滚动到视口中央。</summary>
         public bool TypewriterMode { get; set; }
+
+        // ───────────────────────── 0.9.14 新增 ─────────────────────────
+
+        /// <summary>删除图片链接并保存时，自动将不再被引用的受管附件移入回收站。</summary>
+        public bool RecycleUnusedAssets { get; set; } = true;
+
+        /// <summary>即时渲染编辑态下，在光标所在块下方原地实时预览图片 / 图表 / 公式。</summary>
+        public bool EditInlinePreview { get; set; } = true;
     }
 
     public static class SettingsStore

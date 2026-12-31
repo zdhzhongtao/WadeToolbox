@@ -120,6 +120,16 @@ namespace MdViewer
 
         private void OnSourceRenamed(object sender, RenamedEventArgs e)
         {
+            if (!App.Settings.AutoReload || _suppressSelfTaskWatch || _suppressSelfSaveWatch) return;
+
+            // 许多编辑器和 Agent 通过「写临时文件 → 原子 rename 覆盖目标」保存：
+            // 当 FullPath 仍等于当前文档路径时，等同于文件被写入，应自动热重载并保持滚动位置。
+            if (!string.IsNullOrEmpty(_currentPath) && NoteStore.SamePath(e.FullPath, _currentPath))
+            {
+                OnSourceTouched(sender, e);
+                return;
+            }
+
             Dispatcher.BeginInvoke(new Action(() =>
             {
                 _reloadTimer.Stop();
@@ -239,10 +249,18 @@ namespace MdViewer
             }
 
             List<DiffLineRange> changedRanges = null;
+            string prevText = _currentText;
             if (auto && changed && _currentMode == ModeRead)
             {
-                string prevText = _currentText;
                 changedRanges = await Task.Run(() => TextDiff.ComputeChangedNewLines(prevText, text));
+            }
+
+            // 外部修改若在当前阅读位置上方增删行，用行级 Diff 将旧源码行号映射到新行号以防滚动漂移
+            if (changed && _restoreSourceLine >= 0)
+            {
+                int oldLine = _restoreSourceLine;
+                _restoreSourceLine = await Task.Run(() => TextDiff.MapLine(prevText, text, oldLine));
+                if (seq != _openSeq) return;
             }
 
             bool needLines = true;
@@ -256,10 +274,15 @@ namespace MdViewer
             _lastKnownDiskText = text;
             _currentText = text;
             _pendingChangedRanges = changedRanges;
-            HideExternalConflictBanner();
+            _reloadPreserveScroll = true;
             _editRenderAllowed = true;
             try { Render(prepared); }
-            finally { _editRenderAllowed = false; }
+            finally
+            {
+                _editRenderAllowed = false;
+                _reloadPreserveScroll = false;
+            }
+            HideExternalConflictBanner();
 
             if (auto && changedRanges != null && changedRanges.Count > 0)
                 ShowReloadHint(string.Format("外部已更新（{0} 处变更）", changedRanges.Count), true);
@@ -433,6 +456,7 @@ namespace MdViewer
             PostSidebarStateToPage();
             PostToPage("typewriterMode", App.Settings.TypewriterMode ? "1" : "0");
             PostToPage("editCtrlKLink", App.Settings.EditCtrlKInsertsLink ? "1" : "0");
+            PostToPage("editInlinePreview", App.Settings.EditInlinePreview ? "1" : "0");
         }
 
         /// <summary>自定义 CSS 皮肤或大纲层级变化时立即重渲染当前文档，保留滚动位置。</summary>

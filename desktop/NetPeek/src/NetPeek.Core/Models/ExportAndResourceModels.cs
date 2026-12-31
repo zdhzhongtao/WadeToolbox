@@ -52,6 +52,18 @@ public sealed record ComparisonSessionSummary(
     DateTimeOffset CreatedAtUtc,
     ComparisonSummary Summary);
 
+public enum RecentOpenKind
+{
+    File,
+    Folder,
+    SolutionZip
+}
+
+public sealed record RecentOpenEntry(
+    string Path,
+    RecentOpenKind Kind,
+    DateTimeOffset LastOpenedUtc);
+
 public sealed record RecentComparisonEntry(
     string SourceAPath,
     string SourceBPath,
@@ -64,8 +76,13 @@ public sealed class UserPreferences
     public double EditorFontSize { get; set; } = 13.0;
     public bool ShowNamespaces { get; set; } = true;
     public bool ShowCompilerGenerated { get; set; } = false;
+    public bool DecompileAttributes { get; set; } = true;
     public bool DecompileAsyncAwait { get; set; } = true;
     public bool DecompileLambdas { get; set; } = true;
+    public bool DecompilePropertiesAndEvents { get; set; } = true;
+    public List<string> AdditionalSearchPaths { get; set; } = new();
     public List<string> RecentFiles { get; set; } = new();
+    public List<RecentOpenEntry> RecentOpenEntries { get; set; } = new();
     public List<RecentComparisonEntry> RecentComparisons { get; set; } = new();
+    public int CacheMaxSizeMb { get; set; } = 512;
 }

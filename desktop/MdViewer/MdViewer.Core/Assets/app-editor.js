@@ -445,14 +445,25 @@
 
         var oldNodes = Array.prototype.slice.call(root.children);
 
+        function syncSourceLine(el, newLine) {
+            if (!el) return;
+            if (newLine !== null) el.setAttribute('data-source-line', newLine);
+            else el.removeAttribute('data-source-line');
+            if (el.classList && el.classList.contains('mermaid-wrap')) {
+                var inner = el.querySelector('.mermaid');
+                if (inner) {
+                    if (newLine !== null) inner.setAttribute('data-source-line', newLine);
+                    else inner.removeAttribute('data-source-line');
+                }
+            }
+        }
+
         // 首尾公共前缀 / 后缀匹配：未变化的顶层块保留原 DOM 实例（Mermaid SVG / KaTeX / 折叠态不丢失）
         var prefix = 0;
         while (prefix < oldNodes.length && prefix < newNodes.length) {
             var oldH = oldNodes[prefix].getAttribute('data-raw-hash');
             if (!oldH || oldH !== newHashes[prefix]) break;
-            var newLine = newNodes[prefix].getAttribute('data-source-line');
-            if (newLine !== null) oldNodes[prefix].setAttribute('data-source-line', newLine);
-            else oldNodes[prefix].removeAttribute('data-source-line');
+            syncSourceLine(oldNodes[prefix], newNodes[prefix].getAttribute('data-source-line'));
             prefix++;
         }
 
@@ -461,9 +472,7 @@
         while (oldEnd >= prefix && newEnd >= prefix) {
             var oldTailH = oldNodes[oldEnd].getAttribute('data-raw-hash');
             if (!oldTailH || oldTailH !== newHashes[newEnd]) break;
-            var tailLine = newNodes[newEnd].getAttribute('data-source-line');
-            if (tailLine !== null) oldNodes[oldEnd].setAttribute('data-source-line', tailLine);
-            else oldNodes[oldEnd].removeAttribute('data-source-line');
+            syncSourceLine(oldNodes[oldEnd], newNodes[newEnd].getAttribute('data-source-line'));
             oldEnd--;
             newEnd--;
         }
@@ -834,23 +843,304 @@
         post('sourceChanged', value);
     }
 
+    // ───────────────────────── Vditor IR 原地预览（图片 / 图表 / 公式） ─────────────────────────
+    var editInlinePreviewEnabled = true;
+    var inlinePreviewEl = null;
+    var inlinePreviewBody = null;
+    var inlinePreviewTitle = null;
+    var inlinePreviewActions = null;
+    var inlinePreviewMermaidTimer = null;
+    var inlinePreviewSeq = 0;
+
+    function setInlinePreviewEnabled(on) {
+        editInlinePreviewEnabled = !(on === false || on === 0 || on === '0' || on === 'false');
+        if (!editInlinePreviewEnabled) hideInlinePreview();
+    }
+
+    function hideInlinePreview() {
+        clearTimeout(inlinePreviewMermaidTimer);
+        if (inlinePreviewEl) inlinePreviewEl.classList.remove('on');
+    }
+
+    function ensureInlinePreview() {
+        if (inlinePreviewEl) return inlinePreviewEl;
+        inlinePreviewEl = document.createElement('div');
+        inlinePreviewEl.id = 'ir-inline-preview';
+        inlinePreviewEl.setAttribute('role', 'region');
+        inlinePreviewEl.setAttribute('aria-label', '原地预览');
+
+        var head = document.createElement('div');
+        head.className = 'ir-ip-head';
+        inlinePreviewTitle = document.createElement('span');
+        inlinePreviewActions = document.createElement('div');
+        inlinePreviewActions.className = 'ir-ip-actions';
+        head.appendChild(inlinePreviewTitle);
+        head.appendChild(inlinePreviewActions);
+
+        inlinePreviewBody = document.createElement('div');
+        inlinePreviewEl.appendChild(head);
+        inlinePreviewEl.appendChild(inlinePreviewBody);
+        inlinePreviewEl.addEventListener('mousedown', function (e) { e.stopPropagation(); });
+        document.body.appendChild(inlinePreviewEl);
+        return inlinePreviewEl;
+    }
+
+    function positionInlinePreview(anchorEl) {
+        var el = ensureInlinePreview();
+        el.classList.add('on');
+        var rect = anchorEl && anchorEl.getBoundingClientRect ? anchorEl.getBoundingClientRect() : { left: 24, bottom: 80, top: 40 };
+        var top = rect.bottom + 8;
+        if (top + 240 > window.innerHeight && rect.top > 240) top = Math.max(12, rect.top - 220);
+        var left = Math.max(12, Math.min(rect.left, window.innerWidth - 520));
+        el.style.top = Math.round(top) + 'px';
+        el.style.left = Math.round(left) + 'px';
+    }
+
+    function resolveIrImageUrl(rawSrc) {
+        var s = String(rawSrc || '').trim();
+        if (s.charAt(0) === '<' && s.charAt(s.length - 1) === '>') s = s.slice(1, -1).trim();
+        if (!s || /^(?:https?:|data:|file:)/i.test(s)) return s;
+        var origin = (document.body && document.body.getAttribute('data-doc-origin') || '').replace(/\/+$/, '');
+        if (!origin) return s;
+        return origin + '/' + s.replace(/^\.\//, '').replace(/\\/g, '/');
+    }
+
+    function fixIrAngleBracketImages() {
+        var holder = document.querySelector('#vditor .vditor-reset');
+        if (!holder) return;
+        var imgs = holder.querySelectorAll('img[src]');
+        for (var i = 0; i < imgs.length; i++) {
+            var src = imgs[i].getAttribute('src') || '';
+            if (src.indexOf('%3C') >= 0 || src.indexOf('%3E') >= 0 || (src.charAt(0) === '<' && src.charAt(src.length - 1) === '>')) {
+                var clean = decodeURIComponent(src).replace(/^<|>$/g, '');
+                imgs[i].setAttribute('src', resolveIrImageUrl(clean));
+            }
+        }
+    }
+
+    function renderInlineImagePreview(anchorEl, imgSrc, altText) {
+        var url = resolveIrImageUrl(imgSrc);
+        if (!url) { hideInlinePreview(); return; }
+        ensureInlinePreview();
+        inlinePreviewTitle.textContent = '图片预览' + (altText ? ' · ' + altText : '');
+        inlinePreviewActions.innerHTML = '';
+        inlinePreviewBody.innerHTML = '';
+
+        var img = document.createElement('img');
+        img.src = url;
+        img.alt = altText || '';
+        img.addEventListener('load', function () {
+            if (inlinePreviewTitle && img.naturalWidth > 0) {
+                inlinePreviewTitle.textContent = '图片预览 · ' + img.naturalWidth + '×' + img.naturalHeight + (altText ? ' · ' + altText : '');
+            }
+        });
+        img.addEventListener('error', function () {
+            inlinePreviewBody.innerHTML = '<div class="ir-ip-err">图片暂无法加载：' + escapeHtml(imgSrc) + '</div>';
+        });
+        img.addEventListener('click', function () {
+            var lb = M.getLightboxApi ? M.getLightboxApi() : null;
+            if (lb && lb.openImage) lb.openImage(img);
+        });
+        inlinePreviewBody.appendChild(img);
+        positionInlinePreview(anchorEl);
+    }
+
+    function renderInlineMathPreview(anchorEl, tex, displayMode) {
+        var trimmed = String(tex || '').trim();
+        if (!trimmed) { hideInlinePreview(); return; }
+        ensureInlinePreview();
+        inlinePreviewTitle.textContent = displayMode ? '公式块预览 (KaTeX)' : '行内公式预览 (KaTeX)';
+        inlinePreviewActions.innerHTML = '';
+        inlinePreviewBody.innerHTML = '<div class="ir-ip-math"></div>';
+        var host = inlinePreviewBody.querySelector('.ir-ip-math');
+        positionInlinePreview(anchorEl);
+
+        var seq = ++inlinePreviewSeq;
+        function draw() {
+            if (seq !== inlinePreviewSeq || !host.isConnected) return;
+            if (!window.katex) {
+                host.innerHTML = '<div class="ir-ip-err">KaTeX 未就绪</div>';
+                return;
+            }
+            try {
+                window.katex.render(trimmed, host, { displayMode: !!displayMode, throwOnError: false, trust: false });
+            } catch (e) {
+                host.innerHTML = '<div class="ir-ip-err">公式语法不完整</div>';
+            }
+        }
+        if (window.katex) draw();
+        else {
+            loadVendorCss(['vditor', 'dist', 'js', 'katex', 'katex.min.css'].join('/'));
+            loadVendorScript(['vditor', 'dist', 'js', 'katex', 'katex' + '.min.js'].join('/')).then(draw);
+        }
+    }
+
+    function renderInlineMermaidPreview(anchorEl, src) {
+        var code = String(src || '').trim();
+        if (!code) { hideInlinePreview(); return; }
+        ensureInlinePreview();
+        inlinePreviewTitle.textContent = 'Mermaid 图表原地预览';
+        inlinePreviewActions.innerHTML = '';
+        var focusBtn = document.createElement('button');
+        focusBtn.type = 'button';
+        focusBtn.className = 'ir-ip-btn';
+        focusBtn.textContent = '专注查看';
+        focusBtn.addEventListener('click', function () {
+            var svg = inlinePreviewBody ? inlinePreviewBody.querySelector('svg') : null;
+            var lb = M.getLightboxApi ? M.getLightboxApi() : null;
+            if (svg && lb && lb.openSvg) lb.openSvg(svg, null);
+        });
+        inlinePreviewActions.appendChild(focusBtn);
+        inlinePreviewBody.innerHTML = '<div class="ir-ip-err">正在渲染图表…</div>';
+        positionInlinePreview(anchorEl);
+
+        clearTimeout(inlinePreviewMermaidTimer);
+        var seq = ++inlinePreviewSeq;
+        inlinePreviewMermaidTimer = setTimeout(function () {
+            if (seq !== inlinePreviewSeq) return;
+            if (M.isMindmapSource && M.isMindmapSource(code) && M.buildMultiColumnMindmapSvg) {
+                var mmSvg = M.buildMultiColumnMindmapSvg(code, 540, M.mermaidTheme ? M.mermaidTheme() : {});
+                if (mmSvg && inlinePreviewBody) {
+                    inlinePreviewBody.innerHTML = '';
+                    inlinePreviewBody.appendChild(mmSvg);
+                    mmSvg.addEventListener('click', function () {
+                        var lb = M.getLightboxApi ? M.getLightboxApi() : null;
+                        if (lb && lb.openSvg) lb.openSvg(mmSvg, null);
+                    });
+                    return;
+                }
+            }
+            function draw() {
+                if (seq !== inlinePreviewSeq || !inlinePreviewBody) return;
+                if (!window.mermaid) {
+                    inlinePreviewBody.innerHTML = '<div class="ir-ip-err">Mermaid 库未就绪</div>';
+                    return;
+                }
+                var holder = document.createElement('div');
+                holder.className = 'mermaid';
+                holder.textContent = code;
+                inlinePreviewBody.innerHTML = '';
+                inlinePreviewBody.appendChild(holder);
+                try {
+                    window.mermaid.initialize({
+                        startOnLoad: false,
+                        securityLevel: 'strict',
+                        theme: 'base',
+                        darkMode: M.isDark(),
+                        useMaxWidth: false,
+                        themeVariables: M.mermaidTheme ? M.mermaidTheme() : {}
+                    });
+                    Promise.resolve(window.mermaid.run({ nodes: [holder], suppressErrors: true })).then(function () {
+                        var svg = holder.querySelector('svg');
+                        if (svg) {
+                            svg.addEventListener('click', function () {
+                                var lb = M.getLightboxApi ? M.getLightboxApi() : null;
+                                if (lb && lb.openSvg) lb.openSvg(svg, null);
+                            });
+                        }
+                    }).catch(function () {
+                        inlinePreviewBody.innerHTML = '<div class="ir-ip-err">图表语法待完善…</div>';
+                    });
+                } catch (e) {
+                    inlinePreviewBody.innerHTML = '<div class="ir-ip-err">图表语法待完善…</div>';
+                }
+            }
+            if (window.mermaid) draw();
+            else loadVendorScript(['mermaid', 'mermaid' + '.min.js'].join('/')).then(draw);
+        }, 350);
+    }
+
+    function updateIrInlinePreview() {
+        if (!irMode || !editInlinePreviewEnabled || !window.getSelection) {
+            hideInlinePreview();
+            return;
+        }
+        fixIrAngleBracketImages();
+        var sel = window.getSelection();
+        if (!sel || sel.rangeCount === 0) { hideInlinePreview(); return; }
+        var node = sel.anchorNode;
+        var el = node && node.nodeType === 1 ? node : (node ? node.parentElement : null);
+        if (!el || !el.closest) { hideInlinePreview(); return; }
+
+        // 1. Vditor 展开的 IR 行内/块级节点
+        var expanded = el.closest('.vditor-ir__node--expand, [data-type="math-block"], [data-type="math-inline"], [data-type="code-block"]');
+        if (expanded) {
+            var dtype = (expanded.getAttribute('data-type') || '').toLowerCase();
+            var raw = expanded.textContent || '';
+            if (dtype === 'math-block' || dtype === 'math-inline') {
+                var cleanTex = raw.replace(/^\s*\$\$?|\$\$?\s*$/g, '').trim();
+                renderInlineMathPreview(expanded, cleanTex, dtype === 'math-block');
+                return;
+            }
+            if (dtype === 'code-block') {
+                var langCode = expanded.querySelector('code.language-mermaid, code.lang-mermaid');
+                if (langCode) {
+                    renderInlineMermaidPreview(expanded, langCode.textContent || '');
+                    return;
+                }
+                if (/^\s*```mermaid\b/i.test(raw)) {
+                    var body = raw.replace(/^\s*```mermaid[^\n]*\n?/i, '').replace(/\n?\s*```\s*$/, '');
+                    renderInlineMermaidPreview(expanded, body);
+                    return;
+                }
+            }
+            // 图片语法 ![alt](src) 或 ![alt](<src>)
+            var imgMatch = /!\[([^\]]*)\]\(\s*(?:<([^>\r\n]+)>|([^)\s\r\n]+))(?:\s+"[^"]*")?\s*\)/.exec(raw);
+            if (imgMatch) {
+                renderInlineImagePreview(expanded, imgMatch[2] || imgMatch[3], imgMatch[1] || '');
+                return;
+            }
+            var htmlImg = expanded.querySelector('img[src]');
+            if (htmlImg) {
+                renderInlineImagePreview(expanded, htmlImg.getAttribute('src'), htmlImg.getAttribute('alt') || '');
+                return;
+            }
+        }
+
+        // 2. 光标所在普通段落里的 $$...$$ 或 ![...](...)
+        var block = el.closest('p, pre, div');
+        if (block && block.closest && block.closest('#vditor .vditor-reset')) {
+            var bText = block.textContent || '';
+            var bImg = /!\[([^\]]*)\]\(\s*(?:<([^>\r\n]+)>|([^)\s\r\n]+))/.exec(bText);
+            if (bImg) {
+                renderInlineImagePreview(block, bImg[2] || bImg[3], bImg[1] || '');
+                return;
+            }
+            var bMath = /\$\$([\s\S]+?)\$\$/.exec(bText);
+            if (bMath) {
+                renderInlineMathPreview(block, bMath[1], true);
+                return;
+            }
+            var bMermaid = /^\s*```mermaid[^\n]*\n([\s\S]+?)(?:\n```|$)/i.exec(bText);
+            if (bMermaid) {
+                renderInlineMermaidPreview(block, bMermaid[1]);
+                return;
+            }
+        }
+
+        hideInlinePreview();
+    }
+
     function bindVditorSourceObserver() {
         var holder = document.getElementById('vditor');
         if (!holder) return;
         // 仅监听真正编辑（characterData / 键盘 / 剪切 / 粘贴 / 失焦），不再因纯点击展开节点全量序列化大文档
         holder.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape') hideInlinePreview();
             handleEditorShortcutKeydown(e, null);
         }, true);
         holder.addEventListener('keyup', function () {
             scheduleVditorSync();
             updateFormatOverlay();
             updateIrFocusBlock();
+            updateIrInlinePreview();
             if (typewriterMode) centerIrCaret();
         }, true);
         holder.addEventListener('mouseup', function () {
             setTimeout(function () {
                 updateFormatOverlay();
                 updateIrFocusBlock();
+                updateIrInlinePreview();
                 if (typewriterMode) centerIrCaret();
             }, 0);
         }, true);
@@ -859,6 +1149,7 @@
         holder.addEventListener('blur', function () {
             syncVditorSource();
             setTimeout(hideFormatOverlay, 120);
+            setTimeout(hideInlinePreview, 200);
         }, true);
         if (typeof MutationObserver !== 'undefined') {
             vditorObserver = new MutationObserver(function (mutations) {
@@ -1696,6 +1987,8 @@
         syncScrollFromPage: syncScrollFromPage,
         execEditCommand: execEditCommand,
         setTypewriterMode: setTypewriterMode,
+        setInlinePreviewEnabled: setInlinePreviewEnabled,
+        updateIrInlinePreview: updateIrInlinePreview,
         stampInitialHashes: function () { if (splitMode) stampRawHashes(root); },
         getSource: function () {
             if (vditor && vditorReady && typeof vditor.getValue === 'function') {

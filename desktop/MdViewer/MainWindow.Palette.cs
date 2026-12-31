@@ -55,9 +55,18 @@ namespace MdViewer
             PalettePopup.PlacementTarget = ContentGrid;
             PalettePopup.Placement = System.Windows.Controls.Primitives.PlacementMode.Relative;
             double hostW = ContentGrid != null && ContentGrid.ActualWidth > 0 ? ContentGrid.ActualWidth : ActualWidth;
-            double popW = 540;
+            double popW = 620;
             PalettePopup.HorizontalOffset = Math.Max(12, (hostW - popW) / 2);
             PalettePopup.VerticalOffset = 14;
+
+            if (PaletteScopeNotebook != null)
+            {
+                string curRoot = FolderRootForPath(_currentPath);
+                PaletteScopeNotebook.IsEnabled = !string.IsNullOrWhiteSpace(curRoot) || !string.IsNullOrWhiteSpace(_currentPath);
+                PaletteScopeNotebook.ToolTip = !string.IsNullOrWhiteSpace(curRoot)
+                    ? "仅搜索当前笔记本：" + Path.GetFileName(curRoot.TrimEnd('\\', '/'))
+                    : "仅搜索当前文档所在目录";
+            }
 
             PaletteInput.Text = initialPrefix ?? string.Empty;
             PaletteInput.CaretIndex = PaletteInput.Text.Length;
@@ -115,14 +124,63 @@ namespace MdViewer
             RefreshPaletteItems(PaletteInput != null ? PaletteInput.Text : string.Empty);
         }
 
+        private void PaletteOption_Changed(object sender, RoutedEventArgs e)
+        {
+            if (PaletteInput == null || PalettePopup == null || !PalettePopup.IsOpen) return;
+            RefreshPaletteItems(PaletteInput.Text ?? string.Empty);
+        }
+
+        private SearchOptions CurrentPaletteSearchOptions()
+        {
+            return new SearchOptions
+            {
+                CaseSensitive = PaletteCaseToggle != null && PaletteCaseToggle.IsChecked == true,
+                UseRegex = PaletteRegexToggle != null && PaletteRegexToggle.IsChecked == true,
+                Fuzzy = PaletteFuzzyToggle == null || PaletteFuzzyToggle.IsChecked == true
+            };
+        }
+
+        private string CurrentPaletteScopeRoot()
+        {
+            if (PaletteScopeNotebook == null || PaletteScopeNotebook.IsChecked != true)
+                return null;
+            string root = FolderRootForPath(_currentPath);
+            if (!string.IsNullOrWhiteSpace(root)) return root;
+            return !string.IsNullOrWhiteSpace(_currentPath) ? Path.GetDirectoryName(_currentPath) : null;
+        }
+
         private void RefreshPaletteItems(string rawQuery)
         {
             if (PaletteList == null) return;
             string raw = rawQuery ?? string.Empty;
             string trimmed = raw.TrimStart();
+            SearchOptions opts = CurrentPaletteSearchOptions();
+            string scopeRoot = CurrentPaletteScopeRoot();
+            bool contentToggle = PaletteContentToggle != null && PaletteContentToggle.IsChecked == true;
+
+            if (opts.UseRegex)
+            {
+                string checkPattern = trimmed;
+                if (checkPattern.StartsWith(">", StringComparison.Ordinal)
+                    || checkPattern.StartsWith("@", StringComparison.Ordinal)
+                    || checkPattern.StartsWith("#", StringComparison.Ordinal)
+                    || checkPattern.StartsWith("!", StringComparison.Ordinal)
+                    || checkPattern.StartsWith("?", StringComparison.Ordinal))
+                    checkPattern = checkPattern.Substring(1).Trim();
+
+                if (checkPattern.Length > 0 && !SearchMatcher.TryValidateRegex(checkPattern, opts.CaseSensitive, out _, out string rxErr))
+                {
+                    if (PaletteHint != null) PaletteHint.Text = rxErr;
+                    _paletteAll.Clear();
+                    PaletteList.ItemsSource = null;
+                    if (PaletteEmpty != null) PaletteEmpty.Visibility = Visibility.Visible;
+                    return;
+                }
+            }
 
             List<PaletteItem> candidates;
             string keyword;
+            bool alreadyFilteredByIndex = false;
 
             if (trimmed.StartsWith(">", StringComparison.Ordinal))
             {
@@ -139,7 +197,7 @@ namespace MdViewer
             else if (trimmed.StartsWith("#", StringComparison.Ordinal))
             {
                 keyword = trimmed.Substring(1).Trim();
-                candidates = BuildTagPaletteItems(keyword);
+                candidates = BuildTagPaletteItems(keyword, scopeRoot);
                 if (PaletteHint != null) PaletteHint.Text = "标签筛选 · 选择标签查看归类文档，或直接打开匹配文档";
             }
             else if (trimmed.StartsWith("!", StringComparison.Ordinal))
@@ -147,32 +205,48 @@ namespace MdViewer
                 keyword = trimmed.Substring(1).Trim();
                 if (keyword.StartsWith("todo", StringComparison.OrdinalIgnoreCase))
                     keyword = keyword.Substring(4).Trim();
-                candidates = BuildTaskPaletteItems();
+                candidates = BuildTaskPaletteItems(scopeRoot);
                 if (PaletteHint != null) PaletteHint.Text = "跨书库待办 · 回车打开原文档并跳至任务行";
+            }
+            else if (trimmed.StartsWith("?", StringComparison.Ordinal) || contentToggle)
+            {
+                keyword = trimmed.StartsWith("?", StringComparison.Ordinal) ? trimmed.Substring(1).Trim() : trimmed.Trim();
+                candidates = BuildContentSearchPaletteItems(keyword, scopeRoot, opts);
+                alreadyFilteredByIndex = true;
+                string scopeLabel = scopeRoot != null ? "当前笔记本" : "全库";
+                if (PaletteHint != null) PaletteHint.Text = "全文检索（" + scopeLabel + "）· 回车打开文档并定位命中词";
             }
             else
             {
                 keyword = trimmed.Trim();
-                candidates = BuildFilePaletteItems();
-                if (PaletteHint != null) PaletteHint.Text = "文档快切 · > 命令 · @ 大纲 · # 标签 · ! 待办";
+                candidates = BuildFilePaletteItems(scopeRoot);
+                string scopeLabel = scopeRoot != null ? "当前笔记本" : "全库";
+                if (PaletteHint != null) PaletteHint.Text = "文档快切（" + scopeLabel + "）· > 命令 · @ 大纲 · # 标签 · ! 待办 · ? 全文";
             }
 
             var filtered = new List<PaletteItem>();
-            foreach (var item in candidates)
+            if (alreadyFilteredByIndex)
             {
-                int score = ScorePaletteMatch(item, keyword);
-                if (score < 0) continue;
-                item.Score = score;
-                filtered.Add(item);
+                filtered.AddRange(candidates);
             }
-
-            if (keyword.Length > 0)
+            else
             {
-                filtered.Sort((a, b) =>
+                foreach (var item in candidates)
                 {
-                    int cmp = b.Score.CompareTo(a.Score);
-                    return cmp != 0 ? cmp : string.Compare(a.Title, b.Title, StringComparison.CurrentCultureIgnoreCase);
-                });
+                    int score = SearchMatcher.Score(item.Title, item.Subtitle, item.Badge, keyword, opts);
+                    if (score < 0) continue;
+                    item.Score = score;
+                    filtered.Add(item);
+                }
+
+                if (keyword.Length > 0)
+                {
+                    filtered.Sort((a, b) =>
+                    {
+                        int cmp = b.Score.CompareTo(a.Score);
+                        return cmp != 0 ? cmp : string.Compare(a.Title, b.Title, StringComparison.CurrentCultureIgnoreCase);
+                    });
+                }
             }
 
             if (filtered.Count > 50) filtered.RemoveRange(50, filtered.Count - 50);
@@ -187,52 +261,72 @@ namespace MdViewer
                 PaletteList.SelectedIndex = 0;
         }
 
-        private static int ScorePaletteMatch(PaletteItem item, string keyword)
+        private List<PaletteItem> BuildContentSearchPaletteItems(string keyword, string scopeRoot, SearchOptions opts)
         {
-            if (string.IsNullOrEmpty(keyword)) return 10;
-            string title = item.Title ?? string.Empty;
-            string sub = item.Subtitle ?? string.Empty;
-            string badge = item.Badge ?? string.Empty;
+            var items = new List<PaletteItem>();
+            if (string.IsNullOrWhiteSpace(keyword)) return items;
 
-            if (title.Equals(keyword, StringComparison.OrdinalIgnoreCase)) return 1000;
-            int idxTitle = title.IndexOf(keyword, StringComparison.OrdinalIgnoreCase);
-            if (idxTitle == 0) return 500;
-            if (idxTitle > 0) return 300 - Math.Min(idxTitle, 100);
-
-            int idxSub = sub.IndexOf(keyword, StringComparison.OrdinalIgnoreCase);
-            if (idxSub >= 0) return 150;
-
-            if (badge.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) >= 0) return 100;
-
-            // 子序列模糊匹配（支持拼音首字母或跨词跳转）
-            int ti = 0;
-            string combined = title + " " + sub;
-            for (int ki = 0; ki < keyword.Length; ki++)
+            var hits = _workspaceIndex.Search(keyword, new WorkspaceSearchOptions
             {
-                char kc = char.ToLowerInvariant(keyword[ki]);
-                bool found = false;
-                while (ti < combined.Length)
+                RootPath = scopeRoot,
+                UseRegex = opts.UseRegex,
+                CaseSensitive = opts.CaseSensitive,
+                Fuzzy = opts.Fuzzy,
+                Limit = 50
+            });
+            foreach (var hit in hits)
+            {
+                string path = hit.Path;
+                string q = keyword;
+                items.Add(new PaletteItem
                 {
-                    if (char.ToLowerInvariant(combined[ti++]) == kc)
-                    {
-                        found = true;
-                        break;
-                    }
-                }
-                if (!found) return -1;
+                    Kind = "content",
+                    Title = string.IsNullOrWhiteSpace(hit.Title) ? hit.FileName : hit.Title,
+                    Subtitle = hit.Snippet,
+                    Badge = hit.RelativePath,
+                    Payload = path,
+                    Score = hit.Score,
+                    Execute = () => _ = OpenFolderSearchResultWithTermAsync(path, q, opts.CaseSensitive)
+                });
             }
-            return 40;
+            return items;
         }
 
-        private List<PaletteItem> BuildFilePaletteItems()
+        private async Task OpenFolderSearchResultWithTermAsync(string path, string term, bool caseSensitive)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            await OpenFileAsync(path, true);
+            if (!string.IsNullOrEmpty(term) && _webReady)
+            {
+                await Task.Delay(240);
+                if (EnsureFindBar())
+                {
+                    FindBar.Visibility = Visibility.Visible;
+                    FindReplaceRow.Visibility = Visibility.Collapsed;
+                    if (FindCaseToggle != null) FindCaseToggle.IsChecked = caseSensitive;
+                    _suppressFind = true;
+                    FindBox.Text = term;
+                    _suppressFind = false;
+                    StartFind();
+                }
+            }
+        }
+
+        private List<PaletteItem> BuildFilePaletteItems(string scopeRoot = null)
         {
             var items = new List<PaletteItem>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+            bool InScope(string p)
+            {
+                if (string.IsNullOrWhiteSpace(scopeRoot)) return true;
+                return IsPathUnderDirectory(p, scopeRoot) || NoteStore.SamePath(p, scopeRoot);
+            }
+
             // 1. 已打开标签优先
             foreach (var tab in _tabs)
             {
-                if (string.IsNullOrWhiteSpace(tab.Path) || !seen.Add(tab.Path)) continue;
+                if (string.IsNullOrWhiteSpace(tab.Path) || !InScope(tab.Path) || !seen.Add(tab.Path)) continue;
                 string p = tab.Path;
                 items.Add(new PaletteItem
                 {
@@ -249,7 +343,7 @@ namespace MdViewer
             foreach (var entry in App.Settings.RecentEntries)
             {
                 if (entry == null || string.IsNullOrWhiteSpace(entry.Path) || !File.Exists(entry.Path)) continue;
-                if (!seen.Add(entry.Path)) continue;
+                if (!InScope(entry.Path) || !seen.Add(entry.Path)) continue;
                 string p = entry.Path;
                 items.Add(new PaletteItem
                 {
@@ -270,7 +364,7 @@ namespace MdViewer
             {
                 foreach (var doc in indexedDocs)
                 {
-                    if (doc == null || string.IsNullOrWhiteSpace(doc.Path) || !seen.Add(doc.Path)) continue;
+                    if (doc == null || string.IsNullOrWhiteSpace(doc.Path) || !InScope(doc.Path) || !seen.Add(doc.Path)) continue;
                     string p = doc.Path;
                     items.Add(new PaletteItem
                     {
@@ -287,7 +381,7 @@ namespace MdViewer
             {
                 foreach (string file in _workspaceFileCache)
                 {
-                    if (string.IsNullOrWhiteSpace(file) || !seen.Add(file)) continue;
+                    if (string.IsNullOrWhiteSpace(file) || !InScope(file) || !seen.Add(file)) continue;
                     string p = file;
                     string rel = WorkspaceRelativePath(p);
                     items.Add(new PaletteItem
@@ -336,7 +430,7 @@ namespace MdViewer
             return items;
         }
 
-        private List<PaletteItem> BuildTagPaletteItems(string keyword)
+        private List<PaletteItem> BuildTagPaletteItems(string keyword, string scopeRoot = null)
         {
             var items = new List<PaletteItem>();
             var tags = _workspaceIndex.GetAllTags();
@@ -359,6 +453,10 @@ namespace MdViewer
                 var exactDocs = _workspaceIndex.GetDocumentsByTag(keyword);
                 foreach (var doc in exactDocs)
                 {
+                    if (!string.IsNullOrWhiteSpace(scopeRoot)
+                        && !IsPathUnderDirectory(doc.Path, scopeRoot)
+                        && !NoteStore.SamePath(doc.Path, scopeRoot))
+                        continue;
                     string path = doc.Path;
                     items.Add(new PaletteItem
                     {
@@ -374,10 +472,10 @@ namespace MdViewer
             return items;
         }
 
-        private List<PaletteItem> BuildTaskPaletteItems()
+        private List<PaletteItem> BuildTaskPaletteItems(string scopeRoot = null)
         {
             var items = new List<PaletteItem>();
-            var tasks = _workspaceIndex.GetAllTasks(new WorkspaceTaskFilter { Status = "open", Limit = 200 });
+            var tasks = _workspaceIndex.GetAllTasks(new WorkspaceTaskFilter { Status = "open", RootPath = scopeRoot, Limit = 200 });
             foreach (var t in tasks)
             {
                 string path = t.Path;
@@ -410,6 +508,10 @@ namespace MdViewer
                 Cmd("保存当前文档", "文件", "Ctrl+S", () => _ = SaveAsync(false)),
                 Cmd("另存为…", "文件", "", () => _ = SaveAsync(true)),
                 Cmd("历史版本（时光机）…", "文件", "", () => _ = ShowHistoryDialogAsync()),
+                Cmd("工作区变更与快照 (Changes)…", "文件", "", () => OpenChangesDialog()),
+                Cmd("拍摄全库快照", "文件", "", () => CaptureWorkspaceSnapshotNow()),
+                Cmd("从剪贴板插入图片", "编辑", "", () => PasteClipboardImage()),
+                Cmd("清理当前文档未引用附件图片…", "编辑", "", () => _ = CleanOrphanedAssetsAsync()),
                 Cmd("重新打开刚关闭的标签", "标签", "Ctrl+Shift+T", () => _ = ReopenLastClosedTabAsync()),
                 Cmd("关闭当前标签", "标签", "Ctrl+W", () => _ = CloseCurrentTabAsync()),
 

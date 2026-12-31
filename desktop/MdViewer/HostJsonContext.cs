@@ -42,6 +42,8 @@ namespace MdViewer
     {
         public int y { get; set; }
         public double ratio { get; set; }
+        public int sourceLine { get; set; } = -1;
+        public double sourceLineOffset { get; set; }
     }
 
     internal sealed class RestoreMessage
@@ -65,6 +67,11 @@ namespace MdViewer
         public bool needMath { get; set; }
         public bool needMermaid { get; set; }
         public bool needHighlight { get; set; }
+        public bool preserveScroll { get; set; }
+        public int scrollY { get; set; }
+        public double scrollRatio { get; set; }
+        public int scrollSourceLine { get; set; } = -1;
+        public double scrollSourceLineOffset { get; set; }
     }
 
     internal sealed class MovedAnnotation

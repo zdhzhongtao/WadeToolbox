@@ -8,6 +8,7 @@ cli/                  WadeCliHub 框架目录
 ├─ tests/              框架单元测试与端到端安全测试
 ├─ tools/              各独立 Python CLI 工具（自带 src/、tests/、pyproject.toml、web_manifest.json）
 │  ├─ AiCliConsole/
+│  ├─ DeskDrop/
 │  ├─ VaultJanitor/
 │  └─ WorkIndex/
 ├─ wadehub.cmd         启动入口

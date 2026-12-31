@@ -73,8 +73,8 @@
         <CheckBox x:Name="UseCacheCheck" Grid.Row="6" IsChecked="True" Content="启用本地 SQLite 增量缓存（加速重复比对）" />
 
         <StackPanel Grid.Row="8" Orientation="Horizontal" HorizontalAlignment="Right">
-            <Button Style="{StaticResource Button.Primary}" Height="32" Padding="20,0" Content="开始比对" Click="Confirm_Click" />
-            <Button Style="{StaticResource Button.Secondary}" Height="32" Padding="16,0" Margin="8,0,0,0" Content="取消" IsCancel="True" />
+            <Button Style="{StaticResource Button.Primary}" Height="{StaticResource Size.Control.Lg}" Padding="20,0" Content="开始比对" IsDefault="True" Click="Confirm_Click" />
+            <Button Style="{StaticResource Button.Secondary}" Height="{StaticResource Size.Control.Lg}" Padding="16,0" Margin="8,0,0,0" Content="取消" IsCancel="True" />
         </StackPanel>
     </Grid>
 </Window>

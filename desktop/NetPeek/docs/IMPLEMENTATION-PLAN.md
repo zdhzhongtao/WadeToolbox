@@ -1,7 +1,7 @@
 # NetPeek 分阶段实施计划与风险清单 (IMPLEMENTATION-PLAN.md)
 
 > Version: 0.1.0 (已定稿，与代码对齐)
-> 当前定稿范围：**Task 0 + P0 ～ P4 + P6 + P7（34/34 单元测试通过，0 Warning / 0 Error）**。
+> 当前定稿范围：**Task 0 + P0 ～ P4 + P6 + P7（45/45 单元测试通过，0 Warning / 0 Error）**。
 > 后续暂缓项：**P5（D365 F&O 专属适配器）** 与 **P8（可选扩展项）**。
 
 ---
@@ -18,7 +18,7 @@
 | **P4** | SQLite FTS5 全文搜索、字符串搜索、引用/调用关系分析 | `Storage` Schema v2 + `StaticReferenceAnalyzer` + 搜索/引用面板 | **已完成** |
 | **P5** | D365 Finance & Operations 专属支持 | `Adapters.D365FO`（Package/Model 浏览、CoC/Handler 识别、X++ XML 并排） | **暂缓**（待真实 F&O 样例） |
 | **P6** | Dataverse 插件与解决方案 ZIP 专项支持 | `DataverseAnalyzer` + 交互式 `DV` 面板（点击反编译/载入树/提取 DLL/方案比对/步骤配置脱敏） | **已完成** |
-| **P7** | 代码导出 (.sln/.csproj)、资源预览、偏好、帮助、历史 Session、CLI 补全 | 导出器 + 资源查看器 + `HelpWindow` / `USER-GUIDE.md` + 完整 CLI | **已完成** |
+| **P7** | 代码导出 (.sln/.csproj)、资源预览、偏好、设置弹窗、帮助、历史 Session 直达 Diff、CLI 补全 | 导出器 + 资源查看器 + `SettingsDialog` + `HelpWindow` / `USER-GUIDE.md` + Schema v3 导航列 + 完整 CLI | **已完成** |
 | **P8** | 进阶可选扩展 | 编辑器内 `F12` 符号跳转、Portable PDB 对照、`BenchmarkDotNet`、安装包/CI 模板、磁盘配额淘汰 | **后续按需推进** |
 
 ---

@@ -133,6 +133,8 @@ namespace MdViewer
             if (bindFields) SaveAsMenuItem = saveAs;
             items.Add(saveAs);
             items.Add(NewMenuLeaf("历史版本（时光机）…", null, MenuHistory_Click));
+            items.Add(NewMenuLeaf("工作区变更与快照 (Changes)…", null, WorkspaceChanges_Click));
+            items.Add(NewMenuLeaf("拍摄全库快照", null, (s, e) => CaptureWorkspaceSnapshotNow()));
             items.Add(new Separator());
             var back = NewMenuLeaf("上一份", "Alt+←", MenuBack_Click);
             back.IsEnabled = _historyIndex > 0;
@@ -158,6 +160,8 @@ namespace MdViewer
             insImg.IsEnabled = editing && open;
             if (bindFields) InsertImageMenuItem = insImg;
             items.Add(insImg);
+            items.Add(NewMenuLeaf("从剪贴板插入图片", null, (s, e) => PasteClipboardImage()));
+            items.Add(NewMenuLeaf("清理当前文档未引用附件…", null, (s, e) => _ = CleanOrphanedAssetsAsync()));
 
             var insToc = NewMenuLeaf("插入静态目录", null, MenuInsertToc_Click);
             insToc.IsEnabled = editing && open;

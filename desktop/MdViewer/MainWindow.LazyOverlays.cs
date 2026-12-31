@@ -31,6 +31,12 @@ namespace MdViewer
         private TextBlock PaletteHint;
         private TextBlock PaletteEmpty;
         private ListBox PaletteList;
+        private RadioButton PaletteScopeAll;
+        private RadioButton PaletteScopeNotebook;
+        private ToggleButton PaletteContentToggle;
+        private ToggleButton PaletteCaseToggle;
+        private ToggleButton PaletteRegexToggle;
+        private ToggleButton PaletteFuzzyToggle;
 
         // ── AppearancePopup 子控件 ──
         private TextBlock ApFontValue;
@@ -161,6 +167,12 @@ namespace MdViewer
             PaletteHint = FindChild<TextBlock>(content, "PaletteHint");
             PaletteEmpty = FindChild<TextBlock>(content, "PaletteEmpty");
             PaletteList = FindChild<ListBox>(content, "PaletteList");
+            PaletteScopeAll = FindChild<RadioButton>(content, "PaletteScopeAll");
+            PaletteScopeNotebook = FindChild<RadioButton>(content, "PaletteScopeNotebook");
+            PaletteContentToggle = FindChild<ToggleButton>(content, "PaletteContentToggle");
+            PaletteCaseToggle = FindChild<ToggleButton>(content, "PaletteCaseToggle");
+            PaletteRegexToggle = FindChild<ToggleButton>(content, "PaletteRegexToggle");
+            PaletteFuzzyToggle = FindChild<ToggleButton>(content, "PaletteFuzzyToggle");
             return PaletteInput != null && PaletteList != null;
         }
 

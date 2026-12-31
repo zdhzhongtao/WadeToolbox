@@ -114,4 +114,33 @@ public sealed class ExportResourceAndCliTests
         Assert.Equal(0, expExit);
         Assert.True(File.Exists(Path.Combine(exportDir, "CliDemo.csproj")));
     }
+
+    [Fact]
+    public async Task CliArgumentsAndExeSearch_ValidateStrictly()
+    {
+        using var ws = new TempWorkspace();
+        var dir = ws.PathOf("search_exe");
+        var exe = await TestAssemblyCompiler.CompileExeAsync(
+            Path.Combine(dir, "CliApp.exe"),
+            """
+            namespace Cli.ExeApp
+            {
+                public static class Program { public static void Main() { var _ = "EXE_SEARCH_TOKEN"; } }
+            }
+            """);
+        Assert.True(File.Exists(exe));
+
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+
+        Assert.Equal(2, await CliRunner.RunAsync(["compare", exe, exe, "--parallel", "abc"], stdout, stderr));
+        Assert.Equal(2, await CliRunner.RunAsync(["decompile", exe, "--lang", "invalid"], stdout, stderr));
+        Assert.Equal(2, await CliRunner.RunAsync(["search", dir, "EXE_SEARCH_TOKEN", "--limit", "0"], stdout, stderr));
+        Assert.Equal(0, await CliRunner.RunAsync(["compare", exe, exe, "--parallel", "2", "--no-cache"], stdout, stderr));
+
+        await using var cache = new SqliteAnalysisCacheStore(ws.PathOf("exe_search.db"));
+        var searchOut = new StringWriter();
+        Assert.Equal(0, await CliRunner.RunAsync(["search", dir, "EXE_SEARCH_TOKEN", "--kind", "stringliteral"], searchOut, stderr, cache));
+        Assert.Contains("EXE_SEARCH_TOKEN", searchOut.ToString());
+    }
 }

@@ -384,6 +384,10 @@
                                            Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,14" />
 
                                 <CheckBox x:Name="SmartHtmlPasteBox" Content="编辑态粘贴网页 / Word / 飞书富文本时自动转为 Markdown（Ctrl+Shift+V 可粘贴纯文本）"
+                                          Margin="0,0,0,10" Click="Option_Changed" />
+                                <CheckBox x:Name="RecycleUnusedAssetsBox" Content="删除图片链接保存时自动回收附件图片到回收站"
+                                          Margin="0,0,0,10" Click="Option_Changed" />
+                                <CheckBox x:Name="EditInlinePreviewBox" Content="即时渲染编辑时原地预览图片 / 图表 / 公式"
                                           Margin="0,0,0,14" Click="Option_Changed" />
 
                                 <TextBlock Text="markitdown CLI 路径（可选，仅用于离线导入 .pdf）" Style="{StaticResource LabelText}" Margin="0,0,0,6" />

@@ -316,10 +316,18 @@ namespace MdViewer
             }
 
             string targetLabel = node.IsFolder ? "文件夹" : "文件";
+            string assetsDirToRecycle = null;
+            if (!node.IsFolder && IsMarkdown(node.Path) && AttachmentLifecycle.CanRecycleEntireAssetsDir(node.Path))
+                assetsDirToRecycle = AttachmentLifecycle.ManagedAssetsDirFor(node.Path);
+
+            string extraAssetsHint = !string.IsNullOrEmpty(assetsDirToRecycle)
+                ? "\n\n关联附件目录「" + Path.GetFileName(assetsDirToRecycle) + "」未被其他文档引用，也将一并移入回收站。"
+                : string.Empty;
+
             bool ok = AppDialog.Confirm(
                 this,
-                string.Format("确定将{0}「{1}」移入 Windows 回收站吗？\n\n{2}\n\n（可在回收站中随时恢复）",
-                    targetLabel, node.Name, node.Path),
+                string.Format("确定将{0}「{1}」移入 Windows 回收站吗？\n\n{2}{3}\n\n（可在回收站中随时恢复）",
+                    targetLabel, node.Name, node.Path, extraAssetsHint),
                 "移入回收站",
                 confirmText: "移入回收站",
                 cancelText: "取消",
@@ -339,6 +347,12 @@ namespace MdViewer
                 AppDialog.Error(this, err ?? "移入回收站失败。", "删除失败");
                 if (affectsCurrent) StartWatching();
                 return;
+            }
+
+            if (!string.IsNullOrEmpty(assetsDirToRecycle) && Directory.Exists(assetsDirToRecycle))
+            {
+                if (!RecycleBin.MoveToRecycleBin(assetsDirToRecycle, out string assetErr))
+                    Log.Error("联动回收附件目录失败：" + assetsDirToRecycle + " · " + assetErr, null);
             }
 
             RemoveWorkspaceIndexFile(oldPath);

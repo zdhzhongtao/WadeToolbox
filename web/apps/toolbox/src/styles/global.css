@@ -1131,3 +1131,90 @@ kbd {
     margin-top: 0;
   }
 }
+
+/* ============================================================
+   SAML / X.509 离线解析工具
+   ============================================================ */
+
+.saml-section-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-dim);
+  letter-spacing: 0.02em;
+  margin-top: 4px;
+}
+
+.saml-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.saml-badge.ok { background: var(--ok-soft); color: var(--ok); border-color: var(--ok-border); }
+.saml-badge.warn { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-border); }
+.saml-badge.err { background: var(--err-soft); color: var(--err); border-color: var(--err-border); }
+.saml-badge.info { background: var(--accent-soft); color: var(--accent-ink); border-color: var(--accent-border); }
+
+.saml-cert-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.saml-fp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.saml-fp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.saml-fp-row code {
+  word-break: break-all;
+  color: var(--text);
+}
+
+.saml-row-diff td {
+  background: var(--err-soft);
+}
+.saml-row-match td {
+  background: var(--surface);
+}
+
+.saml-raw-xml {
+  padding: 10px 14px;
+}
+.saml-summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-dim);
+  user-select: none;
+}
+.saml-xml-pre {
+  margin-top: 10px;
+  max-height: 420px;
+  min-height: 120px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}

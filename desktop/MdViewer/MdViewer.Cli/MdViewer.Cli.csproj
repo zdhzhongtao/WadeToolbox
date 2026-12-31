@@ -7,7 +7,7 @@
     <Nullable>disable</Nullable>
     <AssemblyName>MdViewer.Cli</AssemblyName>
     <RootNamespace>MdViewer.Cli</RootNamespace>
-    <Version>0.9.12</Version>
+    <Version>0.9.14</Version>
     <Company>zhend</Company>
     <DebugType>none</DebugType>
   </PropertyGroup>

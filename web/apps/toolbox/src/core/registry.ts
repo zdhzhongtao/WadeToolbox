@@ -165,6 +165,20 @@ export const TOOLS: ToolEntry[] = [
     load: () => import('../tools/jwt-verify'),
   },
   {
+    id: 'saml',
+    name: 'SAML / X.509 解析与校验',
+    desc: '离线解析 SAML 报文、IdP/SP Metadata 与 X.509 证书指纹，支持双证对比与脱敏导出',
+    keywords: [
+      'saml', 'sso', 'x509', 'x.509', 'metadata', 'authnrequest', 'assertion',
+      'certificate', 'cert', 'fingerprint', 'sha256', 'idp', 'sp', 'entra', 'adfs',
+      '证书', '指纹', '单点登录', '断言',
+    ],
+    category: 'crypto',
+    icon: 'lock',
+    accepts: ['xml', 'text'],
+    load: () => import('../tools/saml'),
+  },
+  {
     id: 'hash',
     name: '哈希计算',
     desc: 'MD5 / SHA-1 / SHA-256 / SHA-384 / SHA-512，支持文件',

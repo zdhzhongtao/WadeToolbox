@@ -18,6 +18,42 @@ public enum ExplorerPaneMode
     Dataverse
 }
 
+public sealed class RecentOpenItemViewModel
+{
+    public string Path { get; }
+    public string DisplayName { get; }
+    public RecentOpenKind Kind { get; }
+    public string KindLabel { get; }
+    public DateTimeOffset LastOpenedUtc { get; }
+    public bool Exists { get; }
+    public string TooltipText { get; }
+
+    public RecentOpenItemViewModel(RecentOpenEntry entry)
+    {
+        Path = entry.Path;
+        Kind = entry.Kind;
+        LastOpenedUtc = entry.LastOpenedUtc;
+
+        bool exists = entry.Kind == RecentOpenKind.Folder
+            ? Directory.Exists(entry.Path)
+            : File.Exists(entry.Path);
+        Exists = exists;
+
+        var name = System.IO.Path.GetFileName(entry.Path);
+        DisplayName = string.IsNullOrEmpty(name) ? entry.Path : name;
+
+        KindLabel = entry.Kind switch
+        {
+            RecentOpenKind.Folder => "DIR",
+            RecentOpenKind.SolutionZip => "ZIP",
+            _ => "FILE"
+        };
+
+        var statusSuffix = exists ? "" : "（路径已失效）";
+        TooltipText = $"[{KindLabel}] {entry.Path}{statusSuffix}";
+    }
+}
+
 public sealed partial class MainViewModel : ObservableObject
 {
     private readonly IMetadataReaderService _metadataReader;
@@ -40,8 +76,12 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly Stack<CodeTabViewModel> _forwardStack = new();
     private UserPreferences _preferences = new();
     private bool _suppressNavHistory;
+    private bool _suppressOptionReactions;
     private CancellationTokenSource? _activeOperationCts;
     private CancellationTokenSource? _decompileCts;
+    private CancellationTokenSource? _diffCts;
+    private CancellationTokenSource? _filterDebounceCts;
+    private CancellationTokenSource? _diffFilterDebounceCts;
 
     public event Action<bool>? ThemeChangedRequested;
 
@@ -57,8 +97,10 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private double _editorFontSize = 13.0;
     [ObservableProperty] private bool _showNamespaces = true;
     [ObservableProperty] private bool _showCompilerGenerated;
+    [ObservableProperty] private bool _decompileAttributes = true;
     [ObservableProperty] private bool _decompileAsyncAwait = true;
     [ObservableProperty] private bool _decompileLambdas = true;
+    [ObservableProperty] private bool _decompilePropertiesAndEvents = true;
 
     // Active tab & selection
     [ObservableProperty] private CodeTabViewModel? _activeTab;
@@ -88,10 +130,12 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private string _progressLabel = "";
     [ObservableProperty] private string _memoryUsageText = "";
     [ObservableProperty] private string _cacheStatsText = "缓存: 就绪";
+    [ObservableProperty] private int _cacheMaxSizeMb = UserPreferencesStore.DefaultCacheMaxSizeMb;
     [ObservableProperty] private int _loadedAssemblyCount;
 
     public ObservableCollection<AssemblyTreeNodeViewModel> TreeRoots { get; } = new();
     public ObservableCollection<CodeTabViewModel> OpenTabs { get; } = new();
+    public ObservableCollection<RecentOpenItemViewModel> RecentOpenItems { get; } = new();
     public ObservableCollection<SearchHit> SearchResults { get; } = new();
     public ObservableCollection<SymbolReferenceHit> ReferenceHits { get; } = new();
     public ObservableCollection<AssemblyComparisonItem> FilteredComparisonAssemblies { get; } = new();
@@ -102,12 +146,14 @@ public sealed partial class MainViewModel : ObservableObject
     public ObservableCollection<ComparisonSessionSummary> HistorySessions { get; } = new();
     public ObservableCollection<DependencyResolutionResult> DependencyLogs { get; } = new();
     public ObservableCollection<ComparisonFailure> FailureLogs { get; } = new();
+    public ObservableCollection<string> AdditionalSearchPaths { get; } = new();
 
     public bool IsAssembliesMode => ExplorerMode == ExplorerPaneMode.Assemblies;
     public bool IsSearchMode => ExplorerMode == ExplorerPaneMode.Search;
     public bool IsComparisonMode => ExplorerMode == ExplorerPaneMode.Comparison;
     public bool IsDataverseMode => ExplorerMode == ExplorerPaneMode.Dataverse;
     public bool HasNoTabs => OpenTabs.Count == 0;
+    public bool HasRecentOpenItems => RecentOpenItems.Count > 0;
     public bool CanGoBack => _backStack.Count > 0;
     public bool CanGoForward => _forwardStack.Count > 0;
     public bool HasComparisonReport => CurrentReport is not null;
@@ -119,6 +165,19 @@ public sealed partial class MainViewModel : ObservableObject
     public bool IsDiagRefs => SelectedDiagnosticsTabIndex == 1;
     public bool IsDiagHistory => SelectedDiagnosticsTabIndex == 2;
     public bool IsDiagFailures => SelectedDiagnosticsTabIndex == 3;
+
+    public bool IsSearchKindAll => SearchFilterKind == SearchEntityKind.All;
+    public bool IsSearchKindType => SearchFilterKind == SearchEntityKind.Type;
+    public bool IsSearchKindMember => SearchFilterKind == SearchEntityKind.Member;
+    public bool IsSearchKindString => SearchFilterKind == SearchEntityKind.StringLiteral;
+    public bool IsSearchKindCode => SearchFilterKind == SearchEntityKind.DecompiledCode;
+
+    public bool IsDiffFilterAll => string.Equals(DiffFilterCategory, "All", StringComparison.OrdinalIgnoreCase);
+    public bool IsDiffFilterModified => string.Equals(DiffFilterCategory, "Modified", StringComparison.OrdinalIgnoreCase);
+    public bool IsDiffFilterAdded => string.Equals(DiffFilterCategory, "Added", StringComparison.OrdinalIgnoreCase);
+    public bool IsDiffFilterRemoved => string.Equals(DiffFilterCategory, "Removed", StringComparison.OrdinalIgnoreCase);
+    public bool IsDiffFilterNoise => string.Equals(DiffFilterCategory, "Noise", StringComparison.OrdinalIgnoreCase);
+    public bool IsDiffFilterUnknown => string.Equals(DiffFilterCategory, "Unknown", StringComparison.OrdinalIgnoreCase);
 
     public MainViewModel(
         IMetadataReaderService metadataReader,
@@ -155,11 +214,19 @@ public sealed partial class MainViewModel : ObservableObject
         _editorFontSize = Math.Clamp(_preferences.EditorFontSize, 10, 28);
         _showNamespaces = _preferences.ShowNamespaces;
         _showCompilerGenerated = _preferences.ShowCompilerGenerated;
+        _decompileAttributes = _preferences.DecompileAttributes;
         _decompileAsyncAwait = _preferences.DecompileAsyncAwait;
         _decompileLambdas = _preferences.DecompileLambdas;
+        _decompilePropertiesAndEvents = _preferences.DecompilePropertiesAndEvents;
+        foreach (var path in _preferences.AdditionalSearchPaths.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase))
+            AdditionalSearchPaths.Add(path.Trim());
+        _cacheMaxSizeMb = Math.Clamp(_preferences.CacheMaxSizeMb, UserPreferencesStore.MinCacheMaxSizeMb, UserPreferencesStore.MaxCacheMaxSizeMb);
+        _cacheStore.CacheMaxSizeMb = _cacheMaxSizeMb;
 
         OpenTabs.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasNoTabs));
+        RecentOpenItems.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasRecentOpenItems));
         DataverseStepDifferences.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasDataverseStepDiffs));
+        RefreshRecentOpenItems();
         RefreshMemoryText();
     }
 
@@ -170,6 +237,7 @@ public sealed partial class MainViewModel : ObservableObject
         try
         {
             await _cacheStore.InitializeAsync();
+            await _cacheStore.EnforceQuotaAsync();
             await RefreshCacheStatsAsync();
             await RefreshHistorySessionsAsync();
         }
@@ -198,10 +266,131 @@ public sealed partial class MainViewModel : ObservableObject
     partial void OnIsDarkThemeChanged(bool value) => PersistPreferences();
     partial void OnWordWrapChanged(bool value) => PersistPreferences();
     partial void OnEditorFontSizeChanged(double value) => PersistPreferences();
+    partial void OnShowNamespacesChanged(bool value) => HandleDecompilerOptionChanged();
     partial void OnShowCompilerGeneratedChanged(bool value)
     {
+        if (_suppressOptionReactions) return;
         RebuildAssemblyTree();
+        HandleDecompilerOptionChanged();
+    }
+    partial void OnDecompileAttributesChanged(bool value) => HandleDecompilerOptionChanged();
+    partial void OnDecompileAsyncAwaitChanged(bool value) => HandleDecompilerOptionChanged();
+    partial void OnDecompileLambdasChanged(bool value) => HandleDecompilerOptionChanged();
+    partial void OnDecompilePropertiesAndEventsChanged(bool value) => HandleDecompilerOptionChanged();
+
+    private void HandleDecompilerOptionChanged()
+    {
+        if (_suppressOptionReactions) return;
         PersistPreferences();
+        _ = RefreshOpenTabsForDecompilerOptionsAsync();
+    }
+
+    public async Task ApplyDecompilerAndSearchSettingsAsync(
+        bool showNamespaces,
+        bool showCompilerGenerated,
+        bool decompileAttributes,
+        bool decompileAsyncAwait,
+        bool decompileLambdas,
+        bool decompilePropertiesAndEvents,
+        IReadOnlyList<string> additionalSearchPaths,
+        int cacheMaxSizeMb)
+    {
+        var normalizedPaths = additionalSearchPaths
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Select(p => p.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var clampedQuota = Math.Clamp(cacheMaxSizeMb, UserPreferencesStore.MinCacheMaxSizeMb, UserPreferencesStore.MaxCacheMaxSizeMb);
+        bool treeChanged = ShowCompilerGenerated != showCompilerGenerated;
+        bool pathsChanged = !AdditionalSearchPaths.SequenceEqual(normalizedPaths, StringComparer.OrdinalIgnoreCase);
+        bool quotaChanged = CacheMaxSizeMb != clampedQuota;
+        bool anyDecompileChanged =
+            ShowNamespaces != showNamespaces ||
+            ShowCompilerGenerated != showCompilerGenerated ||
+            DecompileAttributes != decompileAttributes ||
+            DecompileAsyncAwait != decompileAsyncAwait ||
+            DecompileLambdas != decompileLambdas ||
+            DecompilePropertiesAndEvents != decompilePropertiesAndEvents ||
+            pathsChanged;
+
+        _suppressOptionReactions = true;
+        try
+        {
+            ShowNamespaces = showNamespaces;
+            ShowCompilerGenerated = showCompilerGenerated;
+            DecompileAttributes = decompileAttributes;
+            DecompileAsyncAwait = decompileAsyncAwait;
+            DecompileLambdas = decompileLambdas;
+            DecompilePropertiesAndEvents = decompilePropertiesAndEvents;
+            CacheMaxSizeMb = clampedQuota;
+            _cacheStore.CacheMaxSizeMb = clampedQuota;
+
+            AdditionalSearchPaths.Clear();
+            foreach (var p in normalizedPaths)
+                AdditionalSearchPaths.Add(p);
+        }
+        finally
+        {
+            _suppressOptionReactions = false;
+        }
+
+        if (treeChanged) RebuildAssemblyTree();
+        if (pathsChanged) _decompiler.ClearMemoryCache();
+        PersistPreferences();
+
+        if (quotaChanged)
+        {
+            try
+            {
+                await _cacheStore.EnforceQuotaAsync();
+                await RefreshCacheStatsAsync();
+            }
+            catch (Exception ex)
+            {
+                StatusText = $"应用缓存配额失败: {ex.Message}";
+            }
+        }
+
+        if (anyDecompileChanged)
+        {
+            await RefreshOpenTabsForDecompilerOptionsAsync();
+            StatusText = pathsChanged
+                ? $"已应用反编译与依赖目录设置（{normalizedPaths.Count} 个自定义目录，缓存上限 {clampedQuota} MB），已刷新当前标签"
+                : $"已应用反编译与缓存设置（上限 {clampedQuota} MB）并刷新当前标签";
+        }
+        else if (quotaChanged)
+        {
+            StatusText = $"已更新 SQLite 缓存配额上限为 {clampedQuota} MB";
+        }
+    }
+
+    public Task<CacheStats> GetCacheStatsAsync() => _cacheStore.GetStatsAsync();
+
+    public async Task<CacheStats> ClearCacheAndReturnStatsAsync()
+    {
+        await ClearCacheAsync();
+        return await _cacheStore.GetStatsAsync();
+    }
+
+    private async Task RefreshOpenTabsForDecompilerOptionsAsync()
+    {
+        foreach (var tab in OpenTabs)
+        {
+            if (tab.IsCodeTab)
+            {
+                tab.CSharpCode = "";
+                tab.CSharpSymbolSpans = Array.Empty<SymbolReferenceSpan>();
+            }
+        }
+
+        var active = ActiveTab;
+        if (active is null) return;
+
+        if (active.IsCodeTab && active.ViewMode is CodeViewMode.CSharp or CodeViewMode.SplitCSharpAndIL)
+            await EnsureTabDecompiledAsync(active);
+        else if (active.IsDiffTab && active.SourceDifference is not null && active.DiffLanguage == DecompileLanguage.CSharp)
+            await PopulateDiffTabAsync(active, active.SourceDifference);
     }
 
     partial void OnCurrentReportChanged(ComparisonReportModel? value)
@@ -215,9 +404,57 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(HasDataverseSolution));
     }
 
-    partial void OnFilterTextChanged(string value) => RebuildAssemblyTree();
-    partial void OnDiffFilterCategoryChanged(string value) => ApplyDiffFilters();
-    partial void OnDiffSearchTextChanged(string value) => ApplyDiffFilters();
+    partial void OnFilterTextChanged(string value) => DebounceFilterRebuild();
+    partial void OnDiffFilterCategoryChanged(string value)
+    {
+        OnPropertyChanged(nameof(IsDiffFilterAll));
+        OnPropertyChanged(nameof(IsDiffFilterModified));
+        OnPropertyChanged(nameof(IsDiffFilterAdded));
+        OnPropertyChanged(nameof(IsDiffFilterRemoved));
+        OnPropertyChanged(nameof(IsDiffFilterNoise));
+        OnPropertyChanged(nameof(IsDiffFilterUnknown));
+        ApplyDiffFilters();
+    }
+    partial void OnDiffSearchTextChanged(string value) => DebounceDiffFilter();
+
+    partial void OnSearchFilterKindChanged(SearchEntityKind value)
+    {
+        OnPropertyChanged(nameof(IsSearchKindAll));
+        OnPropertyChanged(nameof(IsSearchKindType));
+        OnPropertyChanged(nameof(IsSearchKindMember));
+        OnPropertyChanged(nameof(IsSearchKindString));
+        OnPropertyChanged(nameof(IsSearchKindCode));
+    }
+
+    private void DebounceFilterRebuild()
+    {
+        var prev = _filterDebounceCts;
+        _filterDebounceCts = new CancellationTokenSource();
+        prev?.Cancel();
+        prev?.Dispose();
+        var ct = _filterDebounceCts.Token;
+        _ = RunDebouncedAsync(150, RebuildAssemblyTree, ct);
+    }
+
+    private void DebounceDiffFilter()
+    {
+        var prev = _diffFilterDebounceCts;
+        _diffFilterDebounceCts = new CancellationTokenSource();
+        prev?.Cancel();
+        prev?.Dispose();
+        var ct = _diffFilterDebounceCts.Token;
+        _ = RunDebouncedAsync(150, ApplyDiffFilters, ct);
+    }
+
+    private static async Task RunDebouncedAsync(int delayMs, Action action, CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(delayMs, ct);
+            if (!ct.IsCancellationRequested) action();
+        }
+        catch (OperationCanceledException) { }
+    }
 
     partial void OnSelectedComparisonAssemblyChanged(AssemblyComparisonItem? value)
     {
@@ -287,6 +524,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         _activeOperationCts?.Cancel();
         _decompileCts?.Cancel();
+        _diffCts?.Cancel();
         StatusText = "已请求取消当前操作";
     }
 
@@ -325,8 +563,20 @@ public sealed partial class MainViewModel : ObservableObject
         int idx = OpenTabs.IndexOf(tab);
         if (idx < 0) return;
         OpenTabs.RemoveAt(idx);
+        PruneTabFromHistory(_backStack, tab);
+        PruneTabFromHistory(_forwardStack, tab);
+        OnPropertyChanged(nameof(CanGoBack));
+        OnPropertyChanged(nameof(CanGoForward));
         if (ActiveTab == tab)
             ActiveTab = OpenTabs.Count > 0 ? OpenTabs[Math.Clamp(idx - 1, 0, OpenTabs.Count - 1)] : null;
+    }
+
+    private static void PruneTabFromHistory(Stack<CodeTabViewModel> stack, CodeTabViewModel removed)
+    {
+        if (stack.Count == 0 || !stack.Contains(removed)) return;
+        var kept = stack.Where(t => !ReferenceEquals(t, removed)).Reverse().ToList();
+        stack.Clear();
+        foreach (var item in kept) stack.Push(item);
     }
 
     [RelayCommand]
@@ -443,8 +693,10 @@ public sealed partial class MainViewModel : ObservableObject
 
     public async Task LoadPathsAsync(IEnumerable<string> paths)
     {
+        var inputList = paths.Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
         var files = new List<string>();
-        foreach (var p in paths)
+        var openedRoots = new List<(string Path, RecentOpenKind Kind)>();
+        foreach (var p in inputList)
         {
             var ext = Path.GetExtension(p).ToLowerInvariant();
             if (File.Exists(p) && ext == ".zip")
@@ -459,20 +711,21 @@ public sealed partial class MainViewModel : ObservableObject
                     await InspectDataverseSolutionAsync(p);
                     return;
                 }
+                openedRoots.Add((p, RecentOpenKind.Folder));
                 files.AddRange(Directory.EnumerateFiles(p, "*.*", SearchOption.AllDirectories)
                     .Where(f => Path.GetExtension(f).ToLowerInvariant() is ".dll" or ".exe" or ".netmodule"));
             }
             else if (File.Exists(p))
             {
+                openedRoots.Add((p, RecentOpenKind.File));
                 files.Add(p);
             }
         }
         if (files.Count == 0) return;
 
         ExplorerMode = ExplorerPaneMode.Assemblies;
-        _activeOperationCts?.Cancel();
-        _activeOperationCts = new CancellationTokenSource();
-        var ct = _activeOperationCts.Token;
+        ReplaceCts(ref _activeOperationCts);
+        var ct = _activeOperationCts!.Token;
 
         IsBusy = true;
         ProgressValue = 0;
@@ -481,6 +734,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         var sw = Stopwatch.StartNew();
         int loadedOk = 0, skipped = 0, newlyIndexed = 0;
+        bool recentChanged = false;
 
         try
         {
@@ -498,10 +752,9 @@ public sealed partial class MainViewModel : ObservableObject
                         _loadedAssemblies.Add(asm);
                         TreeRoots.Add(AssemblyTreeNodeViewModel.FromAssembly(asm, ShowCompilerGenerated));
 
-                        RecordRecentFile(asm.FilePath);
-
                         // Background dependency resolution + incremental FTS5 search & reference indexing
-                        var depRes = await Task.Run(() => _dependencyResolver.ResolveAll(asm), ct);
+                        var extraPaths = AdditionalSearchPaths.ToList();
+                        var depRes = await Task.Run(() => _dependencyResolver.ResolveAll(asm, extraPaths), ct);
                         foreach (var d in depRes.Where(r => !r.Resolved || r.VersionMismatch))
                             DependencyLogs.Add(d);
 
@@ -525,6 +778,15 @@ public sealed partial class MainViewModel : ObservableObject
                 ProgressLabel = $"{i + 1} / {files.Count}";
             }
 
+            if (loadedOk > 0)
+            {
+                foreach (var (rootPath, rootKind) in openedRoots)
+                {
+                    if (RecordRecentOpen(rootPath, rootKind, persist: false))
+                        recentChanged = true;
+                }
+            }
+
             LoadedAssemblyCount = _loadedAssemblies.Count;
             OnPropertyChanged(nameof(HasSelectedAssembly));
             sw.Stop();
@@ -545,6 +807,11 @@ public sealed partial class MainViewModel : ObservableObject
         }
         finally
         {
+            if (recentChanged)
+            {
+                PersistPreferences();
+                RefreshRecentOpenItems();
+            }
             IsBusy = false;
             ProgressLabel = "";
             RefreshMemoryText();
@@ -567,6 +834,7 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 var types = await _dataverseAnalyzer.AnalyzePluginAssemblyAsync(path);
                 foreach (var t in types) DataversePluginTypes.Add(t);
+                RecordRecentOpen(path, RecentOpenKind.File);
                 DataverseSummaryText = $"插件 DLL: {Path.GetFileName(path)} · 识别 {types.Count} 个相关类型";
                 StatusText = DataverseSummaryText;
                 return;
@@ -579,6 +847,9 @@ public sealed partial class MainViewModel : ObservableObject
             foreach (var pt in sol.AnalyzedPluginTypes) DataversePluginTypes.Add(pt);
             foreach (var st in sol.Steps) DataverseSteps.Add(st);
             foreach (var d in sol.Diagnostics) FailureLogs.Add(d);
+
+            var openKind = Directory.Exists(path) ? RecentOpenKind.Folder : RecentOpenKind.SolutionZip;
+            RecordRecentOpen(path, openKind);
 
             int iPluginCnt = sol.AnalyzedPluginTypes.Count(t => t.Role == DataversePluginRole.IPlugin);
             int actCnt = sol.AnalyzedPluginTypes.Count(t => t.Role == DataversePluginRole.CodeActivity);
@@ -756,14 +1027,21 @@ public sealed partial class MainViewModel : ObservableObject
             var existRes = OpenTabs.FirstOrDefault(t => t.TabKey == rKey);
             if (existRes is not null) { ActiveTab = existRes; return; }
 
-            var payload = await _resourceService.ReadEmbeddedResourceAsync(node.ModuleFilePath, node.ResourceName);
-            var rTab = new CodeTabViewModel(rKey, node.ResourceName, node.Breadcrumb, isResourceTab: true)
+            try
             {
-                ResourcePayload = payload,
-                StatusNote = $"{payload.Kind} · {payload.Length:N0} B"
-            };
-            OpenTabs.Add(rTab);
-            ActiveTab = rTab;
+                var payload = await _resourceService.ReadEmbeddedResourceAsync(node.ModuleFilePath, node.ResourceName);
+                var rTab = new CodeTabViewModel(rKey, node.ResourceName, node.Breadcrumb, isResourceTab: true)
+                {
+                    ResourcePayload = payload,
+                    StatusNote = $"{payload.Kind} · {payload.Length:N0} B"
+                };
+                OpenTabs.Add(rTab);
+                ActiveTab = rTab;
+            }
+            catch (Exception ex)
+            {
+                StatusText = $"读取嵌入资源失败: {ex.Message}";
+            }
             return;
         }
 
@@ -794,12 +1072,201 @@ public sealed partial class MainViewModel : ObservableObject
         await EnsureTabDecompiledAsync(tab);
     }
 
+    public async Task NavigateToSymbolAsync(SymbolReferenceSpan span)
+    {
+        if (span.TargetMetadataToken == 0)
+        {
+            StatusText = $"无法跳转：符号 {span.FullName} 缺少有效 MetadataToken";
+            return;
+        }
+
+        // 1. Prefer already-loaded assemblies in the workspace tree
+        var resolved = FindSymbolInLoadedAssemblies(span);
+
+        // 2. Try 6-tier AssemblyDependencyResolver read-only load if not yet loaded
+        if (resolved is null)
+        {
+            var requestingPath = ActiveTab?.ModuleFilePath;
+            if (!string.IsNullOrEmpty(requestingPath) && File.Exists(requestingPath))
+            {
+                var requestingAsm = _loadedAssemblies.FirstOrDefault(a =>
+                    a.Modules.Any(m => string.Equals(m.FilePath, requestingPath, StringComparison.OrdinalIgnoreCase)));
+                var asmRef = requestingAsm?.AssemblyReferences.FirstOrDefault(r =>
+                                 string.Equals(r.Name, span.TargetAssemblyName, StringComparison.OrdinalIgnoreCase))
+                             ?? new AssemblyReferenceModel(span.TargetAssemblyName, "0.0.0.0", "neutral", "null", span.TargetAssemblyName);
+
+                var depRes = await Task.Run(() => _dependencyResolver.Resolve(asmRef, requestingPath, AdditionalSearchPaths.ToList()));
+                if (!depRes.Resolved || string.IsNullOrEmpty(depRes.ResolvedPath) || !File.Exists(depRes.ResolvedPath))
+                {
+                    StatusText = $"无法跳转：未在已加载程序集或依赖目录中找到 {span.TargetAssemblyName} 中的 {span.FullName}（可在「设置」中添加自定义依赖目录）";
+                    return;
+                }
+
+                if (depRes.ResolutionSource is "DotNetRuntime" or "NetFrameworkReference")
+                {
+                    StatusText = $"无法跳转：{span.FullName} 位于外部系统库 {span.TargetAssemblyName}（可手动打开该程序集后跳转）";
+                    return;
+                }
+
+                var loadedDep = await _metadataReader.ReadAssemblyAsync(
+                    depRes.ResolvedPath,
+                    new AssemblyReadOptions { ComputeNormalizedIL = false, ComputeResourceHashes = false });
+
+                if (loadedDep.LoadStatus is AssemblyLoadStatus.Succeeded or AssemblyLoadStatus.MissingModules)
+                {
+                    if (!_loadedAssemblies.Any(a => string.Equals(a.FilePath, loadedDep.FilePath, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        _loadedAssemblies.Add(loadedDep);
+                        TreeRoots.Add(AssemblyTreeNodeViewModel.FromAssembly(loadedDep, ShowCompilerGenerated));
+                        LoadedAssemblyCount = _loadedAssemblies.Count;
+                        OnPropertyChanged(nameof(HasSelectedAssembly));
+                    }
+                    resolved = FindSymbolInAssembly(loadedDep, span);
+                }
+            }
+        }
+
+        if (resolved is null)
+        {
+            StatusText = $"无法跳转：未找到符号定义 {span.FullName} ({span.TargetAssemblyName})";
+            return;
+        }
+
+        var (modulePath, token, title, breadcrumb, isType, shortName) = resolved.Value;
+        await OpenSymbolByTokenAsync(modulePath, token, title, breadcrumb, isType);
+
+        if (ActiveTab is { IsCodeTab: true } targetTab)
+        {
+            int line = FindDefinitionLineNumber(targetTab.CSharpCode, shortName, isType);
+            if (line > 0)
+            {
+                targetTab.HighlightLineNumber = line;
+                targetTab.HighlightRequestVersion++;
+            }
+        }
+
+        StatusText = $"已跳转至 {span.FullName}";
+    }
+
+    private (string ModulePath, int Token, string Title, string Breadcrumb, bool IsType, string ShortName)? FindSymbolInLoadedAssemblies(SymbolReferenceSpan span)
+    {
+        // Exact module path match first
+        if (!string.IsNullOrWhiteSpace(span.TargetModulePath))
+        {
+            foreach (var asm in _loadedAssemblies)
+            {
+                if (asm.Modules.Any(m => string.Equals(m.FilePath, span.TargetModulePath, StringComparison.OrdinalIgnoreCase)))
+                {
+                    var match = FindSymbolInAssembly(asm, span);
+                    if (match is not null) return match;
+                }
+            }
+        }
+
+        // Assembly name match second
+        if (!string.IsNullOrWhiteSpace(span.TargetAssemblyName))
+        {
+            foreach (var asm in _loadedAssemblies.Where(a => string.Equals(a.Name, span.TargetAssemblyName, StringComparison.OrdinalIgnoreCase)))
+            {
+                var match = FindSymbolInAssembly(asm, span);
+                if (match is not null) return match;
+            }
+        }
+
+        return null;
+    }
+
+    private static (string ModulePath, int Token, string Title, string Breadcrumb, bool IsType, string ShortName)? FindSymbolInAssembly(
+        AssemblyModel asm,
+        SymbolReferenceSpan span)
+    {
+        foreach (var type in FlattenAllTypes(asm.AllTypes))
+        {
+            var typeCrumb = string.IsNullOrEmpty(type.Namespace)
+                ? $"{asm.Name} › {type.Name}"
+                : $"{asm.Name} › {type.Namespace} › {type.Name}";
+
+            if (span.Kind == SymbolKind.Type &&
+                (type.MetadataToken == span.TargetMetadataToken ||
+                 string.Equals(type.FullName, span.FullName, StringComparison.Ordinal)))
+            {
+                return (type.ModuleFilePath, type.MetadataToken, type.Name, typeCrumb, true, type.Name);
+            }
+
+            if (span.Kind == SymbolKind.Method)
+            {
+                var method = type.Methods.FirstOrDefault(m => m.MetadataToken == span.TargetMetadataToken)
+                             ?? type.Methods.FirstOrDefault(m => string.Equals($"{type.FullName}.{m.Name}", span.FullName, StringComparison.Ordinal));
+                if (method is not null)
+                    return (type.ModuleFilePath, method.MetadataToken, $"{type.Name}.{method.Name}", $"{typeCrumb} › {method.Name}", false, method.Name);
+            }
+            else if (span.Kind == SymbolKind.Property)
+            {
+                var prop = type.Properties.FirstOrDefault(p => p.MetadataToken == span.TargetMetadataToken)
+                           ?? type.Properties.FirstOrDefault(p => string.Equals($"{type.FullName}.{p.Name}", span.FullName, StringComparison.Ordinal));
+                if (prop is not null)
+                    return (type.ModuleFilePath, prop.MetadataToken, $"{type.Name}.{prop.Name}", $"{typeCrumb} › {prop.Name}", false, prop.Name);
+            }
+            else if (span.Kind == SymbolKind.Field)
+            {
+                var field = type.Fields.FirstOrDefault(f => f.MetadataToken == span.TargetMetadataToken)
+                            ?? type.Fields.FirstOrDefault(f => string.Equals($"{type.FullName}.{f.Name}", span.FullName, StringComparison.Ordinal));
+                if (field is not null)
+                    return (type.ModuleFilePath, field.MetadataToken, $"{type.Name}.{field.Name}", $"{typeCrumb} › {field.Name}", false, field.Name);
+            }
+            else if (span.Kind == SymbolKind.Event)
+            {
+                var ev = type.Events.FirstOrDefault(e => e.MetadataToken == span.TargetMetadataToken)
+                         ?? type.Events.FirstOrDefault(e => string.Equals($"{type.FullName}.{e.Name}", span.FullName, StringComparison.Ordinal));
+                if (ev is not null)
+                    return (type.ModuleFilePath, ev.MetadataToken, $"{type.Name}.{ev.Name}", $"{typeCrumb} › {ev.Name}", false, ev.Name);
+            }
+        }
+
+        return null;
+    }
+
+    private static int FindDefinitionLineNumber(string code, string shortName, bool isType)
+    {
+        if (string.IsNullOrEmpty(code) || string.IsNullOrEmpty(shortName))
+            return 0;
+
+        var lines = code.Replace("\r\n", "\n").Split('\n');
+        var typeKeywords = new[] { "class ", "interface ", "struct ", "enum ", "delegate ", "record " };
+
+        for (int i = 0; i < lines.Length; i++)
+        {
+            var trimmed = lines[i].TrimStart();
+            if (trimmed.StartsWith("//", StringComparison.Ordinal) || trimmed.StartsWith("using ", StringComparison.Ordinal))
+                continue;
+
+            int idx = trimmed.IndexOf(shortName, StringComparison.Ordinal);
+            if (idx < 0) continue;
+
+            bool leftBoundary = idx == 0 || !IsIdentifierChar(trimmed[idx - 1]);
+            int after = idx + shortName.Length;
+            bool rightBoundary = after >= trimmed.Length || !IsIdentifierChar(trimmed[after]);
+            if (!leftBoundary || !rightBoundary) continue;
+
+            if (!isType) return i + 1;
+
+            foreach (var kw in typeKeywords)
+            {
+                if (trimmed.Contains(kw, StringComparison.Ordinal))
+                    return i + 1;
+            }
+        }
+
+        return 1;
+    }
+
+    private static bool IsIdentifierChar(char ch) => char.IsLetterOrDigit(ch) || ch == '_';
+
     public async Task RunComparisonAsync(string pathA, string pathB, bool useCache)
     {
         ExplorerMode = ExplorerPaneMode.Comparison;
-        _activeOperationCts?.Cancel();
-        _activeOperationCts = new CancellationTokenSource();
-        var ct = _activeOperationCts.Token;
+        ReplaceCts(ref _activeOperationCts);
+        var ct = _activeOperationCts!.Token;
 
         IsBusy = true;
         ProgressValue = 0;
@@ -815,7 +1282,12 @@ public sealed partial class MainViewModel : ObservableObject
             bool bothZip = pathA.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
                            pathB.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
 
-            var cmpOptions = new ComparisonOptions { UseCache = useCache, KeepExtractedArchives = true };
+            var cmpOptions = new ComparisonOptions
+            {
+                UseCache = useCache,
+                KeepExtractedArchives = true,
+                AdditionalSearchPaths = AdditionalSearchPaths.ToList()
+            };
             ComparisonReportModel report;
             if (bothZip && _dataverseAnalyzer is IPlatformAdapter adapter && adapter.CanHandle(pathA, _loadedAssemblies))
             {
@@ -882,19 +1354,31 @@ public sealed partial class MainViewModel : ObservableObject
             if (loaded is null) return;
 
             var grouped = diffs.GroupBy(d => d.AssemblyName, StringComparer.OrdinalIgnoreCase)
-                .Select(g => new AssemblyComparisonItem(
-                    g.Key, null, null, null, null,
-                    g.Any(d => d.DifferenceType == DifferenceType.Unknown) ? DifferenceType.Unknown
+                .Select(g =>
+                {
+                    var first = g.First();
+                    var asmDiff = g.Any(d => d.DifferenceType == DifferenceType.Unknown) ? DifferenceType.Unknown
                         : g.Any(d => d.DifferenceType == DifferenceType.Modified) ? DifferenceType.Modified
                         : g.Any(d => d.DifferenceType == DifferenceType.Added) ? DifferenceType.Added
-                        : DifferenceType.Removed,
-                    g.First().ChangeCategory, g.First().Confidence, AnalysisStatus.Completed, null,
-                    g.Count(d => d.DifferenceType == DifferenceType.Added),
-                    g.Count(d => d.DifferenceType == DifferenceType.Removed),
-                    g.Count(d => d.DifferenceType == DifferenceType.Modified && d.ChangeCategory != ChangeCategory.CompilationNoise),
-                    g.Count(d => d.ChangeCategory == ChangeCategory.CompilationNoise),
-                    g.Count(d => d.DifferenceType == DifferenceType.Unknown),
-                    g.ToList()))
+                        : DifferenceType.Removed;
+                    var asmStatus = g.Any(d => d.AnalysisStatus == AnalysisStatus.Failed) ? AnalysisStatus.Failed
+                        : g.Any(d => d.AnalysisStatus == AnalysisStatus.Unknown) ? AnalysisStatus.Unknown
+                        : AnalysisStatus.Completed;
+                    return new AssemblyComparisonItem(
+                        g.Key,
+                        g.Select(d => d.RelativePathA).FirstOrDefault(p => !string.IsNullOrEmpty(p)),
+                        g.Select(d => d.RelativePathB).FirstOrDefault(p => !string.IsNullOrEmpty(p)),
+                        g.Select(d => d.ModulePathA).FirstOrDefault(p => !string.IsNullOrEmpty(p)),
+                        g.Select(d => d.ModulePathB).FirstOrDefault(p => !string.IsNullOrEmpty(p)),
+                        asmDiff,
+                        first.ChangeCategory, first.Confidence, asmStatus, null,
+                        g.Count(d => d.DifferenceType == DifferenceType.Added),
+                        g.Count(d => d.DifferenceType == DifferenceType.Removed),
+                        g.Count(d => d.DifferenceType == DifferenceType.Modified && d.ChangeCategory != ChangeCategory.CompilationNoise),
+                        g.Count(d => d.ChangeCategory == ChangeCategory.CompilationNoise),
+                        g.Count(d => d.DifferenceType == DifferenceType.Unknown),
+                        g.ToList());
+                })
                 .ToList();
 
             CurrentReport = new ComparisonReportModel(
@@ -989,9 +1473,8 @@ public sealed partial class MainViewModel : ObservableObject
         bool needIl = tab.ViewMode is CodeViewMode.IL or CodeViewMode.SplitCSharpAndIL && string.IsNullOrEmpty(tab.IlCode);
         if (!needCs && !needIl) return;
 
-        _decompileCts?.Cancel();
-        _decompileCts = new CancellationTokenSource();
-        var ct = _decompileCts.Token;
+        ReplaceCts(ref _decompileCts);
+        var ct = _decompileCts!.Token;
 
         tab.IsLoading = true;
         tab.StatusNote = "正在后台反编译...";
@@ -1003,6 +1486,7 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 var res = await DecompileSingleAsync(tab, DecompileLanguage.CSharp, opts, ct);
                 tab.CSharpCode = res.Code;
+                tab.CSharpSymbolSpans = res.SymbolSpans;
                 tab.StatusNote = res.FromCache
                     ? $"C# 缓存命中 ({res.Elapsed.TotalMilliseconds:F0} ms)"
                     : $"C# 反编译完成 ({res.Elapsed.TotalMilliseconds:F0} ms)";
@@ -1031,12 +1515,15 @@ public sealed partial class MainViewModel : ObservableObject
 
     private async Task PopulateDiffTabAsync(CodeTabViewModel tab, DifferenceModel diff)
     {
+        ReplaceCts(ref _diffCts);
+        var ct = _diffCts!.Token;
         tab.IsLoading = true;
         try
         {
             var opts = BuildDecompilerOptions();
             async Task<string> DecompileSideAsync(string? modulePath, int? token, string? fallback, string sideLabel)
             {
+                ct.ThrowIfCancellationRequested();
                 if (!string.IsNullOrEmpty(modulePath) && token is int tok && tok != 0)
                 {
                     if (!File.Exists(modulePath))
@@ -1044,23 +1531,29 @@ public sealed partial class MainViewModel : ObservableObject
 
                     bool isTypeTok = (tok & unchecked((int)0xFF000000)) == 0x02000000;
                     var res = isTypeTok
-                        ? await _decompiler.DecompileTypeAsync(modulePath, tok, tab.DiffLanguage, opts)
-                        : await _decompiler.DecompileMemberAsync(modulePath, tok, tab.DiffLanguage, opts);
+                        ? await _decompiler.DecompileTypeAsync(modulePath, tok, tab.DiffLanguage, opts, ct)
+                        : await _decompiler.DecompileMemberAsync(modulePath, tok, tab.DiffLanguage, opts, ct);
                     return res.Code;
                 }
                 return fallback ?? $"// ({sideLabel} 中不存在或无代码体)";
             }
 
-            string leftCode = await DecompileSideAsync(diff.ModulePathA, diff.TokenA, diff.OldValue, "Source A");
-            string rightCode = await DecompileSideAsync(diff.ModulePathB, diff.TokenB, diff.NewValue, "Source B");
+            var leftTask = DecompileSideAsync(diff.ModulePathA, diff.TokenA, diff.OldValue, "Source A");
+            var rightTask = DecompileSideAsync(diff.ModulePathB, diff.TokenB, diff.NewValue, "Source B");
+            await Task.WhenAll(leftTask, rightTask);
+            ct.ThrowIfCancellationRequested();
+
+            var leftCode = leftTask.Result;
+            var rightCode = rightTask.Result;
 
             var sideBySide = await Task.Run(() => _textDiff.ComputeSideBySide(
                 $"Source A · {diff.RelativePathA ?? diff.AssemblyName}", leftCode,
-                $"Source B · {diff.RelativePathB ?? diff.AssemblyName}", rightCode));
+                $"Source B · {diff.RelativePathB ?? diff.AssemblyName}", rightCode), ct);
 
             tab.DiffModel = sideBySide;
             tab.StatusNote = $"{tab.DiffLanguage} Diff · +{sideBySide.AddedLines} / ~{sideBySide.ModifiedLines} / -{sideBySide.RemovedLines}";
         }
+        catch (OperationCanceledException) { tab.StatusNote = "已取消"; }
         catch (Exception ex) { tab.StatusNote = $"按需 Diff 失败: {ex.Message}"; }
         finally
         {
@@ -1069,12 +1562,23 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    private static void ReplaceCts(ref CancellationTokenSource? field)
+    {
+        var prev = field;
+        field = new CancellationTokenSource();
+        prev?.Cancel();
+        prev?.Dispose();
+    }
+
     private DecompilerOptions BuildDecompilerOptions() => new()
     {
         ShowNamespaces = ShowNamespaces,
         ShowCompilerGenerated = ShowCompilerGenerated,
+        DecompileAttributes = DecompileAttributes,
         DecompileAsyncAwait = DecompileAsyncAwait,
-        DecompileLambdas = DecompileLambdas
+        DecompileLambdas = DecompileLambdas,
+        DecompilePropertiesAndEvents = DecompilePropertiesAndEvents,
+        AdditionalSearchPaths = AdditionalSearchPaths.ToList()
     };
 
     private void RebuildAssemblyTree()
@@ -1139,8 +1643,8 @@ public sealed partial class MainViewModel : ObservableObject
             FilteredComparisonAssemblies.Add(item);
         }
 
-        if (FilteredComparisonAssemblies.Count > 0 && SelectedComparisonAssembly is null)
-            SelectedComparisonAssembly = FilteredComparisonAssemblies[0];
+        if (SelectedComparisonAssembly is null || !FilteredComparisonAssemblies.Contains(SelectedComparisonAssembly))
+            SelectedComparisonAssembly = FilteredComparisonAssemblies.FirstOrDefault();
     }
 
     private static IEnumerable<TypeModel> FlattenAllTypes(IEnumerable<TypeModel> types)
@@ -1165,12 +1669,59 @@ public sealed partial class MainViewModel : ObservableObject
         foreach (var s in sessions) HistorySessions.Add(s);
     }
 
-    private void RecordRecentFile(string path)
+    public void RefreshRecentOpenItems()
     {
-        _preferences.RecentFiles.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
-        _preferences.RecentFiles.Insert(0, path);
-        if (_preferences.RecentFiles.Count > 15) _preferences.RecentFiles.RemoveRange(15, _preferences.RecentFiles.Count - 15);
+        RecentOpenItems.Clear();
+        foreach (var entry in _preferences.RecentOpenEntries)
+            RecentOpenItems.Add(new RecentOpenItemViewModel(entry));
+        OnPropertyChanged(nameof(HasRecentOpenItems));
+    }
+
+    public async Task OpenRecentEntryAsync(RecentOpenItemViewModel? item)
+    {
+        if (item is null) return;
+        if (!item.Exists)
+        {
+            RefreshRecentOpenItems();
+            StatusText = $"路径已失效，无法打开：{item.Path}";
+            return;
+        }
+
+        if (item.Kind == RecentOpenKind.SolutionZip)
+            await InspectDataverseSolutionAsync(item.Path);
+        else
+            await LoadPathsAsync([item.Path]);
+    }
+
+    public void RemoveRecentEntry(RecentOpenItemViewModel? item)
+    {
+        if (item is null) return;
+        if (UserPreferencesStore.RemoveRecentOpen(_preferences, item.Path))
+        {
+            PersistPreferences();
+            RefreshRecentOpenItems();
+        }
+    }
+
+    public void ClearRecentEntries()
+    {
+        UserPreferencesStore.ClearRecentOpen(_preferences);
         PersistPreferences();
+        RefreshRecentOpenItems();
+        StatusText = "已清空最近打开历史";
+    }
+
+    private bool RecordRecentOpen(string path, RecentOpenKind kind, bool persist = true)
+    {
+        if (!UserPreferencesStore.RecordRecentOpen(_preferences, path, kind))
+            return false;
+
+        if (persist)
+        {
+            PersistPreferences();
+            RefreshRecentOpenItems();
+        }
+        return true;
     }
 
     private void RecordRecentComparison(string a, string b)
@@ -1190,8 +1741,12 @@ public sealed partial class MainViewModel : ObservableObject
         _preferences.EditorFontSize = EditorFontSize;
         _preferences.ShowNamespaces = ShowNamespaces;
         _preferences.ShowCompilerGenerated = ShowCompilerGenerated;
+        _preferences.DecompileAttributes = DecompileAttributes;
         _preferences.DecompileAsyncAwait = DecompileAsyncAwait;
         _preferences.DecompileLambdas = DecompileLambdas;
+        _preferences.DecompilePropertiesAndEvents = DecompilePropertiesAndEvents;
+        _preferences.AdditionalSearchPaths = AdditionalSearchPaths.ToList();
+        _preferences.CacheMaxSizeMb = Math.Clamp(CacheMaxSizeMb, UserPreferencesStore.MinCacheMaxSizeMb, UserPreferencesStore.MaxCacheMaxSizeMb);
         _preferencesStore.Save(_preferences);
     }
 
@@ -1203,6 +1758,16 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void CleanupAllTemporaryWorkspaces()
     {
+        _filterDebounceCts?.Cancel();
+        _filterDebounceCts?.Dispose();
+        _diffFilterDebounceCts?.Cancel();
+        _diffFilterDebounceCts?.Dispose();
+        _activeOperationCts?.Cancel();
+        _activeOperationCts?.Dispose();
+        _decompileCts?.Cancel();
+        _decompileCts?.Dispose();
+        _diffCts?.Cancel();
+        _diffCts?.Dispose();
         foreach (var dir in _retainedTempDirs.ToList())
         {
             TryDeleteTempDir(dir);
@@ -1283,6 +1848,8 @@ public sealed partial class MainViewModel : ObservableObject
             parts.Add($"FetchXML: {fetches.Count} 条");
         if (groups.TryGetValue("OrganizationServiceCall", out var calls) && calls.Count > 0)
             parts.Add($"OrgService: {string.Join(", ", calls)}");
+        if (groups.TryGetValue("MessageName", out var msgNames) && msgNames.Count > 0)
+            parts.Add($"消息常量: {string.Join(", ", msgNames.Take(6))}{(msgNames.Count > 6 ? $" 等 {msgNames.Count} 项" : "")}");
         if (groups.TryGetValue("ExecutionContextCall", out var ctxCalls) && ctxCalls.Count > 0)
             parts.Add($"Context: {string.Join(", ", ctxCalls.Take(5))}");
 

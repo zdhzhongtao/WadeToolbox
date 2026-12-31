@@ -12,17 +12,18 @@
         <Border x:Name="FindBar" Grid.Row="0" Visibility="Collapsed"
                 Background="{DynamicResource Brush.Surface.Card}"
                 BorderBrush="{DynamicResource Brush.Border.Hairline}"
-                BorderThickness="0,0,0,1" Padding="12,6">
+                BorderThickness="{StaticResource Thickness.BottomHairline}"
+                Padding="{StaticResource Padding.Banner}">
             <DockPanel LastChildFill="False">
-                <TextBox x:Name="FindBox" Width="260" Height="26"
+                <TextBox x:Name="FindBox" Width="260" Height="{StaticResource Size.Control.Sm}"
                          KeyDown="FindBox_KeyDown" TextChanged="FindBox_TextChanged" />
                 <TextBlock x:Name="FindCountText" Style="{StaticResource Text.Mono}"
-                           VerticalAlignment="Center" Margin="10,0" Text="" />
-                <Button Style="{StaticResource Button.Ghost}" Height="26" Content="上一个" Click="FindPrev_Click" />
-                <Button Style="{StaticResource Button.Ghost}" Height="26" Content="下一个" Click="FindNext_Click" Margin="4,0,0,0" />
-                <Button Style="{StaticResource Button.Ghost}" DockPanel.Dock="Right" Height="26"
-                        ToolTip="关闭查找 (Esc)" Click="CloseFind_Click">
-                    <Path Data="{StaticResource Icon.Close}" Width="10" Height="10" Stretch="Uniform"
+                           VerticalAlignment="Center" Margin="12,0" Text="" />
+                <Button Style="{StaticResource Button.Ghost}" Height="{StaticResource Size.Control.Sm}" Content="上一个" Click="FindPrev_Click" />
+                <Button Style="{StaticResource Button.Ghost}" Height="{StaticResource Size.Control.Sm}" Content="下一个" Click="FindNext_Click" Margin="4,0,0,0" />
+                <Button Style="{StaticResource Button.Ghost}" DockPanel.Dock="Right" Height="{StaticResource Size.Control.Sm}"
+                        ToolTip="关闭查找 (Esc)" AutomationProperties.Name="关闭查找" Click="CloseFind_Click">
+                    <Path Data="{StaticResource Icon.Close}" Width="12" Height="12" Stretch="Uniform"
                           Stroke="{DynamicResource Brush.Text.Secondary}" StrokeThickness="1.5" />
                 </Button>
             </DockPanel>
@@ -33,7 +34,7 @@
                            IsReadOnly="True"
                            ShowLineNumbers="True"
                            FontFamily="{StaticResource Font.Mono}"
-                           FontSize="13"
+                           FontSize="{StaticResource FontSize.Body}"
                            Background="{DynamicResource Brush.Surface.Editor}"
                            Foreground="{DynamicResource Brush.Text.Primary}"
                            LineNumbersForeground="{DynamicResource Brush.Text.Muted}"

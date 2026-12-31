@@ -71,5 +71,30 @@ namespace MdViewer.Core
                 KeepTheme = options.KeepTheme
             };
         }
+
+        /// <summary>
+        /// 为单张矢量图表（Mermaid / SVG）计算无裁剪单页 PDF 尺寸。
+        /// 96 DPI 换算并加四周 0.25 英寸留白，尺寸钳制在 [4.0, 42.0] 英寸之间。
+        /// </summary>
+        public static PdfResolvedSettings ResolveDiagramPage(double svgWidthPx, double svgHeightPx)
+        {
+            double wPx = (double.IsFinite(svgWidthPx) && svgWidthPx > 0) ? svgWidthPx : 800;
+            double hPx = (double.IsFinite(svgHeightPx) && svgHeightPx > 0) ? svgHeightPx : 600;
+
+            const double marginInches = 0.25;
+            const double dpi = 96.0;
+            double pageW = Math.Max(4.0, Math.Min(42.0, (wPx / dpi) + marginInches * 2.0));
+            double pageH = Math.Max(4.0, Math.Min(42.0, (hPx / dpi) + marginInches * 2.0));
+
+            return new PdfResolvedSettings
+            {
+                PageWidthInches = Math.Round(pageW, 2),
+                PageHeightInches = Math.Round(pageH, 2),
+                MarginInches = marginInches,
+                Landscape = pageW > pageH,
+                ShouldPrintHeaderAndFooter = false,
+                KeepTheme = true
+            };
+        }
     }
 }

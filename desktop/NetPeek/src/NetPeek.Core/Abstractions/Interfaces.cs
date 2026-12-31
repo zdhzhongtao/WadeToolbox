@@ -119,6 +119,8 @@ public interface IAnalysisCacheStore : IAsyncDisposable
         string sessionId,
         CancellationToken cancellationToken = default);
 
+    int CacheMaxSizeMb { get; set; }
+    Task<int> EnforceQuotaAsync(CancellationToken cancellationToken = default);
     Task<CacheStats> GetStatsAsync(CancellationToken cancellationToken = default);
     Task ClearAllAsync(CancellationToken cancellationToken = default);
 }

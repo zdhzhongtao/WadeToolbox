@@ -152,7 +152,7 @@ function filterRows(){
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
         var sb = new StringBuilder(8192);
-        sb.AppendLine("RecordKind,DifferenceType,ChangeCategory,Confidence,AnalysisStatus,AssemblyName,RelativePathA,RelativePathB,TypeFullName,MemberName,MethodSignatureKey,Description,OldValue,NewValue");
+        sb.AppendLine("RecordKind,DifferenceType,ChangeCategory,Confidence,AnalysisStatus,AssemblyName,RelativePathA,RelativePathB,TypeFullName,MemberName,MethodSignatureKey,Description,OldValue,NewValue,SessionId,SourceA,SourceB,EngineVersion,AnalysisVersion");
 
         foreach (var asm in report.Assemblies)
         {
@@ -172,7 +172,12 @@ function filterRows(){
                     Csv(d.MethodSignatureKey),
                     Csv(d.ChangeDescription),
                     Csv(d.OldValue),
-                    Csv(d.NewValue)));
+                    Csv(d.NewValue),
+                    Csv(report.SessionId),
+                    Csv(report.SourceA.Path),
+                    Csv(report.SourceB.Path),
+                    Csv(report.EngineVersion),
+                    Csv(report.AnalysisVersion)));
             }
         }
 
@@ -192,7 +197,12 @@ function filterRows(){
                 Csv(""),
                 Csv(f.Message),
                 Csv(""),
-                Csv("")));
+                Csv(""),
+                Csv(report.SessionId),
+                Csv(report.SourceA.Path),
+                Csv(report.SourceB.Path),
+                Csv(report.EngineVersion),
+                Csv(report.AnalysisVersion)));
         }
 
         await File.WriteAllTextAsync(outputPath, sb.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true), cancellationToken).ConfigureAwait(false);

@@ -19,6 +19,7 @@ public sealed class DataverseAnalyzerTests
             public interface IPlugin { void Execute(IServiceProvider serviceProvider); }
             public interface IPluginExecutionContext { string MessageName { get; } string PrimaryEntityName { get; } }
             public interface IOrganizationService { Guid Create(Entity entity); void Update(Entity entity); }
+            public class OrganizationRequest { public OrganizationRequest(string requestName) { } }
             public class Entity
             {
                 public Entity(string logicalName) { }
@@ -42,11 +43,13 @@ public sealed class DataverseAnalyzerTests
                     var ctx = (Microsoft.Xrm.Sdk.IPluginExecutionContext)sp.GetService(typeof(Microsoft.Xrm.Sdk.IPluginExecutionContext));
                     var svc = (Microsoft.Xrm.Sdk.IOrganizationService)sp.GetService(typeof(Microsoft.Xrm.Sdk.IOrganizationService));
                     var _ = ctx.MessageName;
+                    var isUpdate = string.Equals(ctx.MessageName, "Update", StringComparison.OrdinalIgnoreCase);
+                    var req = new Microsoft.Xrm.Sdk.OrganizationRequest("qcm_CustomAction");
                     var e = new Microsoft.Xrm.Sdk.Entity("qcm_order");
                     e["qcm_status"] = "ok";
                     var q = new Microsoft.Xrm.Sdk.Query.QueryExpression("qcm_orderline");
                     var fetch = "<fetch><entity name='qcm_order' /></fetch>";
-                    if (fetch.Length > 0 && q != null) svc.Update(e);
+                    if (isUpdate && req != null && fetch.Length > 0 && q != null) svc.Update(e);
                 }
             }
         }
@@ -73,6 +76,56 @@ public sealed class DataverseAnalyzerTests
         Assert.Contains(plugin.StaticUsages, u => u.Kind == "FetchXml");
         Assert.Contains(plugin.StaticUsages, u => u.Kind == "OrganizationServiceCall" && u.Value == "Update");
         Assert.Contains(plugin.StaticUsages, u => u.Kind == "ExecutionContextCall" && u.Value == "MessageName");
+        Assert.Contains(plugin.StaticUsages, u => u.Kind == "MessageName" && u.Value == "Update");
+        Assert.Contains(plugin.StaticUsages, u => u.Kind == "MessageName" && u.Value == "qcm_CustomAction");
+    }
+
+    [Fact]
+    public async Task AnalyzeSolution_MissingStateCodeAndPrimaryEntity_MarkedUnknownWithoutGuessing()
+    {
+        using var ws = new TempWorkspace();
+        var dll = await TestAssemblyCompiler.CompileLibraryAsync(ws.PathOf("DemoPlugins.dll"), StubPluginSource);
+        var zipPath = ws.PathOf("MissingFields.zip");
+
+        var solXml = """
+            <ImportExportXml>
+              <SolutionManifest>
+                <UniqueName>MissingFieldsSol</UniqueName>
+                <Version>1.0.0.0</Version>
+                <Managed>0</Managed>
+              </SolutionManifest>
+            </ImportExportXml>
+            """;
+        var custXml = """
+            <ImportExportXml>
+              <SdkMessageProcessingSteps>
+                <SdkMessageProcessingStep Name="NoEntityOrState" SdkMessageProcessingStepId="{eeee0000-0000-0000-0000-000000000001}">
+                  <SdkMessageName>new_MyCustomApi</SdkMessageName>
+                  <PluginTypeName>Demo.Plugins.OrderValidationPlugin, DemoPlugins</PluginTypeName>
+                  <Stage>30</Stage>
+                  <Mode>0</Mode>
+                </SdkMessageProcessingStep>
+              </SdkMessageProcessingSteps>
+            </ImportExportXml>
+            """;
+
+        using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+        {
+            WriteText(zip, "solution.xml", solXml);
+            WriteText(zip, "customizations.xml", custXml);
+            zip.CreateEntryFromFile(dll, "PluginAssemblies/DemoPlugins/DemoPlugins.dll");
+        }
+
+        var extractor = new SafeArchiveExtractor();
+        var engine = new AssemblyComparisonEngine(new StaticMetadataReaderService(), extractor);
+        var dv = new DataverseAnalyzer(extractor, engine);
+
+        var model = await dv.AnalyzeSolutionAsync(zipPath);
+        var step = Assert.Single(model.Steps);
+        Assert.Equal("Unknown", step.PrimaryEntity);
+        Assert.Equal("Unknown", step.EnabledState);
+        Assert.Equal(AnalysisConfidence.Unknown, step.Confidence);
+        Assert.NotNull(step.Diagnostic);
     }
 
     [Fact]
@@ -252,6 +305,7 @@ public sealed class DataverseAnalyzerTests
                   <Stage>20</Stage>
                   <Mode>0</Mode>
                   <Rank>1</Rank>
+                  <StateCode>0</StateCode>
                   <Configuration>{{unsecureCfg}}</Configuration>
                   <FilteringAttributes>{{filteringAttrs}}</FilteringAttributes>
                   <SdkMessageProcessingStepImages>

@@ -17,13 +17,13 @@
         </Grid.RowDefinitions>
 
         <!-- Header -->
-        <Border Grid.Row="0" Padding="20,16" Background="{DynamicResource Brush.Surface.Card}"
-                BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="0,0,0,1">
+        <Border Grid.Row="0" Padding="{StaticResource Padding.Dialog}" Background="{DynamicResource Brush.Surface.Card}"
+                BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="{StaticResource Thickness.BottomHairline}">
             <StackPanel>
                 <StackPanel Orientation="Horizontal">
                     <Path Data="{StaticResource Icon.BrandMark}" Width="20" Height="20" Stretch="Uniform"
                           Stroke="{DynamicResource Brush.Accent}" StrokeThickness="1.6" VerticalAlignment="Center" />
-                    <TextBlock Text="NetPeek 使用帮助" FontSize="16" FontWeight="SemiBold" Margin="10,0,0,0" VerticalAlignment="Center" />
+                    <TextBlock Text="NetPeek 使用帮助" FontSize="{StaticResource FontSize.Title}" FontWeight="SemiBold" Margin="12,0,0,0" VerticalAlignment="Center" />
                 </StackPanel>
                 <TextBlock Style="{StaticResource Text.Secondary}" Margin="0,4,0,0"
                            Text="纯静态 .NET 反编译、全文检索、差异比对与 Dataverse Solution ZIP 分析工作台" />
@@ -112,6 +112,7 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
 
                             <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Accent}" Text="Ctrl + O" Margin="0,0,0,6" />
@@ -129,10 +130,13 @@
                             <TextBlock Grid.Row="2" Grid.Column="2" Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Accent}" Text="Alt + ← / →" Margin="0,0,0,6" />
                             <TextBlock Grid.Row="2" Grid.Column="3" Style="{StaticResource Text.Secondary}" Text="标签页浏览后退 / 前进" Margin="0,0,0,6" />
 
-                            <TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Accent}" Text="F1" />
-                            <TextBlock Grid.Row="3" Grid.Column="1" Style="{StaticResource Text.Secondary}" Text="打开本帮助窗口" />
-                            <TextBlock Grid.Row="3" Grid.Column="2" Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Accent}" Text="拖放文件" />
-                            <TextBlock Grid.Row="3" Grid.Column="3" Style="{StaticResource Text.Secondary}" Text="支持直接拖入 DLL / 目录 / ZIP" />
+                            <TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Accent}" Text="F12 / Ctrl+Click" Margin="0,0,0,6" />
+                            <TextBlock Grid.Row="3" Grid.Column="1" Style="{StaticResource Text.Secondary}" Text="C# 视图跳转到符号定义" Margin="0,0,0,6" />
+                            <TextBlock Grid.Row="3" Grid.Column="2" Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Accent}" Text="拖放文件" Margin="0,0,0,6" />
+                            <TextBlock Grid.Row="3" Grid.Column="3" Style="{StaticResource Text.Secondary}" Text="支持直接拖入 DLL / 目录 / ZIP" Margin="0,0,0,6" />
+
+                            <TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource Text.Mono}" Foreground="{DynamicResource Brush.Accent}" Text="F1" />
+                            <TextBlock Grid.Row="4" Grid.Column="1" Style="{StaticResource Text.Secondary}" Text="打开本帮助窗口" />
                         </Grid>
                     </StackPanel>
                 </Border>
@@ -157,10 +161,10 @@
                     <StackPanel>
                         <TextBlock FontSize="14" FontWeight="SemiBold" Text="5. CLI 常用命令（cli\netpeek.exe）" />
                         <Border Background="{DynamicResource Brush.Surface.Deep}"
-                                BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="1"
-                                CornerRadius="4" Padding="12" Margin="0,10,0,0">
-                            <TextBox IsReadOnly="True" BorderThickness="0" Background="Transparent"
-                                     FontFamily="Consolas" FontSize="12" TextWrapping="NoWrap"
+                                BorderBrush="{DynamicResource Brush.Border.Hairline}" BorderThickness="{StaticResource Thickness.Hairline}"
+                                CornerRadius="{StaticResource Radius.Control}" Padding="12" Margin="0,12,0,0">
+                            <TextBox IsReadOnly="True" Height="Auto" BorderThickness="0" Background="Transparent"
+                                     FontFamily="{StaticResource Font.Mono}" FontSize="{StaticResource FontSize.Meta}" TextWrapping="NoWrap"
                                      HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
                                      Foreground="{DynamicResource Brush.Text.Primary}"
                                      Text="netpeek compare A.dll B.dll --report html --out diff.html --cache&#x0A;netpeek decompile Plugin.dll --type Namespace.MyPlugin --lang cs&#x0A;netpeek search Plugin.dll &quot;qcm_status&quot; --kind StringLiteral&#x0A;netpeek export Plugin.dll --out .\exported-src&#x0A;netpeek dataverse inspect Solution.zip&#x0A;netpeek dataverse compare Sol_v1.zip Sol_v2.zip&#x0A;netpeek cache --stats&#x0A;netpeek cache --clear" />

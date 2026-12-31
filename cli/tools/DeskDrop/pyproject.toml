@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "deskdrop"
+version = "0.1.0"
+description = "Zero-dependency LAN QR bidirectional lossless file transfer CLI with APK hot-reload and WadeCliHub view"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = []
+
+[project.scripts]
+deskdrop = "deskdrop.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

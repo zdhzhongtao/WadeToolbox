@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
+using NetPeek.Analysis.IL;
 using NetPeek.Analysis.Metadata;
 using NetPeek.Core.Abstractions;
 using NetPeek.Core.Models;
@@ -187,7 +188,7 @@ public sealed class StaticReferenceAnalyzer : IStaticReferenceAnalyzer
                 op = (ushort)(0xFE00 | il[pos++]);
             }
 
-            int operandSize = GetOperandSize(op, il, pos);
+            int operandSize = Ecma335OpCodeTable.GetOperandSize(op, il, pos);
             if (operandSize < 0 || pos + operandSize > il.Length) break;
 
             if (op == 0x72 && operandSize == 4) // ldstr
@@ -278,19 +279,4 @@ public sealed class StaticReferenceAnalyzer : IStaticReferenceAnalyzer
                 return false;
         }
     }
-
-    private static int GetOperandSize(ushort op, byte[] il, int pos) => op switch
-    {
-        0x0E or 0x0F or 0x10 or 0x11 or 0x12 or 0x13 or 0x1F or >= 0x2B and <= 0x37 or 0xDE or 0xFE12 => 1,
-        0xFE09 or 0xFE0A or 0xFE0B or 0xFE0C or 0xFE0D or 0xFE0E => 2,
-        0x20 or 0x22 or 0x27 or 0x28 or 0x29 or >= 0x38 and <= 0x44 or 0x6F or 0x70 or 0x71 or 0x72 or 0x73
-            or 0x74 or 0x75 or 0x79 or 0x7B or 0x7C or 0x7D or 0x7E or 0x7F or 0x80 or 0x81 or 0x8C or 0x8D
-            or 0x8F or 0xA3 or 0xA4 or 0xA5 or 0xC2 or 0xC6 or 0xD0 or 0xDD
-            or 0xFE06 or 0xFE07 or 0xFE15 or 0xFE16 or 0xFE1C => 4,
-        0x21 or 0x23 => 8,
-        0x45 => pos + 4 <= il.Length
-            ? 4 + (int)Math.Min(BinaryPrimitives.ReadUInt32LittleEndian(il.AsSpan(pos, 4)), 1_000_000u) * 4
-            : -1,
-        _ => 0
-    };
 }

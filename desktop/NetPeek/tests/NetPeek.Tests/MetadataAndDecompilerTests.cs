@@ -1,4 +1,5 @@
 using NetPeek.Analysis.Decompiler;
+using NetPeek.Analysis.IL;
 using NetPeek.Analysis.Metadata;
 using NetPeek.Core.Models;
 using Xunit;
@@ -145,5 +146,90 @@ public sealed class MetadataAndDecompilerTests
         var res = resolver.Resolve(fakeMissing, sysDll);
         Assert.False(res.Resolved);
         Assert.Equal("Unresolved", res.ResolutionSource);
+    }
+
+    [Fact]
+    public async Task DecompilerOptions_AttributesAndCompilerGeneratedAndSha256CacheKey_WorkCorrectly()
+    {
+        using var ws = new TempWorkspace();
+        var src = """
+            using System;
+            using System.Threading.Tasks;
+            namespace Opts.Demo
+            {
+                [Obsolete("legacy-marker")]
+                public sealed class Sample
+                {
+                    public int Value { get; set; }
+                    public async Task<int> RunAsync()
+                    {
+                        await Task.Yield();
+                        return Value + 1;
+                    }
+                }
+            }
+            """;
+
+        var dll = await TestAssemblyCompiler.CompileLibraryAsync(ws.PathOf("Opts.dll"), src);
+        var asm = await new StaticMetadataReaderService().ReadAssemblyAsync(dll);
+        var sample = Assert.Single(asm.AllTypes, t => t.FullName == "Opts.Demo.Sample");
+        var decompiler = new IcsDecompilerService();
+
+        var withAttrs = await decompiler.DecompileTypeAsync(sample.ModuleFilePath, sample.MetadataToken, DecompileLanguage.CSharp,
+            new DecompilerOptions { DecompileAttributes = true, ShowCompilerGenerated = false });
+        var withoutAttrs = await decompiler.DecompileTypeAsync(sample.ModuleFilePath, sample.MetadataToken, DecompileLanguage.CSharp,
+            new DecompilerOptions { DecompileAttributes = false, ShowCompilerGenerated = false });
+        Assert.True(withAttrs.Succeeded);
+        Assert.True(withoutAttrs.Succeeded);
+        Assert.Contains("Obsolete", withAttrs.Code);
+        Assert.DoesNotContain("Obsolete", withoutAttrs.Code);
+
+        var withCompilerGen = await decompiler.DecompileTypeAsync(sample.ModuleFilePath, sample.MetadataToken, DecompileLanguage.CSharp,
+            new DecompilerOptions { ShowCompilerGenerated = true, DecompileAttributes = true });
+        Assert.True(withCompilerGen.Succeeded);
+        Assert.NotEqual(withAttrs.Code, withCompilerGen.Code);
+        Assert.Contains("k__BackingField", withCompilerGen.Code);
+
+        // SHA-256 cache key test: overwrite DLL in-place with SAME length and SAME LastWriteTimeUtc
+        var dllSameSize = ws.PathOf("SameSize.dll");
+        var srcA = "namespace K { public sealed class Probe { public string Tag() => \"AAAA\"; } }";
+        var srcB = "namespace K { public sealed class Probe { public string Tag() => \"BBBB\"; } }";
+        await TestAssemblyCompiler.CompileLibraryAsync(dllSameSize, srcA);
+        var origTime = File.GetLastWriteTimeUtc(dllSameSize);
+        var origLen = new FileInfo(dllSameSize).Length;
+
+        var asmA = await new StaticMetadataReaderService().ReadAssemblyAsync(dllSameSize);
+        var typeA = Assert.Single(asmA.AllTypes, t => t.FullName == "K.Probe");
+        var resA = await decompiler.DecompileTypeAsync(dllSameSize, typeA.MetadataToken, DecompileLanguage.CSharp);
+        Assert.Contains("AAAA", resA.Code);
+
+        var dllBTemp = await TestAssemblyCompiler.CompileLibraryAsync(ws.PathOf("SameSizeB.dll"), srcB);
+        var bytesB = await File.ReadAllBytesAsync(dllBTemp);
+        Assert.Equal(origLen, bytesB.Length);
+        await File.WriteAllBytesAsync(dllSameSize, bytesB);
+        File.SetLastWriteTimeUtc(dllSameSize, origTime);
+
+        var resB = await decompiler.DecompileTypeAsync(dllSameSize, typeA.MetadataToken, DecompileLanguage.CSharp);
+        Assert.False(resB.FromCache);
+        Assert.Contains("BBBB", resB.Code);
+    }
+
+    [Fact]
+    public void Ecma335OpCodeTable_MatchesPartitionIIISpec()
+    {
+        var dummy = new byte[16];
+        Assert.Equal(IlOperandKind.U1, Ecma335OpCodeTable.GetOperandKind(0xFE19)); // no.
+        Assert.Equal(1, Ecma335OpCodeTable.GetOperandSize(0xFE19, dummy, 0));
+
+        Assert.Equal(IlOperandKind.None, Ecma335OpCodeTable.GetOperandKind(0xFE1D)); // refanytype
+        Assert.Equal(0, Ecma335OpCodeTable.GetOperandSize(0xFE1D, dummy, 0));
+
+        Assert.Equal(IlOperandKind.Token, Ecma335OpCodeTable.GetOperandKind(0x00C2)); // refanyval
+        Assert.Equal(4, Ecma335OpCodeTable.GetOperandSize(0x00C2, dummy, 0));
+
+        Assert.Equal(IlOperandKind.Token, Ecma335OpCodeTable.GetOperandKind(0x00C6)); // mkrefany
+        Assert.Equal(4, Ecma335OpCodeTable.GetOperandSize(0x00C6, dummy, 0));
+
+        Assert.Equal(IlOperandKind.None, Ecma335OpCodeTable.GetOperandKind(0xFE20)); // unassigned
     }
 }

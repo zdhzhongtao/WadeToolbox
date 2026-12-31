@@ -63,6 +63,17 @@ namespace MdViewer.Core
         public string Tag { get; set; }
         public string RootPath { get; set; }
         public int Limit { get; set; } = 200;
+        public bool UseRegex { get; set; }
+        public bool CaseSensitive { get; set; }
+        public bool Fuzzy { get; set; }
+    }
+
+    public sealed class OutgoingLink
+    {
+        public string Target { get; set; } = string.Empty;
+        public string ResolvedPath { get; set; }
+        public bool Exists { get; set; }
+        public string Snippet { get; set; } = string.Empty;
     }
 
     public sealed class WorkspaceSearchHit
@@ -488,8 +499,26 @@ namespace MdViewer.Core
             string tagFilter = string.IsNullOrWhiteSpace(options.Tag) ? null : options.Tag.Trim().TrimStart('#');
             string rootFilter = NormalizeRootPath(options.RootPath);
 
-            string[] terms = (query ?? string.Empty)
-                .Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            var searchOpts = new SearchOptions
+            {
+                UseRegex = options.UseRegex,
+                CaseSensitive = options.CaseSensitive,
+                Fuzzy = options.Fuzzy
+            };
+
+            string rawQuery = (query ?? string.Empty).Trim();
+            Regex compiledRegex = null;
+            if (options.UseRegex && rawQuery.Length > 0)
+            {
+                if (!SearchMatcher.TryValidateRegex(rawQuery, options.CaseSensitive, out compiledRegex, out _))
+                    return new List<WorkspaceSearchHit>();
+            }
+
+            string[] terms = options.UseRegex
+                ? (rawQuery.Length > 0 ? new[] { rawQuery } : Array.Empty<string>())
+                : rawQuery.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+
+            StringComparison strCmp = options.CaseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
 
             List<IndexedDocument> snapshot;
             _lock.EnterReadLock();
@@ -531,46 +560,94 @@ namespace MdViewer.Core
                     int termScore = 0;
 
                     string stem = Path.GetFileNameWithoutExtension(doc.FileName);
-                    if (string.Equals(doc.FileName, term, StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(stem, term, StringComparison.OrdinalIgnoreCase))
-                        termScore = Math.Max(termScore, 1000);
-                    else if (doc.FileName.StartsWith(term, StringComparison.OrdinalIgnoreCase))
-                        termScore = Math.Max(termScore, 500);
-                    else if (doc.FileName.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0)
-                        termScore = Math.Max(termScore, 300);
-
-                    if (!string.IsNullOrEmpty(doc.Title))
+                    if (options.UseRegex)
                     {
-                        if (string.Equals(doc.Title, term, StringComparison.OrdinalIgnoreCase))
-                            termScore = Math.Max(termScore, 450);
-                        else if (doc.Title.StartsWith(term, StringComparison.OrdinalIgnoreCase))
-                            termScore = Math.Max(termScore, 320);
-                        else if (doc.Title.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0)
-                            termScore = Math.Max(termScore, 220);
-                    }
-
-                    if (doc.Headings != null)
-                    {
-                        for (int h = 0; h < doc.Headings.Count; h++)
+                        if (compiledRegex != null)
                         {
-                            if (doc.Headings[h].IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0)
+                            try
                             {
-                                termScore = Math.Max(termScore, 150);
-                                if (bestSnippet == null) bestSnippet = doc.Headings[h];
+                                if (compiledRegex.IsMatch(doc.FileName))
+                                    termScore = Math.Max(termScore, 350);
+                                if (!string.IsNullOrEmpty(doc.Title) && compiledRegex.IsMatch(doc.Title))
+                                    termScore = Math.Max(termScore, 260);
+                                if (doc.Headings != null)
+                                {
+                                    for (int h = 0; h < doc.Headings.Count; h++)
+                                    {
+                                        if (compiledRegex.IsMatch(doc.Headings[h]))
+                                        {
+                                            termScore = Math.Max(termScore, 160);
+                                            if (bestSnippet == null) bestSnippet = doc.Headings[h];
+                                            break;
+                                        }
+                                    }
+                                }
+                                if (doc.Tags != null)
+                                {
+                                    for (int g = 0; g < doc.Tags.Count; g++)
+                                    {
+                                        if (compiledRegex.IsMatch(doc.Tags[g]))
+                                        {
+                                            termScore = Math.Max(termScore, 120);
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            catch (RegexMatchTimeoutException)
+                            {
+                                matchedAll = false;
                                 break;
                             }
                         }
                     }
-
-                    if (doc.Tags != null)
+                    else
                     {
-                        string stripped = term.TrimStart('#');
-                        for (int g = 0; g < doc.Tags.Count; g++)
+                        if (string.Equals(doc.FileName, term, strCmp)
+                            || string.Equals(stem, term, strCmp))
+                            termScore = Math.Max(termScore, 1000);
+                        else if (doc.FileName.StartsWith(term, strCmp))
+                            termScore = Math.Max(termScore, 500);
+                        else if (doc.FileName.IndexOf(term, strCmp) >= 0)
+                            termScore = Math.Max(termScore, 300);
+                        else if (options.Fuzzy && SearchMatcher.MatchText(doc.FileName, term, searchOpts, out _, out _))
+                            termScore = Math.Max(termScore, 140);
+
+                        if (!string.IsNullOrEmpty(doc.Title))
                         {
-                            if (doc.Tags[g].IndexOf(stripped, StringComparison.OrdinalIgnoreCase) >= 0)
+                            if (string.Equals(doc.Title, term, strCmp))
+                                termScore = Math.Max(termScore, 450);
+                            else if (doc.Title.StartsWith(term, strCmp))
+                                termScore = Math.Max(termScore, 320);
+                            else if (doc.Title.IndexOf(term, strCmp) >= 0)
+                                termScore = Math.Max(termScore, 220);
+                            else if (options.Fuzzy && SearchMatcher.MatchText(doc.Title, term, searchOpts, out _, out _))
+                                termScore = Math.Max(termScore, 90);
+                        }
+
+                        if (doc.Headings != null)
+                        {
+                            for (int h = 0; h < doc.Headings.Count; h++)
                             {
-                                termScore = Math.Max(termScore, 120);
-                                break;
+                                if (doc.Headings[h].IndexOf(term, strCmp) >= 0)
+                                {
+                                    termScore = Math.Max(termScore, 150);
+                                    if (bestSnippet == null) bestSnippet = doc.Headings[h];
+                                    break;
+                                }
+                            }
+                        }
+
+                        if (doc.Tags != null)
+                        {
+                            string stripped = term.TrimStart('#');
+                            for (int g = 0; g < doc.Tags.Count; g++)
+                            {
+                                if (doc.Tags[g].IndexOf(stripped, strCmp) >= 0)
+                                {
+                                    termScore = Math.Max(termScore, 120);
+                                    break;
+                                }
                             }
                         }
                     }
@@ -580,12 +657,39 @@ namespace MdViewer.Core
                         if (bodyText == null) bodyText = EnsureSearchableText(doc);
                         if (!string.IsNullOrEmpty(bodyText))
                         {
-                            int idx = bodyText.IndexOf(term, StringComparison.OrdinalIgnoreCase);
-                            if (idx >= 0)
+                            if (options.UseRegex && compiledRegex != null)
                             {
-                                termScore = Math.Max(termScore, 60);
-                                if (bestSnippet == null)
-                                    bestSnippet = BuildSnippet(bodyText, idx, term.Length);
+                                try
+                                {
+                                    Match bm = compiledRegex.Match(bodyText);
+                                    if (bm.Success)
+                                    {
+                                        termScore = Math.Max(termScore, 60);
+                                        if (bestSnippet == null)
+                                            bestSnippet = BuildSnippet(bodyText, bm.Index, Math.Max(1, bm.Length));
+                                    }
+                                }
+                                catch (RegexMatchTimeoutException)
+                                {
+                                    matchedAll = false;
+                                    break;
+                                }
+                            }
+                            else
+                            {
+                                int idx = bodyText.IndexOf(term, strCmp);
+                                if (idx >= 0)
+                                {
+                                    termScore = Math.Max(termScore, 60);
+                                    if (bestSnippet == null)
+                                        bestSnippet = BuildSnippet(bodyText, idx, term.Length);
+                                }
+                                else if (options.Fuzzy && termScore == 0 && SearchMatcher.MatchText(bodyText, term, searchOpts, out int fIdx, out int fLen))
+                                {
+                                    termScore = Math.Max(termScore, 30);
+                                    if (bestSnippet == null)
+                                        bestSnippet = BuildSnippet(bodyText, fIdx, Math.Min(fLen, 64));
+                                }
                             }
                         }
                     }
@@ -621,6 +725,71 @@ namespace MdViewer.Core
 
             if (hits.Count > limit) hits.RemoveRange(limit, hits.Count - limit);
             return hits;
+        }
+
+        /// <summary>按绝对路径获取已索引文档元数据。</summary>
+        public IndexedDocument GetDocument(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return null;
+            string full;
+            try { full = Path.GetFullPath(path); }
+            catch (Exception) { return null; }
+
+            _lock.EnterReadLock();
+            try
+            {
+                return _docs.TryGetValue(full, out IndexedDocument doc) ? doc : null;
+            }
+            finally { _lock.ExitReadLock(); }
+        }
+
+        /// <summary>解析指定文档的所有正向 [[wikilink]] 双链及其解析结果。</summary>
+        public List<OutgoingLink> GetOutgoingLinks(string path)
+        {
+            var result = new List<OutgoingLink>();
+            if (string.IsNullOrWhiteSpace(path)) return result;
+            string full;
+            try { full = Path.GetFullPath(path); }
+            catch (Exception) { return result; }
+
+            IndexedDocument doc = GetDocument(full);
+            if (doc == null && File.Exists(full))
+            {
+                string dir = Path.GetDirectoryName(full) ?? string.Empty;
+                var info = new FileInfo(full);
+                doc = ScanDocument(full, dir, info.LastWriteTimeUtc.Ticks, info.Length);
+            }
+            if (doc == null || doc.WikiRefs == null || doc.WikiRefs.Count == 0) return result;
+
+            List<string> rootsSnapshot;
+            _lock.EnterReadLock();
+            try { rootsSnapshot = new List<string>(_roots); }
+            finally { _lock.ExitReadLock(); }
+
+            string docDir = Path.GetDirectoryName(full) ?? doc.RootPath;
+            foreach (var r in doc.WikiRefs)
+            {
+                string resolved = WikiLinks.ResolveTarget(docDir, r.Target);
+                if (resolved == null && !string.IsNullOrEmpty(doc.RootPath))
+                    resolved = WikiLinks.ResolveTarget(doc.RootPath, r.Target);
+                if (resolved == null)
+                {
+                    foreach (string root in rootsSnapshot)
+                    {
+                        resolved = WikiLinks.ResolveTarget(root, r.Target);
+                        if (resolved != null) break;
+                    }
+                }
+
+                result.Add(new OutgoingLink
+                {
+                    Target = r.Target,
+                    ResolvedPath = resolved,
+                    Exists = resolved != null && File.Exists(resolved),
+                    Snippet = r.Snippet
+                });
+            }
+            return result;
         }
 
         /// <summary>基于内存索引秒级返回引用目标文档的全部反向链接。</summary>

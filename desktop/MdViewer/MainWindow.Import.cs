@@ -243,6 +243,11 @@ namespace MdViewer
                 return;
             }
 
+            // 批量导入前自动创建目标文件夹的 Copy-on-Write 快照
+            string snapRoot = FolderRootForPath(dstDir) ?? dstDir;
+            _ = Task.Run(() => WorkspaceSnapshotStore.Capture(
+                App.DataDir, snapRoot, WorkspaceSnapshotStore.ReasonBatchImport, "批量导入前"));
+
             ShowBusy(string.Format("正在批量转换 {0} 个文档…", candidates.Count));
             int okCount = 0;
             int failCount = 0;
@@ -517,7 +522,14 @@ namespace MdViewer
             // 覆盖本地编辑区之前强制留一份 adopt 快照，避免误点「采纳磁盘版本」后本地稿找不回来
             if (_editDirty) await CaptureAdoptSnapshotAsync(_currentPath);
             if (string.IsNullOrEmpty(_currentPath) || !File.Exists(_currentPath)) return;
+            await CaptureScrollAsync();
+            string prevText = _currentText;
             string disk = _conflictDiskText ?? await Task.Run(() => TextLoader.ReadAllText(_currentPath));
+            if (_restoreSourceLine >= 0)
+            {
+                int oldLine = _restoreSourceLine;
+                _restoreSourceLine = await Task.Run(() => TextDiff.MapLine(prevText, disk, oldLine));
+            }
             HideExternalConflictBanner();
 
             _lastKnownDiskText = disk;
@@ -535,9 +547,14 @@ namespace MdViewer
             }
             else
             {
+                _reloadPreserveScroll = true;
                 _editRenderAllowed = true;
                 try { Render(); }
-                finally { _editRenderAllowed = false; }
+                finally
+                {
+                    _editRenderAllowed = false;
+                    _reloadPreserveScroll = false;
+                }
             }
             UpdateEditChrome();
             StatusRight.Text = "已重新加载磁盘最新版本";

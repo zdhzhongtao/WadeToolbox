@@ -68,6 +68,10 @@ public sealed class BatchAndCliConsistencyTests
         var csvLines = csvText.Split('\n', StringSplitOptions.RemoveEmptyEntries);
         // Header + 3 diffs (1 modified IL + 1 added assembly + 1 removed assembly)
         Assert.Equal(1 + guiReport.Summary.TotalDifferences, csvLines.Length);
+        Assert.Contains("SessionId,SourceA,SourceB,EngineVersion,AnalysisVersion", csvLines[0]);
+        Assert.Contains(dirA, csvLines[1]);
+        Assert.Contains(dirB, csvLines[1]);
+        Assert.Contains(guiReport.EngineVersion, csvLines[1]);
 
         // Also verify ZIP vs Folder comparison works identically!
         var zipA = ws.PathOf("DirA.zip");

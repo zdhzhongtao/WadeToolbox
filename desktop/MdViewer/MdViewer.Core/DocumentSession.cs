@@ -32,6 +32,8 @@ namespace MdViewer.Core
         public bool RestorePending { get; set; }
         public double RestoreRatio { get; set; }
         public double RestoreY { get; set; }
+        public int RestoreSourceLine { get; set; } = -1;
+        public double RestoreSourceLineOffset { get; set; }
         public double LiveRatio { get; set; }
 
         /// <summary>是不是尚未存盘的新建空白草稿（Ctrl+N）。</summary>
@@ -67,6 +69,8 @@ namespace MdViewer.Core
             RestorePending = false;
             RestoreRatio = 0;
             RestoreY = 0;
+            RestoreSourceLine = -1;
+            RestoreSourceLineOffset = 0;
             LiveRatio = 0;
         }
     }

@@ -54,12 +54,25 @@ public static class CliRunner
             var arg = args[i];
             switch (arg)
             {
-                case "--report" when i + 1 < args.Length: reportFormat = args[++i].ToLowerInvariant(); break;
-                case "--out" when i + 1 < args.Length: outputPath = args[++i]; break;
+                case "--report":
+                    if (i + 1 >= args.Length) return Fail(stderr, "Missing value for --report. Expected 'html' or 'csv'.");
+                    reportFormat = args[++i].ToLowerInvariant();
+                    break;
+                case "--out":
+                    if (i + 1 >= args.Length) return Fail(stderr, "Missing value for --out.");
+                    outputPath = args[++i];
+                    break;
                 case "--cache": useCache = true; break;
                 case "--no-cache": useCache = false; break;
-                case "--cache-db" when i + 1 < args.Length: cacheDbPath = args[++i]; break;
-                case "--parallel" when i + 1 < args.Length && int.TryParse(args[++i], out var p) && p > 0: parallel = p; break;
+                case "--cache-db":
+                    if (i + 1 >= args.Length) return Fail(stderr, "Missing value for --cache-db.");
+                    cacheDbPath = args[++i];
+                    break;
+                case "--parallel":
+                    if (i + 1 >= args.Length || !int.TryParse(args[++i], out var p) || p <= 0)
+                        return Fail(stderr, "Invalid --parallel value. Expected a positive integer.");
+                    parallel = p;
+                    break;
                 case "--verbose" or "-v": verbose = true; break;
                 default:
                     if (arg.StartsWith('-')) return Fail(stderr, $"Unknown option: {arg}");
@@ -71,7 +84,7 @@ public static class CliRunner
         }
 
         if (string.IsNullOrWhiteSpace(sourceAPath) || string.IsNullOrWhiteSpace(sourceBPath))
-            return Fail(stderr, "Usage: netpeek compare <sourceA> <sourceB> [--report html|csv --out <path>] [--cache|--no-cache] [--verbose]");
+            return Fail(stderr, "Usage: netpeek compare <sourceA> <sourceB> [--report html|csv --out <path>] [--parallel <N>] [--cache|--no-cache] [--verbose]");
         if (reportFormat is not null && reportFormat is not ("html" or "csv"))
             return Fail(stderr, $"Unsupported --report format '{reportFormat}'. Expected 'html' or 'csv'.");
         if (reportFormat is not null && string.IsNullOrWhiteSpace(outputPath))
@@ -127,11 +140,26 @@ public static class CliRunner
         {
             switch (args[i])
             {
-                case "--type" when i + 1 < args.Length: typeFilter = args[++i]; break;
-                case "--lang" when i + 1 < args.Length:
-                    lang = args[++i].Equals("il", StringComparison.OrdinalIgnoreCase) ? DecompileLanguage.IL : DecompileLanguage.CSharp;
+                case "--type":
+                    if (i + 1 >= args.Length) return Fail(stderr, "Missing value for --type.");
+                    typeFilter = args[++i];
                     break;
-                case "--out" when i + 1 < args.Length: outPath = args[++i]; break;
+                case "--lang":
+                    if (i + 1 >= args.Length) return Fail(stderr, "Missing value for --lang. Expected 'cs' or 'il'.");
+                    var langVal = args[++i].ToLowerInvariant();
+                    lang = langVal switch
+                    {
+                        "cs" or "csharp" => DecompileLanguage.CSharp,
+                        "il" => DecompileLanguage.IL,
+                        _ => (DecompileLanguage)(-1)
+                    };
+                    if ((int)lang == -1)
+                        return Fail(stderr, $"Unsupported --lang value '{langVal}'. Expected 'cs' or 'il'.");
+                    break;
+                case "--out":
+                    if (i + 1 >= args.Length) return Fail(stderr, "Missing value for --out.");
+                    outPath = args[++i];
+                    break;
                 default:
                     if (asmPath is null && !args[i].StartsWith('-')) asmPath = args[i];
                     else return Fail(stderr, $"Unexpected argument: {args[i]}");
@@ -185,10 +213,15 @@ public static class CliRunner
         {
             switch (args[i])
             {
-                case "--kind" when i + 1 < args.Length:
-                    Enum.TryParse<SearchEntityKind>(args[++i], true, out kind);
+                case "--kind":
+                    if (i + 1 >= args.Length) return Fail(stderr, "Missing value for --kind.");
+                    var kindRaw = args[++i];
+                    if (!Enum.TryParse<SearchEntityKind>(kindRaw, true, out kind))
+                        return Fail(stderr, $"Invalid --kind value '{kindRaw}'. Expected all|type|member|stringliteral|decompiledcode.");
                     break;
-                case "--limit" when i + 1 < args.Length && int.TryParse(args[++i], out var l) && l > 0:
+                case "--limit":
+                    if (i + 1 >= args.Length || !int.TryParse(args[++i], out var l) || l <= 0)
+                        return Fail(stderr, "Invalid --limit value. Expected a positive integer.");
                     limit = l;
                     break;
                 default:
@@ -204,7 +237,9 @@ public static class CliRunner
             return Fail(stderr, "Usage: netpeek search <assemblyOrDir> <query> [--kind all|type|member|stringliteral] [--limit N]");
 
         var files = Directory.Exists(targetPath)
-            ? Directory.EnumerateFiles(targetPath, "*.dll", SearchOption.AllDirectories).ToList()
+            ? Directory.EnumerateFiles(targetPath, "*.*", SearchOption.AllDirectories)
+                .Where(f => Path.GetExtension(f).ToLowerInvariant() is ".dll" or ".exe" or ".netmodule")
+                .ToList()
             : File.Exists(targetPath) ? [targetPath] : new List<string>();
         if (files.Count == 0) return Fail(stderr, $"No assemblies found at '{targetPath}'.");
 
@@ -386,7 +421,7 @@ public static class CliRunner
 NetPeek CLI — .NET Assembly Static Analysis, Comparison & Dataverse Engine
 
 Commands:
-  netpeek compare <sourceA> <sourceB> [--report html|csv --out <path>] [--cache|--no-cache] [--verbose]
+  netpeek compare <sourceA> <sourceB> [--report html|csv --out <path>] [--parallel <N>] [--cache|--no-cache] [--verbose]
   netpeek decompile <assemblyPath> [--type <FullName>] [--lang cs|il] [--out <file>]
   netpeek search <assemblyOrDir> <query> [--kind all|type|member|stringliteral] [--limit N]
   netpeek export <assemblyPath> --out <dir> [--namespace <ns>] [--type <FullName>] [--no-proj]

@@ -43,6 +43,40 @@ data_archive/
 - 新命名：`000001_SZ_10.json`
 - 旧命名：`000001.SZ_10.json`
 
+## 数据质量报告与更新编排（离线）
+
+扫描器提供只读的新鲜度/覆盖度报告，不写行情库、不联网、不补造 K 线或分钟 bar：
+
+```bash
+# 机器可读 JSON（status=ok/partial/unavailable；退出码 0/3/4）
+PYTHONPATH=src python -m chanlunascan.cli data-quality \
+  --db db/market_archive.sqlite \
+  [--date 2026-12-31] [--wind-state logs/wind_fetch_state.json] [--hash]
+
+# 人类可读单行摘要
+PYTHONPATH=src python -m chanlunascan.cli data-quality --db db/market_archive.sqlite --summary
+```
+
+报告覆盖：交易日/最新日 K 日期与滞后代码（停牌/退市/抓取失败无法区分时显式标注
+`suspension_or_delist_or_fetch_failed_unconfirmed`）、5m 分钟行数/缺槽位、
+Wind 抓取状态（pending/failed/额度清单耗尽）、最近 `ingest_batch`/`ingest_error`。
+分钟表为空时状态为 `unavailable/minute_empty`，不声称分钟信号可用。
+
+跨脚本更新编排（可选薄封装，只加 flock 互斥与文件批次审计，不替代各脚本自身的
+`ingest_batch` 记录，也不直接写主库）：
+
+```python
+from chanlunascan.data.ingest_pipeline import run_pipeline
+
+batch = run_pipeline([
+    {"name": "wind", "command": ["python", "scripts/ingest_wind_export.py", ...]},
+    {"name": "sina", "command": ["python", "scripts/ingest_sina.py", ...]},
+], state_dir="runtime/ingest")  # 失败隔离默认开启；abort_on_error=True 可遇错即停
+```
+
+批次文件落在 `runtime/ingest/ingest_batches/<batch_id>.json` 与 `index.json`；
+锁为 `runtime/ingest/ingest.lock`（fcntl，进程退出自动释放）。
+
 ## 口径
 
 - 日 K 优先使用 Wind 前复权序列；缺失日期再用新浪公开 OHLCV 补齐。

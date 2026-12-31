@@ -4,11 +4,16 @@
 ---------
 * 所有业务表写入在单个 SQLite 事务内完成；订单/成交/资金/权益/持仓均使用
   确定性主键与 ``idempotency_key`` 唯一约束，重复运行同一窗口不会重复成交或记账。
-* ``job_runs.trade_date`` 作为窗口级 checkpoint；``last_run_id`` 记录最近一次运行。
-* 受当前严格引擎限制，**真正的逐日状态机/挂单恢复尚未实现**（见
-  ``strategy_lab/adapter.py`` 文档“已知缺口 1”）。因此“续跑”采用
-  “从 checkpoint 重算已配置窗口 + 幂等去重”的安全语义，而不是恢复引擎内部
-  挂单状态；该限制在返回值与文档中显式标注，不伪装成增量状态续跑。
+* ``job_runs.trade_date`` 作为逐日引擎的窗口级 checkpoint（水位）；
+  ``last_run_id`` 记录最近一次运行。
+* 默认运行链路为 ``engine_name="daily"`` 的逐日状态机（``daily.py``）：按交易日
+  推进，每交易日单事务提交；崩溃后续跑从水位之后增量处理，并从
+  orders/fills/positions/cash_ledger 重建现金、持仓、可卖/冻结数量与未决挂单，
+  确定性幂等键保证重复运行/崩溃重跑不重复成交或记账。
+* ``engine_name="strict"`` 仅保留第一阶段批量窗口重放适配器
+  （``strategy_lab/adapter.py``）：它不做逐日挂单/可卖数量状态恢复，续跑语义是
+  “从 checkpoint 重算已配置窗口 + 幂等去重”。API/CLI 必须显式标注其用途，
+  不得让用户误以为它等同于逐日恢复。
 * 清理默认软删除（``paper_jobs.deleted_at``）；物理删除必须显式二次确认，
   且只删除指定 job 的派生数据，写 ``cleanup_audit``，并在连接层拒绝行情库。
 """
@@ -29,7 +34,7 @@ import pandas as pd
 
 from ..strategy_lab.adapter import BacktestRequest, run_backtest
 from . import db as db_mod
-from .daily import DailyPaperEngine
+from .daily import DATA_NOTICES, DailyPaperEngine, signal_event_id
 from .market import (
     DAILY_PERIOD,
     WIND_ADJUSTMENT,
@@ -268,6 +273,13 @@ class PaperService:
         out["rejected"] = self.con.execute(
             "SELECT COUNT(*) FROM orders WHERE job_id=? AND status='rejected'",
             (job_id,)).fetchone()[0]
+        out["pending_orders"] = self.con.execute(
+            "SELECT COUNT(*) FROM orders WHERE job_id=? AND status='pending'",
+            (job_id,)).fetchone()[0]
+        out["waiting_orders"] = self.con.execute(
+            "SELECT COUNT(*) FROM orders "
+            "WHERE job_id=? AND status='pending' AND last_wait_date IS NOT NULL",
+            (job_id,)).fetchone()[0]
         return out
 
     def _daily_watermark(self, job_id: str) -> Optional[str]:
@@ -277,6 +289,157 @@ class PaperService:
             (job_id,)).fetchone()
         value = row[0] if row else None
         return str(value) if value else None
+
+    def _supersede_stale_runs(self, job_id: str) -> None:
+        """把该任务残留的 running job_runs 标记为被新运行接管。
+
+        进程崩溃/手动重启后，旧 run 可能永远停在 running（心跳超时接管此前
+        未实现）。新运行开始时做保守接管：旧 run 记 failed 并写原因，避免
+        前端一直显示“运行中”；账本幂等保证不重复成交。
+        """
+        ts = _now()
+        self.con.execute(
+            "UPDATE job_runs SET status='failed',finished_at=?,"
+            "error_summary='superseded_by_new_run：检测到未结束的旧运行，"
+            "由新运行接管；账本以幂等键与水位恢复',heartbeat_at=? "
+            "WHERE job_id=? AND status='running'",
+            (ts, ts, job_id))
+
+    def _upsert_parameter(self, job_id: str, key: str, value: Any,
+                          effective_from: str = "1970-01-01") -> None:
+        pid = _uid("jpar", f"{job_id}:{key}")
+        self.con.execute(
+            "INSERT INTO job_parameters(id,job_id,param_key,param_value,"
+            "effective_from,created_at) VALUES(?,?,?,?,?,?) "
+            "ON CONFLICT(id) DO UPDATE SET param_value=excluded.param_value,"
+            "effective_from=excluded.effective_from",
+            (pid, job_id, key, json.dumps(value, ensure_ascii=False),
+             effective_from, _now()))
+
+    @staticmethod
+    def _coverage_from_df(df: Optional[pd.DataFrame]) -> dict[str, Any]:
+        """统计代码/日期覆盖与代码内缺失交易日（停牌或数据缺口）。"""
+        if df is None or df.empty or "trade_date" not in df.columns:
+            return {"codes": 0, "rows": 0, "first_date": None,
+                    "last_date": None, "missing_code_dates": 0,
+                    "per_code_missing": {}}
+        dates = sorted(df["trade_date"].astype(str).unique().tolist())
+        first, last = dates[0], dates[-1]
+        per_code: dict[str, dict[str, int]] = {}
+        for code, g in df.groupby("wind_code"):
+            seen = set(g["trade_date"].astype(str))
+            span = [d for d in dates if first <= d <= last]
+            missing = sum(1 for d in span if d not in seen)
+            per_code[str(code)] = {
+                "rows": int(len(g)), "first_date": str(g["trade_date"].min()),
+                "last_date": str(g["trade_date"].max()),
+                "missing_dates": missing,
+            }
+        missing_total = sum(v["missing_dates"] for v in per_code.values())
+        return {
+            "codes": int(df["wind_code"].nunique()),
+            "rows": int(len(df)), "first_date": first, "last_date": last,
+            "calendar_days": len(dates),
+            "missing_code_dates": missing_total,
+            "per_code_missing": per_code,
+        }
+
+    @staticmethod
+    def _accumulate_stream_coverage(coverage: dict[str, Any],
+                                   date: str, df: Optional[pd.DataFrame]) -> None:
+        if df is None or df.empty or "wind_code" not in df.columns:
+            return
+        coverage["rows"] = int(coverage.get("rows", 0)) + len(df)
+        coverage["first_date"] = min(
+            [d for d in [coverage.get("first_date"), date] if d])
+        coverage["last_date"] = max(
+            [d for d in [coverage.get("last_date"), date] if d])
+        seen = coverage.setdefault("_seen", {})
+        for code in df["wind_code"].astype(str).unique():
+            item = seen.setdefault(code, {"first_date": date,
+                                          "last_date": date, "rows": 0})
+            item["first_date"] = min(item["first_date"], date)
+            item["last_date"] = max(item["last_date"], date)
+            item["rows"] += int((df["wind_code"].astype(str) == code).sum())
+
+    @staticmethod
+    def _finalize_stream_coverage(coverage: dict[str, Any],
+                                 dates: list[str]) -> dict[str, Any]:
+        seen = coverage.pop("_seen", {})
+        calendar = sorted(set(dates))
+        per_code: dict[str, dict[str, int]] = {}
+        missing_total = 0
+        for code, item in seen.items():
+            span = [d for d in calendar
+                    if item["first_date"] <= d <= item["last_date"]]
+            missing = len(span) - int(item["rows"])
+            missing = max(0, missing)
+            missing_total += missing
+            per_code[code] = {
+                "rows": item["rows"], "first_date": item["first_date"],
+                "last_date": item["last_date"], "missing_dates": missing,
+            }
+        coverage.update({
+            "codes": len(seen),
+            "calendar_days": len(calendar),
+            "missing_code_dates": missing_total,
+            "per_code_missing": per_code,
+        })
+        return coverage
+
+    def _build_data_quality(
+        self, *, job_id: str, engine: DailyPaperEngine,
+        coverage: dict[str, Any], market_meta: Optional[dict[str, Any]],
+        totals: dict[str, Any], last_date: Optional[str],
+    ) -> dict[str, Any]:
+        """汇总静态近似口径、行情覆盖、等待/拒单与外部数据缺口。"""
+        pending = self.con.execute(
+            "SELECT COUNT(*) FROM orders WHERE job_id=? AND status='pending'",
+            (job_id,)).fetchone()[0]
+        waiting = self.con.execute(
+            "SELECT COUNT(*) FROM orders "
+            "WHERE job_id=? AND status='pending' AND last_wait_date IS NOT NULL",
+            (job_id,)).fetchone()[0]
+        limit_items = totals.get("limit_audit") or []
+        if len(limit_items) > 200:
+            limit_items = limit_items[:200]
+        return {
+            "schema_version": 3,
+            "generated_at": _now(),
+            "approximate": True,
+            "disclaimer": (
+                "模拟盘为研究/仿真，不自动下单、不承诺收益；"
+                "涨跌停、流动性、成交滑点与公司行动均为近似或保守口径。"),
+            "static_notices": DATA_NOTICES,
+            "st_master": {
+                "status": engine.st_data_status,
+                "st_codes": sorted(engine.st_codes or []),
+                "note": ("未提供权威 ST 主数据，主板 ST 5% 规则未生效；"
+                         "创业板/科创板 20%、北交所 30% 按代码前缀近似。"),
+            },
+            "corporate_actions": {
+                "status": "unsupported_no_adjustment",
+                "note": "无分红送转/配股/拆股/退市公司行动历史，未做复权与调整；"
+                         "遇到公司行动或长期无行情仅保守等待/拒绝。",
+            },
+            "survivorship_bias": {
+                "status": "not_corrected",
+                "note": "样本可能仅含当前存续代码，退市代码与退市前行情缺失，"
+                        "幸存者偏差未校正。",
+            },
+            "suspension": {
+                "status": "wait_without_fill",
+                "note": "停牌或当日无 bar 不伪造成交；挂单保留并记录"
+                        "last_wait_date/wait_reason，复牌后继续撮合。",
+            },
+            "coverage": coverage,
+            "waiting_orders": int(waiting),
+            "pending_orders_end": int(pending),
+            "limit_rejects": int(totals.get("limit_rejected", 0)),
+            "limit_audit_sample": limit_items,
+            "market_source": market_meta or {},
+            "last_trade_date": last_date,
+        }
 
     def get_job(self, job_id: str) -> dict[str, Any]:
         job = dict(self._job_or_raise(job_id))
@@ -311,10 +474,16 @@ class PaperService:
             ("runs",
              "SELECT * FROM job_runs WHERE job_id=? ORDER BY started_at DESC LIMIT ?",
              (job_id, limit)),
+            ("signals",
+             "SELECT * FROM signal_events WHERE job_id=? "
+             "ORDER BY signal_date DESC,id DESC LIMIT ?",
+             (job_id, limit)),
         ]
         for section, sql, params in sections:
             rows = self.con.execute(sql, params).fetchall()
             job[section] = [dict(r) for r in rows]
+        dq = job.get("parameters", {}).get("data_quality")
+        job["data_quality"] = dq if isinstance(dq, dict) else None
         return job
 
     def query_records(
@@ -622,14 +791,17 @@ class PaperService:
                   start: Optional[str] = None, end: Optional[str] = None,
                   trigger: str = "manual",
                   data_source: Optional[Any] = None,
-                  engine_name: str = "strict",
+                  engine_name: str = "daily",
                   market_meta: Optional[dict[str, str]] = None,
                   crash_after_days: Optional[int] = None,
                   stream_source: Optional[Any] = None) -> dict[str, Any]:
         """启动/重跑任务。``data_source`` 为可选可调用对象，返回 ``(df, events)``。
 
-        ``engine_name="daily"`` 使用逐日状态机（T+1/部分成交/挂单跨日恢复），
-        适合真实只读行情；``"strict"`` 保留第一阶段批量严格引擎路径。
+        默认 ``engine_name="daily"`` 使用逐日状态机（T+1/卖出冻结/部分成交/
+        停牌等待/挂单跨日恢复/崩溃水位续跑），适合真实只读行情。
+        ``engine_name="strict"`` 仅保留第一阶段批量窗口重放适配器：它不恢复
+        引擎内部挂单/可卖状态，续跑依赖窗口 checkpoint + 账本幂等去重，
+        不能替代逐日状态机。
         """
         job = self._job_or_raise(job_id)
         if job["status"] == "paused":
@@ -648,24 +820,25 @@ class PaperService:
                    events: Optional[pd.DataFrame] = None,
                    master: Optional[pd.DataFrame] = None,
                    start: Optional[str] = None, end: Optional[str] = None,
+                   trigger: str = "resume",
                    data_source: Optional[Any] = None,
-                   engine_name: str = "strict",
+                   engine_name: str = "daily",
                    market_meta: Optional[dict[str, str]] = None,
                    crash_after_days: Optional[int] = None,
                    stream_source: Optional[Any] = None) -> dict[str, Any]:
-        """续跑。daily 引擎从账本/挂单重建状态并按日幂等重放；strict 沿用
-        窗口级 checkpoint + 幂等去重。"""
+        """续跑。daily 引擎从账本/持仓/冻结/挂单重建状态并按水位之后的交易日
+        幂等重放；strict 仅沿用窗口级 checkpoint + 幂等去重，不恢复挂单。"""
         job = self._job_or_raise(job_id)
         if job["status"] not in ("paused", "stopped", "error", "completed", "draft"):
             raise ValueError(f"当前状态 {job['status']} 不可续跑")
         if engine_name == "daily":
             return self._run_daily(
                 job, df=df, events=events, start=start, end=end,
-                trigger="resume", data_source=data_source, resume=True,
+                trigger=trigger, data_source=data_source, resume=True,
                 market_meta=market_meta, crash_after_days=crash_after_days,
                 stream_source=stream_source)
         return self._run(job, df=df, events=events, master=master,
-                         start=start, end=end, trigger="resume",
+                         start=start, end=end, trigger=trigger,
                          data_source=data_source, resume=True)
 
     # ------------------------------------------------------------------ #
@@ -759,8 +932,9 @@ class PaperService:
                 "counts": counts,
                 "resume": resume,
                 "checkpoint_note": (
-                    "窗口级 checkpoint 已更新；真正逐日状态机/挂单恢复尚未实现，"
-                    "续跑采用幂等重算去重。"),
+                    "strict 为旧版批量窗口重放路径：窗口级 checkpoint 已更新，"
+                    "续跑采用幂等重算去重；不恢复逐日挂单/可卖/冻结状态，"
+                    "需要崩溃续跑与跨日挂单请使用 engine_name=daily。"),
             }
         except Exception as exc:  # noqa: BLE001 - 失败隔离：记录 error，任务置 error
             err = f"{type(exc).__name__}: {exc}"
@@ -778,6 +952,23 @@ class PaperService:
     # 逐日状态机引擎（T+1 / 部分成交 / 挂单跨日恢复）
     # ------------------------------------------------------------------ #
 
+    @staticmethod
+    def _signal_id(job_id: str, code: str, date: str, kind: str) -> str:
+        return signal_event_id(job_id, str(code), str(date), str(kind))
+
+    def _attach_signal_ids(self, job_id: str,
+                           events: Optional[pd.DataFrame]) -> Optional[pd.DataFrame]:
+        """给信号 DataFrame 补确定性 ``signal_event_id`` 列，供订单关联。"""
+        if events is None or events.empty:
+            return events
+        out = events.copy()
+        if "signal_event_id" not in out.columns:
+            out["signal_event_id"] = [
+                self._signal_id(job_id, c, d, k)
+                for c, d, k in zip(out["code"], out["date"], out["side"])
+            ]
+        return out
+
     def _persist_signal_events(self, job_id: str, version_id: str,
                                events: pd.DataFrame, ts: str) -> int:
         count = 0
@@ -786,44 +977,68 @@ class PaperService:
         for ev in events.itertuples(index=False):
             kind = str(ev.side).lower()
             direction = "sell" if kind in ("exit", "sell") else "buy"
-            sid = _uid("sig", f"{job_id}:{ev.code}:{ev.date}:{kind}")
+            sid = str(getattr(ev, "signal_event_id", None)
+                      or self._signal_id(job_id, ev.code, ev.date, kind))
             cur = self.con.execute(
                 "INSERT OR IGNORE INTO signal_events(id,job_id,"
                 "strategy_version_id,wind_code,kind,direction,signal_date,"
                 "confirm_date,confirmed,executable,signal_price,strength,"
-                "reason,first_seen_at) VALUES(?,?,?,?,?,?,?,?,'1','1',?,?,?,?)",
+                "reason,first_seen_at,confirm_mode,exec_note) "
+                "VALUES(?,?,?,?,?,?,?,?,'1','1',?,?,?,?,?,?)",
                 (sid, job_id, version_id, str(ev.code), kind, direction,
                  str(ev.date), str(ev.date),
                  float(getattr(ev, "signal_price", 0.0) or 0.0),
                  float(getattr(ev, "strength", 0.0) or 0.0),
-                 str(getattr(ev, "reason", "") or ""), ts))
+                 str(getattr(ev, "reason", "") or ""), ts,
+                 "ma_cross_close_approx",
+                 "收盘均线金叉/死叉信号（合成/代理口径）；次日开盘按 T+1 撮合，"
+                 "无权威确认与公司行动主数据，成交约束为近似口径"))
             count += cur.rowcount
         return count
 
-    def _persist_day(self, job_id: str, day, ts: str) -> dict[str, int]:
+    def _persist_day(self, job_id: str, day, ts: str,
+                     engine: Optional["DailyPaperEngine"] = None) -> dict[str, int]:
         """单交易日事务：订单状态流转 + 成交/资金/持仓/净值。"""
         c = {"orders": 0, "fills": 0, "cash_ledger": 0,
              "positions": 0, "equity": 0}
         with self.con:
             for o in day.orders + day.new_pending:
+                existed = self.con.execute(
+                    "SELECT 1 FROM orders WHERE id=?", (o["id"],)).fetchone()
                 self.con.execute(
                     "INSERT INTO orders(id,job_id,signal_event_id,wind_code,side,"
                     "order_type,intended_date,submit_date,fill_date,status,"
                     "reject_reason,requested_shares,filled_shares,limit_price,"
-                    "avg_fill_price,fees,idempotency_key,created_at,updated_at) "
-                    "VALUES(?,?,NULL,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                    "avg_fill_price,fees,idempotency_key,frozen_shares,"
+                    "last_wait_date,wait_reason,created_at,updated_at) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
                     "ON CONFLICT(id) DO UPDATE SET status=excluded.status,"
                     "fill_date=excluded.fill_date,"
                     "filled_shares=excluded.filled_shares,"
                     "avg_fill_price=excluded.avg_fill_price,fees=excluded.fees,"
-                    "reject_reason=excluded.reject_reason,updated_at=excluded.updated_at",
-                    (o["id"], job_id, o["wind_code"], o["side"], o["order_type"],
+                    "reject_reason=excluded.reject_reason,"
+                    "signal_event_id=COALESCE(excluded.signal_event_id,"
+                    "orders.signal_event_id),frozen_shares=excluded.frozen_shares,"
+                    "last_wait_date=COALESCE(excluded.last_wait_date,"
+                    "orders.last_wait_date),wait_reason=COALESCE(excluded.wait_reason,"
+                    "orders.wait_reason),updated_at=excluded.updated_at",
+                    (o["id"], job_id, o.get("signal_event_id"),
+                     o["wind_code"], o["side"], o["order_type"],
                      o["intended_date"], o["submit_date"], o["fill_date"],
                      o["status"], o["reject_reason"], o["requested_shares"],
                      o["filled_shares"], o["limit_price"], o["avg_fill_price"],
-                     o["fees"], o["idempotency_key"], o["created_at"],
-                     o["updated_at"]))
-                c["orders"] += 1
+                     o["fees"], o["idempotency_key"],
+                     int(o.get("frozen_shares") or 0),
+                     o.get("last_wait_date"), o.get("wait_reason"),
+                     o["created_at"], o["updated_at"]))
+                if not existed:
+                    c["orders"] += 1
+            # 停牌/缺 bar 等待：pending 订单不进入终态，仅记录最近等待日与原因。
+            for w in getattr(day, "waiting", []) or []:
+                self.con.execute(
+                    "UPDATE orders SET last_wait_date=?,wait_reason=?,"
+                    "updated_at=? WHERE id=? AND job_id=? AND status='pending'",
+                    (w["wait_date"], w["reason"], ts, w["order_id"], job_id))
             for f in day.fills:
                 cur = self.con.execute(
                     "INSERT OR IGNORE INTO fills(id,order_id,job_id,wind_code,"
@@ -835,7 +1050,19 @@ class PaperService:
                      f["commission"], f["stamp_tax"], f["slippage_cost"],
                      f["net_amount"], f["liquidity_status"], f["created_at"]))
                 c["fills"] += cur.rowcount
-            for led in day.cash_ledger:
+            # 与 strict 批量路径一致：同一交易日的现金流水按确定性 id 排序后
+            # 再落库并回填 balance_after。引擎内部按撮合顺序记账，可能与 id
+            # 字典序不同；当日净额与日终现金不受排序影响。按 id 序插入可同时满足
+            # ``ORDER BY trade_date,id`` 与 ``ORDER BY rowid`` 的链式连续性校验。
+            cash_rows = sorted(day.cash_ledger, key=lambda x: x["id"])
+            if cash_rows and engine is not None:
+                net_day = round(
+                    sum(float(x["amount"]) for x in cash_rows), 2)
+                running = round(float(engine.cash) - net_day, 2)
+                for led in cash_rows:
+                    running = round(running + float(led["amount"]), 2)
+                    led["balance_after"] = running
+            for led in cash_rows:
                 cur = self.con.execute(
                     "INSERT OR IGNORE INTO cash_ledger(id,job_id,trade_date,"
                     "change_type,amount,balance_after,ref_order_id,note,created_at) "
@@ -847,12 +1074,13 @@ class PaperService:
             for p in day.positions:
                 self.con.execute(
                     "INSERT INTO positions(id,job_id,wind_code,shares,"
-                    "available_shares,avg_cost,cost_amount,last_price,"
+                    "available_shares,frozen_shares,avg_cost,cost_amount,last_price,"
                     "market_value,unrealized_pnl,realized_pnl,first_entry_date,"
                     "last_update_date,updated_at) "
-                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
                     "ON CONFLICT(job_id,wind_code) DO UPDATE SET "
                     "shares=excluded.shares,available_shares=excluded.available_shares,"
+                    "frozen_shares=excluded.frozen_shares,"
                     "avg_cost=excluded.avg_cost,cost_amount=excluded.cost_amount,"
                     "last_price=excluded.last_price,market_value=excluded.market_value,"
                     "unrealized_pnl=excluded.unrealized_pnl,"
@@ -861,7 +1089,8 @@ class PaperService:
                     "last_update_date=excluded.last_update_date,"
                     "updated_at=excluded.updated_at",
                     (p["id"], job_id, p["wind_code"], p["shares"],
-                     p["available_shares"], p["avg_cost"], p["cost_amount"],
+                     p["available_shares"], int(p.get("frozen_shares") or 0),
+                     p["avg_cost"], p["cost_amount"],
                      p["last_price"], p["market_value"], p["unrealized_pnl"],
                      p["realized_pnl"], p["first_entry_date"],
                      p["last_update_date"], p["updated_at"]))
@@ -901,11 +1130,15 @@ class PaperService:
         if day.equity and peak_equity > 0:
             day.equity["drawdown"] = round(
                 day.equity["equity"] / peak_equity - 1.0, 6)
-        c = self._persist_day(job_id, day, ts)
+        c = self._persist_day(job_id, day, ts, engine=engine)
         for k in ("orders", "fills", "cash_ledger", "positions", "equity"):
             totals[k] += c[k]
         totals["rejected"] += day.rejected_count
         totals["filled"] += day.filled_count
+        totals["waiting"] = totals.get("waiting", 0) + len(day.waiting)
+        totals["limit_rejected"] = totals.get("limit_rejected", 0) + len(day.limit_audit)
+        if day.limit_audit:
+            totals.setdefault("limit_audit", []).extend(day.limit_audit)
         self.con.execute(
             "UPDATE job_runs SET heartbeat_at=?,trade_date=?,success_count=?,"
             "failed_count=? WHERE id=?",
@@ -938,7 +1171,10 @@ class PaperService:
             "started_at=COALESCE(started_at,?),updated_at=? WHERE id=?",
             (ts, ts, job_id))
         self.con.commit()
+        self._supersede_stale_runs(job_id)
         perf_start = time.perf_counter()
+        coverage: dict[str, Any] = {}
+        dq_saved = False
         self._record_job_event(
             job_id, "run_started", run_id=run_id, status="running",
             message=f"{trigger} 开始执行", metrics={"trigger": trigger, "resume": resume},
@@ -950,6 +1186,11 @@ class PaperService:
                 start, end, params = self._resolve_range(job, start, end)
                 df = None
                 events = None
+                coverage = {
+                    "codes": 0, "rows": 0, "first_date": None, "last_date": None,
+                    "calendar_days": 0, "missing_code_dates": 0,
+                    "per_code_missing": {}, "streaming": True,
+                }
             else:
                 df, events, _master, start, end, params = self._resolve_data(
                     job, df, events, None, start, end, data_source)
@@ -957,21 +1198,20 @@ class PaperService:
                     raise ValueError("daily 引擎需要非空行情 DataFrame")
                 if events is None or events.empty:
                     events = ma_cross_events(df)
+                events = self._attach_signal_ids(job_id, events)
+                coverage = self._coverage_from_df(df)
 
             watermark = self._daily_watermark(job_id)
-            if watermark:
-                if not resume:
-                    raise ValueError(
-                        "daily 引擎不能从已结算账本从头重放；请使用 resume 做增量续跑，"
-                        "或先重置/新建模拟任务。")
-                if requested_start and str(requested_start) <= watermark:
-                    raise ValueError(
-                        f"daily 增量续跑只能从已结算 checkpoint {watermark} 之后开始；"
-                        "如需重算历史窗口，请先重置任务账本。")
-                if streaming and resume and watermark:
-                    set_after = getattr(stream_source, "set_after_date", None)
-                    if callable(set_after):
-                        set_after(watermark)
+            if watermark and not resume:
+                raise ValueError(
+                    "daily 引擎不能从已结算账本从头重放；请使用 resume 做增量续跑，"
+                    "或先重置/新建模拟任务。")
+            # resume 时日期列表在下方统一按 ``> watermark`` 过滤，显式传入的
+            # start 早于水位不会导致重复处理；若窗口已全部结算，本次为幂等空跑。
+            if streaming and resume and watermark:
+                set_after = getattr(stream_source, "set_after_date", None)
+                if callable(set_after):
+                    set_after(watermark)
 
             costs = params.get("costs", DEFAULT_COSTS)
             liquidity = params.get("liquidity", DEFAULT_LIQUIDITY)
@@ -1051,15 +1291,21 @@ class PaperService:
             totals = {"orders": 0, "fills": 0, "cash_ledger": 0,
                       "positions": 0, "equity": 0, "signals": initial_signals,
                       "codes": code_count,
-                      "rejected": 0, "filled": 0}
+                      "rejected": 0, "filled": 0,
+                      "waiting": 0, "limit_rejected": 0, "limit_audit": []}
             peak_equity = 0.0
             last_date = watermark if resume and watermark else None
 
+            stream_dates: list[str] = []
             if streaming:
                 for i, stream_day in enumerate(stream_source.iter_days()):
                     date = stream_day.trade_date
+                    stream_dates.append(date)
+                    self._accumulate_stream_coverage(
+                        coverage, date, stream_day.df)
                     if signal_generator is not None:
                         ev_today = signal_generator.update(stream_day.df, date)
+                        ev_today = self._attach_signal_ids(job_id, ev_today)
                         totals["signals"] += self._persist_signal_events(
                             job_id, version_id, ev_today, ts)
                     else:
@@ -1100,17 +1346,33 @@ class PaperService:
                         crash_after_days=crash_after_days, day_index=i)
                     last_date = date
 
+            if streaming:
+                coverage = self._finalize_stream_coverage(coverage, stream_dates)
+            data_quality = self._build_data_quality(
+                job_id=job_id, engine=engine, coverage=coverage,
+                market_meta=market_meta, totals=totals, last_date=last_date)
+            self._upsert_parameter(
+                job_id, "data_quality", data_quality,
+                effective_from=last_date or "1970-01-01")
+            dq_saved = True
             duration = round(time.perf_counter() - perf_start, 3)
             peak_rss = self._process_peak_rss_mb()
             market_rows = int((market_meta or {}).get("daily_rows") or 0)
             metrics = {
-                **totals,
+                **{k: v for k, v in totals.items() if k != "limit_audit"},
                 "duration_seconds": duration,
                 "peak_rss_mb": peak_rss,
                 "market_rows": market_rows,
                 "rows_per_second": round(market_rows / duration, 2) if duration and market_rows else None,
                 "codes_per_second": round(totals["codes"] / duration, 2) if duration and totals["codes"] else None,
                 "market": market_meta or {},
+                "data_quality": {
+                    "approximate": True,
+                    "waiting_orders": data_quality["waiting_orders"],
+                    "pending_orders_end": data_quality["pending_orders_end"],
+                    "limit_rejects": data_quality["limit_rejects"],
+                    "missing_code_dates": coverage.get("missing_code_dates"),
+                },
             }
             with self.con:
                 self.con.execute(
@@ -1140,14 +1402,35 @@ class PaperService:
                 "streaming": streaming,
                 "watermark": last_date,
                 "market": market_meta or {},
+                "waiting": totals.get("waiting", 0),
+                "rejects": totals.get("rejected", 0),
+                "filled": totals.get("filled", 0),
+                "limit_rejected": totals.get("limit_rejected", 0),
+                "data_quality": data_quality,
                 "checkpoint_note": (
                     "逐日状态机：按交易日提交 checkpoint；流式行情按日期批次读取，"
                     "resume 从最近已结算日之后增量处理，并从 orders/fills/positions/"
-                    "cash_ledger 重建状态，pending 挂单按 intended_date 顺序恢复撮合，"
-                    "幂等键防重复成交/记账。"),
+                    "cash_ledger 重建现金、持仓、可卖/冻结数量与 pending 挂单，"
+                    "停牌/缺 bar 挂单保留并记录等待原因，幂等键防重复成交/记账。"),
             }
         except Exception as exc:  # noqa: BLE001
             err = f"{type(exc).__name__}: {exc}"
+            # 崩溃/失败前尽力落盘已观测到的数据缺口与等待统计，供前端展示。
+            if not dq_saved:
+                try:
+                    dq_totals = locals().get("totals") or {}
+                    dq_engine = locals().get("engine")
+                    dq_coverage = locals().get("coverage") or {}
+                    dq_last = locals().get("last_date")
+                    if dq_engine is not None:
+                        dq = self._build_data_quality(
+                            job_id=job_id, engine=dq_engine,
+                            coverage=dq_coverage, market_meta=market_meta,
+                            totals=dq_totals, last_date=dq_last)
+                        self._upsert_parameter(job_id, "data_quality", dq)
+                        dq_saved = True
+                except Exception:  # noqa: BLE001 - 审计旁路失败不掩盖主异常
+                    pass
             duration = round(time.perf_counter() - perf_start, 3)
             peak_rss = self._process_peak_rss_mb()
             with self.con:
@@ -1196,12 +1479,16 @@ class PaperService:
                         "INSERT OR IGNORE INTO signal_events(id,job_id,"
                         "strategy_version_id,wind_code,kind,direction,signal_date,"
                         "confirm_date,confirmed,executable,signal_price,strength,"
-                        "reason,first_seen_at) VALUES(?,?,?,?,?,?,?,?,'1','1',?,?,?,?)",
+                        "reason,first_seen_at,confirm_mode,exec_note) "
+                        "VALUES(?,?,?,?,?,?,?,?,'1','1',?,?,?,?,?,?)",
                         (sid, job_id, version_id, str(ev.code),
                          kind, direction, str(ev.date), str(ev.date),
                          float(getattr(ev, "signal_price", 0.0) or 0.0),
                          float(getattr(ev, "strength", 0.0) or 0.0),
-                         str(getattr(ev, "reason", "") or ""), ts))
+                         str(getattr(ev, "reason", "") or ""), ts,
+                         "strict_window_replay",
+                         "旧版批量窗口重放路径（strict）：信号确认口径以策略适配器"
+                         "为准；订单-信号关联在 daily 状态机路径完整保留。"))
                     counts["signals"] += cur.rowcount
 
             for o in bundle.orders:
@@ -1377,6 +1664,10 @@ class PaperService:
         with self.con:
             for table in reset_tables:
                 self.con.execute(f"DELETE FROM {table} WHERE job_id=?", (job_id,))
+            # 数据缺口/近似口径属于本轮运行产物，重置后一并清除，避免旧报告误导。
+            self.con.execute(
+                "DELETE FROM job_parameters WHERE job_id=? "
+                "AND param_key='data_quality'", (job_id,))
             self.con.execute(
                 "UPDATE paper_jobs SET status='draft',started_at=NULL,"
                 "stopped_at=NULL,last_trade_date=NULL,last_run_id=NULL,"

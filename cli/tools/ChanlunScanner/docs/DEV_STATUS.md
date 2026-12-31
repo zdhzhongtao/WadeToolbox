@@ -95,6 +95,9 @@ PYTHONPATH=src:tests python3 -m pytest -q
 ```
 
 - 最近验证：`315 passed`，内联 JS `node --check` 通过；提交区间 `54c468b..9c16b06`，已推送 `feature/chanlun-scanner`。
+- 2026-12-31 数据层/可靠性批次：新增 `data/coverage.py`（新鲜度/覆盖度机器报告、`data-quality` CLI）、`nightly/runstate.py`（flock 锁/心跳/僵尸接管/失败摘要/产物清单）、`notify/manifest.py`+`notify/webhook.py`（本地通知 manifest、webhook 重试与幂等指纹）、`data/ingest_pipeline.py`（薄编排/批次/失败隔离）；nightly 接入质量报告与 manifest，scheduler 失败状态落盘。新增 57 个测试；排除并行进行中的 `test_paper_service.py`/`test_paper_api.py`（其失败属 paper_trading WIP，本批次未改该目录）后 `357 passed in 30.66s`，峰值 RSS≈104MB。真实只读库 `data-quality` 取证：overall=partial、日K 10,586,065 行/5596 只、12 只滞后代码（停牌/退市/抓取失败不可区分）、5m 为空（unavailable/minute_empty）、Wind pending=771/failed=25，耗时约 43s（未算 SHA256）。
+- 2026-12-31 模拟盘逐日状态机批次：默认 `engine=daily`，从现金流水、持仓、挂单重建状态；按交易日提交水位，支持崩溃续跑/僵尸接管、T+1 可卖结算、卖出冻结与部分成交释放、最低佣金/印花税/滑点、涨跌停与停牌等待原因、信号外键和数据缺口展示；HTTP 支持同步崩溃钩子与 resume，前端展示冻结/等待/信号关联/缺口。新增 17 个状态机与 HTTP 测试。
+- 2026-12-31 整合验证：`389 passed in 39.60s`（墙钟 41.47s，子进程峰值 RSS≈112.1MB），`git diff --check` 通过，内联 JS `node --check` 通过。外部 cron `19385708672770` 于 2026-12-31 17:31:45 成功执行；日报最新交易日为 2026-12-30，5m 仍为空，Wind 额度/分钟导入和精确公司事件仍是外部依赖。
 - 不自动下单、不接真实交易通道、不承诺收益。
-- 未实现的分钟数据、定时推送、成交约束和策略推荐不得标记为完成。
+- 分钟数据、真实券商成交、精确退市/停牌/公司行动与附件上传渠道不得标记为已完成；当前成交约束为可审计的近似模型。
 - 只推送 `feature/chanlun-scanner`，不操作 `main/master`。

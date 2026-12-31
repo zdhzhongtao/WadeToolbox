@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 def _resolve_schema_file() -> Path:
@@ -124,6 +124,34 @@ def _apply_v2_performance_events(con: sqlite3.Connection) -> None:
     )
 
 
+def _apply_v3_daily_state_machine(con: sqlite3.Connection) -> None:
+    """旧库补齐逐日状态机字段：卖出冻结、等待原因、信号可执行说明。
+
+    新库由 schema 文件直接创建；这里只对历史库做幂等 ALTER。
+    """
+    order_cols = {
+        "frozen_shares": "INTEGER NOT NULL DEFAULT 0",
+        "last_wait_date": "TEXT",
+        "wait_reason": "TEXT",
+    }
+    existing_orders = _column_names(con, "orders")
+    for name, decl in order_cols.items():
+        if name not in existing_orders:
+            con.execute(f"ALTER TABLE orders ADD COLUMN {name} {decl}")
+
+    pos_cols = {"frozen_shares": "INTEGER NOT NULL DEFAULT 0"}
+    existing_pos = _column_names(con, "positions")
+    for name, decl in pos_cols.items():
+        if name not in existing_pos:
+            con.execute(f"ALTER TABLE positions ADD COLUMN {name} {decl}")
+
+    sig_cols = {"exec_note": "TEXT"}
+    existing_sig = _column_names(con, "signal_events")
+    for name, decl in sig_cols.items():
+        if name not in existing_sig:
+            con.execute(f"ALTER TABLE signal_events ADD COLUMN {name} {decl}")
+
+
 def migrate_schema(con: sqlite3.Connection) -> None:
     """幂等执行 paper schema，并登记迁移版本。"""
     if not SCHEMA_FILE.exists():
@@ -135,11 +163,13 @@ def migrate_schema(con: sqlite3.Connection) -> None:
     ).fetchone()[0]
     if applied < 2:
         _apply_v2_performance_events(con)
+    if applied < 3:
+        _apply_v3_daily_state_machine(con)
     con.execute(
         "INSERT INTO schema_migrations(version, applied_at, description) "
         "VALUES (?, ?, ?) ON CONFLICT(version) DO NOTHING",
         (SCHEMA_VERSION, datetime.now(timezone.utc).isoformat(timespec="seconds"),
-         "paper_trading_schema v2: run performance metrics and job events"),
+         "paper_trading_schema v3: daily state machine freeze/wait/exec_note"),
     )
     con.commit()
 

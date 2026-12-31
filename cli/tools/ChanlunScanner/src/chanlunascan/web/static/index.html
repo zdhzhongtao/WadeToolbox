@@ -132,6 +132,14 @@
   .paper-pager { display:flex; gap:8px; align-items:center; margin:8px 0; font-size:12px; }
   .paper-table-wrap { overflow:auto; max-height:420px; border:1px solid #e5e7eb; border-radius:8px; }
   #paper-detail table { margin:0; min-width:720px; }
+  #paper-detail td, #paper-detail th { word-break:break-word; vertical-align:top; }
+  .paper-dq { border:1px solid #fcd34d; background:#fffbeb; color:#78350f; border-radius:8px; padding:10px 12px; margin:8px 0; font-size:12px; }
+  .paper-dq summary { cursor:pointer; font-weight:600; }
+  .paper-dq ul { margin:6px 0 0 18px; padding:0; }
+  .paper-dq .dq-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:6px 14px; margin-top:8px; }
+  .paper-dq .dq-item { background:#fff; border:1px solid #fde68a; border-radius:6px; padding:6px 8px; }
+  .paper-dq .dq-item b { display:block; margin-bottom:2px; }
+  .paper-run-err { border:1px solid #fca5a5; background:#fef2f2; color:#991b1b; border-radius:8px; padding:8px 10px; margin:8px 0; font-size:12px; white-space:pre-wrap; }
   .modal-backdrop { position:fixed; inset:0; background:rgba(15,23,42,.45); z-index:50; display:flex; align-items:center; justify-content:center; padding:24px; }
   .modal-backdrop[hidden] { display:none; }
   .modal-card { background:#fff; border-radius:12px; padding:16px; width:min(1120px,96vw); max-height:92vh; overflow:auto; box-shadow:0 20px 50px rgba(0,0,0,.25); }
@@ -1778,6 +1786,7 @@ async function paperRun(id, action) {
     await paperPost("/jobs/" + encodeURIComponent(id) + "/" + action, {
       background: true,
       data_source: "real",
+      engine_name: "daily",
       batch_days: 20,
     });
     await loadPaperJobs();
@@ -1833,10 +1842,13 @@ const PAPER_COL_LABELS = {
   order_id: "订单ID", intended_date: "意图日", submit_date: "提交日", fill_date: "成交日",
   status: "状态", reject_reason: "拒因", requested_shares: "请求量", filled_shares: "成交量",
   limit_price: "挂单价", avg_fill_price: "成交均价", fees: "费用", side: "方向",
+  signal_event_id: "关联信号ID", frozen_shares: "冻结数量",
+  last_wait_date: "最近等待日", wait_reason: "等待/拒单原因",
   trade_date: "日期", change_type: "类型", amount: "发生额", balance_after: "余额",
   ref_order_id: "关联订单", note: "备注", signal_date: "信号日", endpoint_date: "端点日",
   confirm_date: "确认日", direction: "方向", kind: "信号类型", confirmed: "已确认",
   executable: "可执行", signal_price: "信号价", strength: "强度", reason: "原因",
+  confirm_mode: "确认口径", exec_note: "执行说明",
   cash: "现金", market_value: "市值", equity: "权益", total_pnl: "累计盈亏",
   daily_return: "日收益", drawdown: "回撤", position_count: "持仓数",
   gross_exposure: "总敞口", benchmark_equity: "基准权益", available_shares: "可卖",
@@ -1871,6 +1883,11 @@ const PAPER_FILTER_DEFS = {
 
 function paperFormatCell(col, value) {
   if (value === null || value === undefined || value === "") return "";
+  if (col === "signal_event_id" && value) {
+    const s = String(value);
+    return "<span title='" + escapeHtml(s) + "' style='font-family:monospace;font-size:11px;'>" +
+      escapeHtml(s.slice(0, 14)) + "…</span>";
+  }
   if (["side", "direction"].includes(col)) return value === "buy" ? "买入" : value === "sell" ? "卖出" : value;
   if (col === "status") {
     return { filled: "已成交", rejected: "已拒单", pending: "待成交", canceled: "已撤销", partial: "部分成交" }[value] || value;
@@ -1995,6 +2012,51 @@ async function loadPaperTab() {
   }
 }
 
+function renderPaperRunError(latestRun) {
+  const err = latestRun && latestRun.error_summary;
+  if (!err) return "";
+  return "<div class='paper-run-err'>最近运行错误/中断（已提交的交易日 checkpoint 保留，可“增量续跑”恢复）：" +
+    escapeHtml(err) + "</div>";
+}
+
+function renderPaperDataQuality(dq) {
+  if (!dq || typeof dq !== "object") return "";
+  const notices = (dq.static_notices || []).map((n) =>
+    "<li>" + escapeHtml(n) + "</li>").join("");
+  const cov = dq.coverage || {};
+  const covText = [
+    cov.streaming ? "流式真实行情" : "批量/合成行情",
+    "代码 " + (cov.codes != null ? cov.codes : "-"),
+    "行数 " + (cov.rows != null ? cov.rows : "-"),
+    "区间 " + (cov.first_date || "-") + " ~ " + (cov.last_date || "-"),
+    "日历日 " + (cov.calendar_days != null ? cov.calendar_days : "-"),
+    "缺失代码日 " + (cov.missing_code_dates != null ? cov.missing_code_dates : "-"),
+  ].join(" ｜ ");
+  const st = dq.st_master || {};
+  const ca = dq.corporate_actions || {};
+  const sb = dq.survivorship_bias || {};
+  const sp = dq.suspension || {};
+  const audit = (dq.limit_audit_sample || []).slice(0, 8).map((a) =>
+    escapeHtml([a.date, a.code, a.side, a.limit_price, a.basis].join(" "))
+  ).join("<br>");
+  return "<details class='paper-dq' open><summary>数据口径、近似与缺口（研究用途，不声称精确）</summary>" +
+    "<div class='meta-line'>" + escapeHtml(dq.disclaimer || "") + "</div>" +
+    (notices ? "<ul>" + notices + "</ul>" : "") +
+    "<div class='dq-grid'>" +
+    "<div class='dq-item'><b>ST/板块主数据：" + escapeHtml(st.status || "-") + "</b>" + escapeHtml(st.note || "") + "</div>" +
+    "<div class='dq-item'><b>公司行动：" + escapeHtml(ca.status || "-") + "</b>" + escapeHtml(ca.note || "") + "</div>" +
+    "<div class='dq-item'><b>幸存者偏差：" + escapeHtml(sb.status || "-") + "</b>" + escapeHtml(sb.note || "") + "</div>" +
+    "<div class='dq-item'><b>停牌/缺 bar：" + escapeHtml(sp.status || "-") + "</b>" + escapeHtml(sp.note || "") + "</div>" +
+    "<div class='dq-item'><b>行情覆盖</b>" + escapeHtml(covText) + "</div>" +
+    "<div class='dq-item'><b>挂单/等待/涨跌停</b>期末挂单 " + (dq.pending_orders_end != null ? dq.pending_orders_end : 0) +
+    " ｜ 等待中 " + (dq.waiting_orders != null ? dq.waiting_orders : 0) +
+    " ｜ 涨跌停拒单 " + (dq.limit_rejects != null ? dq.limit_rejects : 0) + "</div>" +
+    "</div>" +
+    (audit ? "<details style='margin-top:6px;'><summary>涨跌停审计样本（最多 200 条，展示前 8）</summary>" +
+      "<div class='meta-line' style='white-space:pre-wrap;'>" + audit + "</div></details>" : "") +
+    "</details>";
+}
+
 async function openPaperDetail(id) {
   paperState.selected = id;
   paperDetailState.id = id;
@@ -2024,6 +2086,7 @@ async function openPaperDetail(id) {
       " ｜ 最近运行 " + escapeHtml(latestRun.status || "-") +
       (latestRun.trade_date ? "，结算至 " + escapeHtml(latestRun.trade_date) : "") +
       (latestRun.error_summary ? "，错误：" + escapeHtml(latestRun.error_summary) : "") + "</span></div>" +
+      renderPaperRunError(latestRun) +
       "<div class='row' style='margin:6px 0;'><button class='secondary' id='paper-copy-link'>复制动态详情链接</button>" +
       "<span class='meta-line'>链接可直接定位该执行；数据来自运行时 SQLite，不是静态文件。</span></div>" +
       "<div class='cards'>" +
@@ -2039,6 +2102,7 @@ async function openPaperDetail(id) {
       paperCard("峰值RSS", latestRun.peak_rss_mb === null || latestRun.peak_rss_mb === undefined ? "-" : Number(latestRun.peak_rss_mb).toFixed(1) + "MB") +
       paperCard("行情吞吐", latestRun.rows_per_second === null || latestRun.rows_per_second === undefined ? "-" : fmtNum(latestRun.rows_per_second, 0) + "行/s") +
       "</div>" +
+      renderPaperDataQuality(j.data_quality) +
       "<details class='paper-config' style='margin:8px 0;'><summary>任务参数、股票池与运行审计</summary>" +
       "<div class='paper-table-wrap' style='margin-top:8px;'><table><tbody>" +
       "<tr><th>股票池模式</th><td>" + escapeHtml(j.universe_mode || "manual") + "</td></tr>" +

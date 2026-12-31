@@ -103,10 +103,11 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--days", type=int, default=120)
     r.add_argument("--codes", default=None, help="覆盖股票池（逗号分隔）")
     r.add_argument("--limit", type=int, default=0, help="真实行情最多读取行数（0=不限）")
-    r.add_argument("--engine", choices=["strict", "daily"], default="strict",
-                  help="strict=批量幂等引擎；daily=逐日状态机（真实库默认）")
+    r.add_argument("--engine", choices=["strict", "daily"], default="daily",
+                  help="daily=逐日状态机（T+1/冻结/挂单跨日/崩溃水位续跑，默认）；"
+                       "strict=旧版批量窗口幂等重放，不恢复逐日挂单状态")
     r.add_argument("--real-sqlite", default=None,
-                   help="可选：只读行情 SQLite（mode=ro）；提供后默认使用 daily 引擎")
+                   help="可选：只读行情 SQLite（mode=ro）；提供后强制使用 daily 引擎")
     r.add_argument("--batch-days", type=int, default=20,
                    help="流式日行情每批读取的交易日数（默认 20）")
     r.add_argument("--no-stream-daily", dest="stream_daily", action="store_false",
@@ -125,9 +126,10 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--end", default=None)
         sp.add_argument("--codes", default=None, help="覆盖股票池（逗号分隔）")
         sp.add_argument("--limit", type=int, default=0, help="真实行情最多读取行数")
-        sp.add_argument("--engine", choices=["strict", "daily"], default="strict")
+        sp.add_argument("--engine", choices=["strict", "daily"], default="daily",
+                        help="daily=逐日状态机（默认）；strict=旧版批量窗口重放")
         sp.add_argument("--real-sqlite", default=None,
-                       help="可选：只读行情 SQLite；提供后默认使用 daily 引擎")
+                       help="可选：只读行情 SQLite；提供后强制使用 daily 引擎")
         sp.add_argument("--batch-days", type=int, default=20,
                        help="流式日行情每批读取的交易日数（默认 20）")
         sp.add_argument("--no-stream-daily", dest="stream_daily", action="store_false",
@@ -216,8 +218,9 @@ def _run_args(args, resume: bool):
     svc = _svc(args)
     try:
         df, events, market_info, stream_source = _load_run_data(args)
-        engine_name = getattr(args, "engine", "strict")
+        engine_name = getattr(args, "engine", "daily")
         if market_info and engine_name == "strict":
+            # 真实流式行情只支持逐日引擎；strict 批量路径不接受 stream_source。
             engine_name = "daily"
         kwargs = dict(
             df=df,

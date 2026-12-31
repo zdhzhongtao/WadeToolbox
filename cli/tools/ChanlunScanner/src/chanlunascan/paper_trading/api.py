@@ -263,7 +263,10 @@ def _run_background(job_id: str, action: str, body: dict[str, Any],
             use_real = body.get("data_source", "real") != "synthetic"
             common = {
                 "start": start, "end": end, "trigger": "web",
+                "engine_name": str(body.get("engine_name") or "daily"),
             }
+            if body.get("crash_after_days") not in (None, ""):
+                common["crash_after_days"] = int(body["crash_after_days"])
             if use_real and _market_db(config):
                 codes = job.get("universe") or None
                 stream = SqliteDayStream(
@@ -272,8 +275,10 @@ def _run_background(job_id: str, action: str, body: dict[str, Any],
                 ).prepare()
                 meta = market_meta(_market_db(config), codes=codes,
                                    start=start, end=end)
+                # 真实流式行情仅逐日引擎支持；strict 为旧批量窗口重放，不接受
+                # stream_source，这里与 paper CLI 的强制口径保持一致。
+                common["engine_name"] = "daily"
                 common.update({
-                    "engine_name": "daily",
                     "stream_source": stream,
                     "market_meta": meta,
                 })
@@ -327,12 +332,25 @@ def _action(handler: Any, svc: PaperService, job_id: str,
             return _ok(handler, {"started": True, "job_id": job_id, "action": action})
         job = svc.get_job(job_id)
         df, events, start, end = _synthetic_inputs(body, job)
-        if action == "resume":
-            result = svc.resume_job(job_id, df=df, events=events, start=start, end=end,
-                                    trigger="api")
-        else:
-            result = svc.start_job(job_id, df=df, events=events, start=start, end=end,
-                                   trigger="api")
+        engine_name = str(body.get("engine_name") or "daily")
+        crash_after = body.get("crash_after_days")
+        crash_after = int(crash_after) if crash_after not in (None, "") else None
+        common = {
+            "df": df, "events": events, "start": start, "end": end,
+            "trigger": "api", "engine_name": engine_name,
+            "crash_after_days": crash_after,
+        }
+        # 与后台 worker 共用串行锁，避免同一运行时库并发跑两个回测。
+        with _EXEC_LOCK:
+            try:
+                if action == "resume":
+                    result = svc.resume_job(job_id, **common)
+                else:
+                    result = svc.start_job(job_id, **common)
+            except RuntimeError as exc:
+                # 崩溃模拟钩子或运行期可恢复错误：返回 500 供测试/前端展示，
+                # 已提交的日 checkpoint 保留，可随后 resume。
+                return _fail(handler, 500, str(exc))
         return _ok(handler, result)
     if action == "reset":
         confirm = str(body.get("confirm") or body.get("confirm_text") or "RESET")

@@ -178,6 +178,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "fetch_command": "",
         "fetch_timeout_seconds": 3600,
         "webhook_new_only": True,
+        "webhook_max_attempts": 3,
+        "webhook_backoff": [0.5, 1.0, 2.0],
+        "stale_run_seconds": 7200,
+        # Wind 抓取状态 JSON（含额度/失败/待处理计数）；缺省由质量报告按
+        # 行情库上级 logs/ 目录自动发现，找不到时标记 wind_state_unknown。
+        "wind_fetch_state": None,
         "note": "5m 原始数据需由 Wind 导出/导入后落库；配额不足或无分钟数据时"
         "分钟级别自动降级为“数据不可用”，日 K 扫描与日报照常。",
     },
@@ -262,6 +268,7 @@ _CONFIG_RELATIVE_KEYS = (
     ("news", "cache_dir"),
     ("nightly", "run_state_file"),
     ("nightly", "minute_db"),
+    ("nightly", "wind_fetch_state"),
 )
 
 

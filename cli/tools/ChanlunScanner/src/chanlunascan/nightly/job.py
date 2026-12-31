@@ -20,11 +20,11 @@ import csv
 import datetime as dt
 import html
 import json
-import os
 import resource
 import shlex
 import subprocess
 import time
+import traceback
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -36,10 +36,23 @@ from ..chanlun.multilevel import (
     analyze_multi_level,
     envelope_to_candidate,
 )
+from ..data.coverage import build_coverage_report
 from ..data.minutes import FREQ_5M, TARGET_FREQS, aggregate_minutes
 from ..data.minute_store import MinuteStore
 from ..data.quality import check_minute_bars, freshness_status
 from ..data.sqlite_provider import SqliteKlineProvider
+from ..nightly.runstate import (
+    NightlyRunStore,
+    RunLocked,
+    file_entry,
+    write_artifacts_manifest,
+)
+from ..notify.manifest import (
+    attachment_status,
+    build_manifest,
+    write_manifest,
+)
+from ..notify.webhook import WebhookDelivery
 from ..tracking.ledger import SignalLedger
 
 DISCLAIMER = (
@@ -383,7 +396,12 @@ def run_nightly(
     dry_run: bool = False,
     fetch_command: Optional[str] = None,
 ) -> dict[str, Any]:
-    """执行一次夜间任务。返回汇总 dict（含产物路径与状态）。"""
+    """执行一次夜间任务。返回汇总 dict（含产物路径与状态）。
+
+    运行状态（锁/心跳/僵尸接管/失败摘要/产物清单）持久化到
+    ``nightly.run_state_file`` 同目录的 ``nightly.lock`` 与 ``runs/`` 下；
+    数据缺失只显式标注，不补造行情。
+    """
     started = time.perf_counter()
     now = _now()
     run_date = run_date or now.date().isoformat()
@@ -393,16 +411,30 @@ def run_nightly(
     out_dir = report_root / night_cfg.get("out_subdir", "nightly") / run_date
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # 运行锁，避免并发重复执行。
-    lock_path = out_dir / "run.lock"
-    if lock_path.exists():
-        age = time.time() - lock_path.stat().st_mtime
-        if age < 60 * 60:
-            return {"status": "skipped", "reason": f"发现 {age:.0f}s 内的运行锁，疑似并发执行"}
-    lock_path.write_text(str(os.getpid()), encoding="utf-8")
+    state_file = Path(
+        night_cfg.get("run_state_file")
+        or (report_root / "nightly" / "run_state.json")
+    ).expanduser()
+    run_store = NightlyRunStore(
+        state_file.parent,
+        stale_seconds=float(night_cfg.get("stale_run_seconds", 2 * 3600)),
+    )
+    try:
+        run_record = run_store.acquire(run_date, trigger="nightly")
+    except RunLocked as locked:
+        return {
+            "status": "skipped",
+            "reason": str(locked),
+            "holder": locked.holder,
+            "run_date": run_date,
+        }
 
     summary: dict[str, Any] = {
+        "run_id": run_record["run_id"],
+        "rerun_of": run_record.get("rerun_of"),
+        "takeover_of": run_record.get("takeover_of"),
         "run_date": run_date,
+        "started_at": run_record["started_at"],
         "generated_at": now.isoformat(timespec="seconds"),
         "dry_run": bool(dry_run),
         "config": {
@@ -410,6 +442,7 @@ def run_nightly(
             "levels": night_cfg.get("levels"),
             "pool_external": (config.get("pool", {}) or {}).get("external_list_file"),
         },
+        "files": {},
     }
 
     try:
@@ -421,15 +454,47 @@ def run_nightly(
             int(night_cfg.get("fetch_timeout_seconds", 3600)),
         )
         summary["data_update"] = fetch_result
+        run_store.heartbeat("data_update")
 
-        # 2) 数据新鲜度（SQLite 可用时）
-        sqlite_path = (config.get("data", {}) or {}).get("sqlite_path")
+        # 2) 数据新鲜度 + 质量报告（SQLite 不可用也会落 unavailable 报告）
+        data_cfg = config.get("data", {}) or {}
+        sqlite_path = data_cfg.get("sqlite_path")
         sqlite_provider: Optional[SqliteKlineProvider] = None
         if sqlite_path and Path(sqlite_path).expanduser().exists():
             sqlite_provider = SqliteKlineProvider(sqlite_path)
         latest_daily = sqlite_provider.latest_trade_date("10") if sqlite_provider else None
         holidays = (config.get("holidays", {}) or {}).get("dates") or []
+        workdays = (config.get("holidays", {}) or {}).get("workdays") or []
         summary["freshness"] = freshness_status(latest_daily, run_date, set(holidays))
+
+        wind_state_path = (
+            night_cfg.get("wind_fetch_state") or data_cfg.get("wind_fetch_state")
+        )
+        try:
+            coverage = build_coverage_report(
+                sqlite_path,
+                today=run_date,
+                holidays=holidays,
+                workdays=workdays,
+                wind_state_path=wind_state_path,
+            )
+        except Exception as exc:  # noqa: BLE001 - 质量报告本身不得拖垮扫描
+            coverage = {
+                "status": "unavailable",
+                "summary": {"status": "unavailable"},
+                "reasons": [f"coverage_build_failed: {type(exc).__name__}: {exc}"],
+                "data_version": None,
+            }
+        quality_path = out_dir / "data_quality.json"
+        _write_json(quality_path, coverage)
+        summary["data_quality"] = {
+            "status": coverage.get("status"),
+            "summary": coverage.get("summary"),
+            "reasons": (coverage.get("reasons") or [])[:20],
+            "generated_at": coverage.get("generated_at"),
+        }
+        summary["data_version"] = coverage.get("data_version")
+        run_store.heartbeat("data_quality")
 
         # 3) 日 K 扫描（复用既有流水线；推送由本函数幂等控制）
         # 延迟导入避免 CLI 模块循环依赖。
@@ -457,6 +522,7 @@ def run_nightly(
                 daily_rows.extend(_candidate_row(r, "10") for r in rows)
         for row in daily_report.get("watchlist", []) or []:
             daily_rows.append(_candidate_row(row, "10"))
+        run_store.heartbeat("daily_scan")
 
         # 4) 分钟级别
         levels = list(night_cfg.get("levels") or MINUTE_LEVELS)
@@ -478,6 +544,7 @@ def run_nightly(
         }
         summary["minute_scan"]["quality_codes"] = len(minute_result.get("quality", {}))
         summary["minute_scan"]["error_count"] = len(minute_result.get("errors", []))
+        run_store.heartbeat("minute_scan")
 
         # 5) 分钟信号台账（仅活跃信号；filtered/invalidated 留档不进台账）
         envelopes = minute_result.get("envelopes", [])
@@ -548,11 +615,46 @@ def run_nightly(
         )
         summary["files"] = {
             "json": str(json_path), "html": str(html_path), "csv": str(csv_path),
+            "data_quality": str(quality_path),
             **manifest["files"],
         }
 
-        # 9) 幂等推送（同一交易日新指纹才推 webhook）
-        state_file = Path(night_cfg.get("run_state_file") or (report_root / "nightly" / "run_state.json"))
+        # 运行状态：数据质量降级/存在隔离错误 -> partial（仍正常产出）
+        run_status = "success"
+        if summary.get("data_quality", {}).get("status") != "ok":
+            run_status = "partial"
+        if counts.get("errors"):
+            run_status = "partial"
+        summary["status"] = run_status
+        summary["finished_at"] = now.isoformat(timespec="seconds")
+
+        # 产物清单：绝对路径、大小、sha256（缺失文件显式 exists=false）
+        artifact_paths = {
+            "report_json": summary["files"].get("json"),
+            "report_html": summary["files"].get("html"),
+            "report_csv": summary["files"].get("csv"),
+            "data_quality": summary["files"].get("data_quality"),
+            "daily_json": summary["files"].get("daily_json"),
+            "daily_md": summary["files"].get("daily_md"),
+            "daily_html": summary["files"].get("daily_html"),
+        }
+        artifact_paths = {k: v for k, v in artifact_paths.items() if v}
+        artifact_entries = {
+            name: file_entry(path) for name, path in artifact_paths.items()
+        }
+        artifacts_manifest = {
+            "run_date": run_date,
+            "run_id": summary["run_id"],
+            "status": run_status,
+            "generated_at": summary["generated_at"],
+            "artifacts": artifact_entries,
+        }
+        artifacts_manifest_path = write_artifacts_manifest(
+            out_dir, artifacts_manifest
+        )
+        summary["files"]["artifacts_manifest"] = str(artifacts_manifest_path)
+
+        # 9) 幂等推送（同一交易日新指纹才推 webhook；失败重试且不记已推）
         state = _load_json(state_file, {"pushed": {}})
         pushed_day = state.setdefault("pushed", {}).setdefault(run_date, [])
         pushed_set = set(pushed_day)
@@ -562,30 +664,93 @@ def run_nightly(
         ]
         new_fps_all = [f for f in new_fps + new_daily_fps if f not in pushed_set]
         webhook_url = (config.get("notify", {}) or {}).get("webhook_url")
+        delivery_info: dict[str, Any]
         if webhook_url and new_fps_all and not dry_run:
-            ok = _post_webhook(webhook_url, {
+            payload = {
                 "run_date": run_date, "counts": counts,
                 "freshness": summary["freshness"],
+                "data_quality": summary.get("data_quality"),
                 "data_update_status": fetch_result.get("status"),
                 "new_signal_count": len(new_fps_all),
                 "files": summary["files"],
-            })
-            summary["notify"] = {"webhook": "sent" if ok else "failed",
-                                 "new_signals": len(new_fps_all)}
-            if ok:
+            }
+
+            def _poster(url: str, body: dict[str, Any], timeout: float) -> tuple[bool, str]:
+                # 保留模块级 _post_webhook 以便既有测试/定制替换
+                ok = _post_webhook(url, body, timeout=timeout)
+                return ok, "ok" if ok else "post_failed"
+
+            delivery = WebhookDelivery(
+                webhook_url,
+                state_dir=state_file.parent,
+                max_attempts=int(night_cfg.get("webhook_max_attempts", 3)),
+                backoff=tuple(night_cfg.get("webhook_backoff", [0.5, 1.0, 2.0])),
+                poster=_poster,
+            )
+            delivery_info = delivery.deliver(payload, run_date=run_date)
+            if delivery_info.get("status") in ("delivered", "skipped_duplicate"):
                 pushed_day.extend(new_fps_all)
                 state["last_run_date"] = run_date
                 _write_json(state_file, state)
+                summary["notify"] = {
+                    "webhook": "sent",
+                    "new_signals": len(new_fps_all),
+                    "attempts": delivery_info.get("attempts"),
+                    "fingerprint": delivery_info.get("fingerprint"),
+                }
+            else:
+                summary["notify"] = {
+                    "webhook": "failed",
+                    "new_signals": len(new_fps_all),
+                    "attempts": delivery_info.get("attempts"),
+                    "last_error": delivery_info.get("last_error"),
+                    "fingerprint": delivery_info.get("fingerprint"),
+                }
         else:
+            reason = (
+                "dry_run" if dry_run
+                else "无新信号指纹" if not new_fps_all
+                else "未配置 webhook"
+            )
+            delivery_info = {
+                "status": "skipped", "reason": reason,
+                "new_signals": len(new_fps_all),
+            }
             summary["notify"] = {
-                "webhook": "skipped",
-                "reason": ("dry_run" if dry_run else
-                           "无新信号指纹" if not new_fps_all else "未配置 webhook"),
+                "webhook": "skipped", "reason": reason,
                 "new_signals": len(new_fps_all),
             }
             if not dry_run:
                 state["last_run_date"] = run_date
                 _write_json(state_file, state)
+
+        # 10) 本地通知 manifest；附件无可用渠道时显式 skipped，不声称上传完成
+        try:
+            notify_manifest = build_manifest(
+                run_date=run_date,
+                status=run_status,
+                summary=counts,
+                started_at=summary.get("started_at"),
+                finished_at=summary.get("finished_at"),
+                data_version=summary.get("data_version"),
+                freshness=summary.get("freshness"),
+                data_quality=summary.get("data_quality"),
+                artifacts=artifact_paths,
+                ledger_path=scan_config["tracking"]["ledger_file"],
+                idempotency_key=f"nightly:{run_date}",
+                delivery={
+                    "local_manifest": {"status": "written"},
+                    "webhook": delivery_info,
+                    "attachments": attachment_status(artifact_entries),
+                },
+            )
+            notify_path = write_manifest(out_dir, notify_manifest)
+            summary["files"]["notification_manifest"] = str(notify_path)
+            summary["notify"]["manifest"] = str(notify_path)
+        except Exception as exc:  # noqa: BLE001 - 清单失败不影响主产物
+            summary["notify"]["manifest_error"] = (
+                f"{type(exc).__name__}: {exc}"
+            )
 
         summary["elapsed_seconds"] = round(time.perf_counter() - started, 2)
         try:
@@ -594,13 +759,55 @@ def run_nightly(
             )
         except Exception:  # noqa: BLE001
             pass
+        run_store.finish(
+            run_status,
+            counts=counts,
+            files=summary["files"],
+            data_quality=summary.get("data_quality"),
+            data_version=summary.get("data_version"),
+            freshness=summary.get("freshness"),
+            notify=summary.get("notify"),
+            elapsed_seconds=summary["elapsed_seconds"],
+        )
+        return summary
+
+    except Exception as exc:  # noqa: BLE001 - 失败落盘并以 failed 状态返回
+        error_summary = (
+            f"{type(exc).__name__}: {exc}\n"
+            f"{traceback.format_exc()[-1500:]}"
+        )
+        summary["status"] = "failed"
+        summary["error"] = f"{type(exc).__name__}: {exc}"
+        summary["error_summary"] = error_summary
+        summary["finished_at"] = now.isoformat(timespec="seconds")
+        try:
+            error_path = out_dir / f"nightly_{run_date}.error.json"
+            _write_json(error_path, {
+                "run_date": run_date,
+                "run_id": summary.get("run_id"),
+                "status": "failed",
+                "error_summary": error_summary,
+                "generated_at": summary["finished_at"],
+            })
+            summary["files"]["error_json"] = str(error_path)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            run_store.fail(
+                error_summary,
+                counts=summary.get("counts"),
+                files=summary.get("files"),
+                data_quality=summary.get("data_quality"),
+                data_version=summary.get("data_version"),
+                freshness=summary.get("freshness"),
+                notify=summary.get("notify"),
+            )
+        except Exception:  # noqa: BLE001
+            pass
         return summary
 
     finally:
-        try:
-            lock_path.unlink(missing_ok=True)
-        except OSError:
-            pass
+        run_store.release()
         if minute_store is not None:
             minute_store.close()
 

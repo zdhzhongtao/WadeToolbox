@@ -152,7 +152,8 @@ CREATE TABLE IF NOT EXISTS signal_events (
     confirm_date            TEXT,                  -- 综合确认日（可执行判定基准）
     confirmed               INTEGER NOT NULL DEFAULT 0,
     executable              INTEGER NOT NULL DEFAULT 0, -- 确认且在可交易窗口内、可挂次日单
-    confirm_mode            TEXT,                  -- turn_reverse_stroke/endpoint_fractal/unconfirmed
+    confirm_mode            TEXT,                  -- turn_reverse_stroke/endpoint_fractal/unconfirmed/ma_cross_close_approx
+    exec_note               TEXT,                  -- 可执行口径说明（近似/待主数据/次日开盘约束等）
     endpoint_price          REAL,
     signal_price            REAL,                  -- 信号参考价（确认日收盘或端点价，按口径注明）
     strength                REAL,
@@ -193,6 +194,9 @@ CREATE TABLE IF NOT EXISTS orders (
     avg_fill_price      REAL,
     fees                REAL NOT NULL DEFAULT 0,   -- 佣金+印花税等合计
     idempotency_key     TEXT NOT NULL,            -- 幂等键：job+signal+side+intended_date
+    frozen_shares       INTEGER NOT NULL DEFAULT 0, -- 挂单时冻结的可卖数量（卖出冻结）
+    last_wait_date      TEXT,                      -- 最近一次因停牌/缺bar/未到期而等待的交易日
+    wait_reason         TEXT,                       -- 等待原因（no_quote_suspended_or_missing_bar 等）
     created_at          TEXT NOT NULL,
     updated_at          TEXT NOT NULL,
     UNIQUE (job_id, idempotency_key),
@@ -232,7 +236,8 @@ CREATE TABLE IF NOT EXISTS positions (
     job_id              TEXT NOT NULL,
     wind_code           TEXT NOT NULL,
     shares              INTEGER NOT NULL DEFAULT 0,
-    available_shares    INTEGER NOT NULL DEFAULT 0, -- A股 T+1：当日买入次日才可卖（预留）
+    available_shares    INTEGER NOT NULL DEFAULT 0, -- A股 T+1：当日买入次日才可卖（含卖出冻结后的可卖余量）
+    frozen_shares       INTEGER NOT NULL DEFAULT 0, -- 未成交卖出挂单冻结数量
     avg_cost            REAL NOT NULL DEFAULT 0,   -- 含费用的每股成本
     cost_amount         REAL NOT NULL DEFAULT 0,
     last_price          REAL,

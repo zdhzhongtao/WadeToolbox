@@ -351,6 +351,25 @@ def build_parser() -> argparse.ArgumentParser:
     agg_parser.add_argument("--code", action="append", help="仅处理指定代码，可重复")
     agg_parser.add_argument("--since", help="仅聚合该日期之后的数据 YYYY-MM-DD")
     agg_parser.add_argument("--targets", help="逗号分隔目标级别，如 15m,30m,60m")
+
+    quality_parser = subparsers.add_parser(
+        "data-quality",
+        parents=[common],
+        help="输出数据新鲜度/覆盖度机器可读报告（不补造数据；unavailable/partial 显式标注）",
+    )
+    quality_parser.add_argument("--db", help="行情 SQLite 路径（默认取 data.sqlite_path）")
+    quality_parser.add_argument("--date", help="评估日期 YYYY-MM-DD（默认今天）")
+    quality_parser.add_argument(
+        "--wind-state", help="Wind 抓取状态 JSON 路径（默认自动发现 logs/wind_fetch_state.json）"
+    )
+    quality_parser.add_argument(
+        "--hash", action="store_true",
+        help="计算整库 SHA256（大库有读盘成本，默认只记录大小/mtime）",
+    )
+    quality_parser.add_argument(
+        "--summary", action="store_true",
+        help="打印人类可读摘要而非完整 JSON",
+    )
     return parser
 
 
@@ -511,6 +530,49 @@ def _cmd_aggregate_minutes(config: dict[str, Any], args: argparse.Namespace) -> 
     return 0
 
 
+def _cmd_data_quality(config: dict[str, Any], args: argparse.Namespace) -> int:
+    """数据新鲜度/覆盖度报告；不联网、不写库、不补造 K 线或分钟 bar。"""
+    from chanlunascan.data.coverage import (
+        build_coverage_report,
+        format_coverage_summary,
+    )
+
+    data_cfg = config.get("data", {}) or {}
+    nightly_cfg = config.get("nightly", {}) or {}
+    db_path = (
+        getattr(args, "db", None)
+        or data_cfg.get("sqlite_path")
+        or nightly_cfg.get("minute_db")
+    )
+    wind_state = (
+        getattr(args, "wind_state", None)
+        or nightly_cfg.get("wind_fetch_state")
+        or data_cfg.get("wind_fetch_state")
+    )
+    holidays = (config.get("holidays", {}) or {}).get("dates") or []
+    workdays = (config.get("holidays", {}) or {}).get("workdays") or []
+
+    report = build_coverage_report(
+        db_path,
+        today=getattr(args, "date", None),
+        holidays=holidays,
+        workdays=workdays,
+        wind_state_path=wind_state,
+        include_hash=bool(getattr(args, "hash", False)),
+    )
+    if getattr(args, "summary", False):
+        print(format_coverage_summary(report))
+    else:
+        print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
+
+    status = report.get("status")
+    if status == "ok":
+        return 0
+    if status == "partial":
+        return 3
+    return 4  # unavailable 或未知：数据层不可用，供外部告警/调度判定
+
+
 def _print_summary(output: dict[str, Any]) -> None:
     report = output["report"]
     buy_count = sum(len(report["buy_candidates"][k]) for k in ("buy1", "buy2"))
@@ -545,6 +607,9 @@ def main(argv: Optional[list[str]] = None) -> int:
 
         if args.command == "aggregate-minutes":
             return _cmd_aggregate_minutes(config, args)
+
+        if args.command == "data-quality":
+            return _cmd_data_quality(config, args)
 
         if args.command == "web":
             from chanlunascan.web.auth import ensure_auth

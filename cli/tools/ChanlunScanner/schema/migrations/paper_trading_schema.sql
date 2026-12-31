@@ -303,6 +303,11 @@ CREATE TABLE IF NOT EXISTS job_runs (
     processed_codes INTEGER DEFAULT 0,
     success_count   INTEGER DEFAULT 0,
     failed_count    INTEGER DEFAULT 0,
+    duration_seconds REAL,                          -- 本次运行墙钟耗时
+    peak_rss_mb     REAL,                           -- 进程/采样峰值 RSS（口径见 metrics_json）
+    rows_per_second REAL,                           -- 行情行/秒（可获得时）
+    metrics_json    TEXT,                           -- 成交/信号/权益/行情源/阶段耗时等灵活指标
+    stage_timings_json TEXT,                        -- 分阶段耗时（取数/信号/撮合/落库等）
     error_summary   TEXT,
     log_path        TEXT,
     retry_of_run_id TEXT,
@@ -331,6 +336,25 @@ CREATE TABLE IF NOT EXISTS cleanup_audit (
 );
 CREATE INDEX IF NOT EXISTS idx_cleanup_time ON cleanup_audit(operated_at);
 CREATE INDEX IF NOT EXISTS idx_cleanup_job ON cleanup_audit(job_id);
+
+-- -----------------------------------------------------------------------------
+-- 7b. 任务操作时间线：建任务、启动、完成、失败、暂停、停止、重置等。
+--     与 job_runs 互补：job_runs 记录一次执行的性能/计数，job_events 记录人工/系统动作。
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS job_events (
+    id              TEXT PRIMARY KEY,
+    job_id          TEXT,
+    run_id          TEXT,
+    event_type      TEXT NOT NULL,
+    status          TEXT,
+    message         TEXT,
+    metrics_json    TEXT,
+    created_at      TEXT NOT NULL,
+    FOREIGN KEY (job_id) REFERENCES paper_jobs(id) ON DELETE CASCADE,
+    FOREIGN KEY (run_id) REFERENCES job_runs(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_job_events_job_time ON job_events(job_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_job_events_run ON job_events(run_id);
 
 -- -----------------------------------------------------------------------------
 -- 8. 便捷视图：任务最新权益与持仓（API 可直接使用）

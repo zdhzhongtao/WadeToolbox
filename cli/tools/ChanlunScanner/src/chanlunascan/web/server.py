@@ -19,7 +19,7 @@ import atexit
 import datetime as dt
 import json
 from dataclasses import asdict
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import parse_qs, urlparse
@@ -855,7 +855,8 @@ def run_server(
         scheduler.start()
 
     handler = build_handler(config, config_path=config_path, sessions=sessions, scheduler=scheduler)
-    httpd = HTTPServer((resolved_host, resolved_port), handler)
+    httpd = ThreadingHTTPServer((resolved_host, resolved_port), handler)
+    httpd.daemon_threads = True
 
     if scheduler is not None:
         def _stop_scheduler() -> None:

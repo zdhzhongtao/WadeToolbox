@@ -10,13 +10,21 @@
 from __future__ import annotations
 
 import os
+import threading
+import traceback
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import parse_qs
 
 from . import db as db_mod
+from .market import SqliteDayStream, market_meta
 from .service import PaperService
 from .synthetic import generate_synthetic_panel, ma_cross_events, normalize_code
+
+_RUN_THREADS: dict[str, threading.Thread] = {}
+_RUN_STATUS: dict[str, dict[str, Any]] = {}
+_RUN_LOCK = threading.Lock()
+_EXEC_LOCK = threading.Lock()
 
 
 def _db_path(config: Optional[dict[str, Any]] = None) -> Path:
@@ -65,6 +73,9 @@ def dispatch_paper(handler: Any, method: str, route: str,
         if method == "GET":
             if route == "/api/paper/jobs":
                 return _ok(handler, [j for j in svc.list_jobs()])
+            if route == "/api/paper/strategy-leaderboard":
+                return _ok(handler, svc.strategy_leaderboard(
+                    int(query.get("limit", ["20"])[0])))
             if route == "/api/paper/audit":
                 return _ok(handler, svc.list_audit(
                     int(query.get("limit", ["50"])[0])))
@@ -75,6 +86,38 @@ def dispatch_paper(handler: Any, method: str, route: str,
                     return _ok(handler, svc.job_detail(job_id))
                 if len(parts) == 5 and parts[4] == "report":
                     return _ok(handler, svc.build_report([job_id]))
+                if len(parts) == 5 and parts[4] == "run-status":
+                    with _RUN_LOCK:
+                        status = dict(_RUN_STATUS.get(job_id, {"state": "idle"}))
+                    return _ok(handler, status)
+                if len(parts) == 5 and parts[4] == "records":
+                    table = query.get("table", ["fills"])[0]
+                    page = int(query.get("page", ["1"])[0])
+                    page_size = int(query.get("page_size", ["50"])[0])
+                    filters = {
+                        k: v[0] for k, v in query.items()
+                        if k not in {"table", "page", "page_size"} and v
+                    }
+                    return _ok(handler, svc.query_records(
+                        job_id, table, page=page, page_size=page_size,
+                        filters=filters))
+                if len(parts) == 5 and parts[4] == "chart":
+                    code = query.get("code", [""])[0]
+                    if not code:
+                        return _fail(handler, 400, "缺少 code")
+                    market_db = (
+                        (getattr(handler, "handler_config", {}) or {})
+                        .get("data", {}).get("sqlite_path")
+                    )
+                    return _ok(handler, svc.job_chart(
+                        job_id,
+                        code,
+                        date_from=query.get("date_from", [None])[0],
+                        date_to=query.get("date_to", [None])[0],
+                        around_date=query.get("around_date", [None])[0],
+                        window_days=int(query.get("window_days", ["365"])[0]),
+                        market_db=market_db,
+                    ))
             return _fail(handler, 404, "未知模拟盘 GET 路由")
 
         # ---------------- POST ----------------
@@ -112,11 +155,40 @@ def _fail(handler: Any, status: int, error: str) -> bool:
     return True
 
 
+def _codes_from_body(body: dict[str, Any]) -> list[str]:
+    raw = body.get("universe") or body.get("codes") or []
+    if isinstance(raw, str):
+        raw = raw.replace("\n", ",").split(",")
+    codes = [normalize_code(c) for c in raw if str(c).strip()]
+    return sorted(set(codes))
+
+
+def _costs_from_body(body: dict[str, Any]) -> Optional[dict[str, float]]:
+    costs = body.get("costs")
+    if not isinstance(costs, dict):
+        costs = {}
+    mapping = {
+        "commission_rate": "buy_commission",
+        "buy_commission": "buy_commission",
+        "sell_commission": "sell_commission",
+        "stamp_tax": "stamp_sell",
+        "stamp_sell": "stamp_sell",
+        "slippage": "slippage",
+        "min_commission": "min_commission",
+    }
+    out: dict[str, float] = {}
+    for src, dst in mapping.items():
+        value = body.get(src, costs.get(src))
+        if value not in (None, ""):
+            out[dst] = float(value)
+    return out or None
+
+
 def _create(handler: Any, svc: PaperService, body: dict[str, Any]) -> bool:
-    codes = body.get("universe") or body.get("codes") or []
-    if isinstance(codes, str):
-        codes = [c.strip() for c in codes.split(",") if c.strip()]
-    codes = [normalize_code(c) for c in codes]
+    codes = _codes_from_body(body)
+    universe_mode = str(body.get("universe_mode") or ("all_active" if not codes else "manual"))
+    if not codes and universe_mode != "all_active":
+        raise ValueError("请填写股票池，或选择全部活跃代码")
     job = svc.create_job(
         name=str(body.get("name") or ""),
         universe=codes,
@@ -127,25 +199,144 @@ def _create(handler: Any, svc: PaperService, body: dict[str, Any]) -> bool:
         lot_size=int(body.get("lot_size") or 100),
         entry_valid_days=int(body.get("entry_valid_days") or 5),
         exit_max_wait_days=int(body.get("exit_max_wait_days") or 15),
+        costs=_costs_from_body(body),
         start_date=body.get("start_date"), end_date=body.get("end_date"),
+        strategy_name=str(body.get("strategy_name") or "strict-lab"),
+        benchmark_code=body.get("benchmark_code") or None,
+        universe_mode=universe_mode,
     )
     return _ok(handler, job)
 
 
+def _float(body: dict[str, Any], key: str, default: Optional[float] = None) -> Optional[float]:
+    raw = body.get(key)
+    if raw is None or raw == "":
+        return default
+    return float(raw)
+
+
+def _market_db(config: Optional[dict[str, Any]]) -> Optional[str]:
+    data_cfg = (config or {}).get("data", {}) if isinstance(config, dict) else {}
+    return os.environ.get("PAPER_MARKET_DB") or data_cfg.get("sqlite_path")
+
+
+def _run_background(job_id: str, action: str, body: dict[str, Any],
+                    config: Optional[dict[str, Any]]) -> None:
+    """后台执行长任务，避免 HTTP 连接被全市场回测占住。"""
+    with _RUN_LOCK:
+        prev = _RUN_STATUS.get(job_id, {})
+        if prev.get("state") == "running":
+            return
+        _RUN_STATUS[job_id] = {
+            "state": "running", "action": action, "started_at": None,
+            "result": None, "error": None,
+        }
+
+    def worker() -> None:
+        svc: Optional[PaperService] = None
+        result: Optional[dict[str, Any]] = None
+        stop_sampler = threading.Event()
+        peak_rss_mb = 0.0
+
+        def sample_rss() -> None:
+            nonlocal peak_rss_mb
+            while not stop_sampler.wait(0.5):
+                try:
+                    for line in Path("/proc/self/status").read_text().splitlines():
+                        if line.startswith("VmRSS:"):
+                            kb = int(line.split()[1])
+                            peak_rss_mb = max(peak_rss_mb, kb / 1024.0)
+                            break
+                except Exception:  # noqa: BLE001 - 采样失败不影响任务
+                    pass
+
+        sampler = threading.Thread(target=sample_rss, name=f"paper-rss-{job_id}", daemon=True)
+        sampler.start()
+        _EXEC_LOCK.acquire()
+        try:
+            db_path = _db_path(config)
+            svc = PaperService(db_path)
+            job = svc.get_job(job_id)
+            date_range = (job.get("parameters") or {}).get("date_range") or {}
+            start = body.get("start") or job.get("start_date") or date_range.get("start")
+            end = body.get("end") or job.get("end_date") or date_range.get("end")
+            use_real = body.get("data_source", "real") != "synthetic"
+            common = {
+                "start": start, "end": end, "trigger": "web",
+            }
+            if use_real and _market_db(config):
+                codes = job.get("universe") or None
+                stream = SqliteDayStream(
+                    _market_db(config), codes=codes, start=start, end=end,
+                    batch_days=int(body.get("batch_days") or 20),
+                ).prepare()
+                meta = market_meta(_market_db(config), codes=codes,
+                                   start=start, end=end)
+                common.update({
+                    "engine_name": "daily",
+                    "stream_source": stream,
+                    "market_meta": meta,
+                })
+            else:
+                df, events, start, end = _synthetic_inputs(body, job)
+                common.update({"df": df, "events": events})
+            if action == "resume":
+                result = svc.resume_job(job_id, **common)
+            else:
+                result = svc.start_job(job_id, **common)
+            with _RUN_LOCK:
+                _RUN_STATUS[job_id] = {
+                    "state": "completed", "action": action, "result": result,
+                    "error": None,
+                }
+        except Exception as exc:  # noqa: BLE001 - 后台错误落状态，供页面轮询展示
+            err = f"{type(exc).__name__}: {exc}"
+            traceback.print_exc()
+            with _RUN_LOCK:
+                _RUN_STATUS[job_id] = {
+                    "state": "error", "action": action, "result": None,
+                    "error": err,
+                }
+        finally:
+            stop_sampler.set()
+            sampler.join(timeout=1)
+            if svc is not None:
+                try:
+                    if result and result.get("run_id") and peak_rss_mb > 0:
+                        svc.annotate_run_performance(
+                            result["run_id"], peak_rss_mb=peak_rss_mb,
+                            duration_seconds=(result.get("performance") or {}).get("duration_seconds"),
+                        )
+                except Exception:  # noqa: BLE001 - 性能补写失败不覆盖主结果
+                    traceback.print_exc()
+                svc.close()
+            _EXEC_LOCK.release()
+
+    thread = threading.Thread(target=worker, name=f"paper-run-{job_id}", daemon=True)
+    with _RUN_LOCK:
+        _RUN_THREADS[job_id] = thread
+    thread.start()
+
+
 def _action(handler: Any, svc: PaperService, job_id: str,
             action: Optional[str], body: dict[str, Any]) -> bool:
-    if action == "run":
+    config = getattr(handler, "handler_config", {}) or {}
+    if action in ("run", "resume"):
+        if body.get("background"):
+            _run_background(job_id, action, body, config)
+            return _ok(handler, {"started": True, "job_id": job_id, "action": action})
         job = svc.get_job(job_id)
         df, events, start, end = _synthetic_inputs(body, job)
-        result = svc.start_job(job_id, df=df, events=events, start=start, end=end,
-                               trigger="api")
+        if action == "resume":
+            result = svc.resume_job(job_id, df=df, events=events, start=start, end=end,
+                                    trigger="api")
+        else:
+            result = svc.start_job(job_id, df=df, events=events, start=start, end=end,
+                                   trigger="api")
         return _ok(handler, result)
-    if action == "resume":
-        job = svc.get_job(job_id)
-        df, events, start, end = _synthetic_inputs(body, job)
-        result = svc.resume_job(job_id, df=df, events=events, start=start, end=end,
-                                trigger="api")
-        return _ok(handler, result)
+    if action == "reset":
+        confirm = str(body.get("confirm") or body.get("confirm_text") or "RESET")
+        return _ok(handler, svc.reset_job_ledger(job_id, confirm))
     if action == "pause":
         return _ok(handler, svc.pause_job(job_id))
     if action == "stop":

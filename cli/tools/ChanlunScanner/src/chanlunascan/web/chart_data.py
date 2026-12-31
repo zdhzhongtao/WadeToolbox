@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..chanlun.divergence import compute_macd
 from ..chanlun.engine_types import Bar, ChanlunResult, Signal
 
 __all__ = ["build_chart_payload"]
@@ -125,6 +126,18 @@ def build_chart_payload(result: ChanlunResult, period: str | None = None) -> dic
     pivots = [_pivot(pivot) for pivot in (result.pivots or [])]
     strokes = [_stroke(stroke) for stroke in (result.strokes or [])]
     fractals = [_fractal(fractal) for fractal in (result.fractals or [])]
+    dif, dea, hist = compute_macd([c["close"] for c in candles])
+    macd = [
+        {
+            "date": candle["date"],
+            "dif": _safe_float(dif_value),
+            "dea": _safe_float(dea_value),
+            "hist": _safe_float(hist_value),
+        }
+        for candle, dif_value, dea_value, hist_value in zip(
+            candles, dif, dea, hist
+        )
+    ]
 
     return {
         "code": result.code,
@@ -136,5 +149,6 @@ def build_chart_payload(result: ChanlunResult, period: str | None = None) -> dic
         "pivots": pivots,
         "strokes": strokes,
         "fractals": fractals,
+        "macd": macd,
         "divergence_notes": list(result.divergence_notes or []),
     }

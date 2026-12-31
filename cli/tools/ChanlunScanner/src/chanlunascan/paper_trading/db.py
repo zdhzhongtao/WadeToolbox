@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def _resolve_schema_file() -> Path:
@@ -81,17 +81,65 @@ def connect(db_path: str | Path, *, migrate: bool = True) -> sqlite3.Connection:
     return con
 
 
+def _column_names(con: sqlite3.Connection, table: str) -> set[str]:
+    return {row[1] for row in con.execute(f"PRAGMA table_info({table})")}
+
+
+def _apply_v2_performance_events(con: sqlite3.Connection) -> None:
+    """旧库补齐运行性能字段与操作时间线；新库由 schema 文件直接创建。"""
+    run_cols = {
+        "duration_seconds": "REAL",
+        "peak_rss_mb": "REAL",
+        "rows_per_second": "REAL",
+        "metrics_json": "TEXT",
+        "stage_timings_json": "TEXT",
+    }
+    existing = _column_names(con, "job_runs")
+    for name, decl in run_cols.items():
+        if name not in existing:
+            con.execute(f"ALTER TABLE job_runs ADD COLUMN {name} {decl}")
+
+    con.execute(
+        """
+        CREATE TABLE IF NOT EXISTS job_events (
+            id              TEXT PRIMARY KEY,
+            job_id          TEXT,
+            run_id          TEXT,
+            event_type      TEXT NOT NULL,
+            status          TEXT,
+            message         TEXT,
+            metrics_json    TEXT,
+            created_at      TEXT NOT NULL,
+            FOREIGN KEY (job_id) REFERENCES paper_jobs(id) ON DELETE CASCADE,
+            FOREIGN KEY (run_id) REFERENCES job_runs(id) ON DELETE SET NULL
+        )
+        """
+    )
+    con.execute(
+        "CREATE INDEX IF NOT EXISTS idx_job_events_job_time "
+        "ON job_events(job_id, created_at)"
+    )
+    con.execute(
+        "CREATE INDEX IF NOT EXISTS idx_job_events_run ON job_events(run_id)"
+    )
+
+
 def migrate_schema(con: sqlite3.Connection) -> None:
     """幂等执行 paper schema，并登记迁移版本。"""
     if not SCHEMA_FILE.exists():
         raise FileNotFoundError(f"paper schema 缺失：{SCHEMA_FILE}")
     sql = SCHEMA_FILE.read_text(encoding="utf-8")
     con.executescript(sql)
+    applied = con.execute(
+        "SELECT COALESCE(MAX(version), 0) FROM schema_migrations"
+    ).fetchone()[0]
+    if applied < 2:
+        _apply_v2_performance_events(con)
     con.execute(
         "INSERT INTO schema_migrations(version, applied_at, description) "
         "VALUES (?, ?, ?) ON CONFLICT(version) DO NOTHING",
         (SCHEMA_VERSION, datetime.now(timezone.utc).isoformat(timespec="seconds"),
-         "paper_trading_schema initial import"),
+         "paper_trading_schema v2: run performance metrics and job events"),
     )
     con.commit()
 

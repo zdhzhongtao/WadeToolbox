@@ -27,6 +27,7 @@ EXPECTED_TOP_LEVEL_KEYS = {
     "pivots",
     "strokes",
     "fractals",
+    "macd",
     "divergence_notes",
 }
 
@@ -114,6 +115,10 @@ class TestChartPayloadOnSyntheticSeries(unittest.TestCase):
             self.assertIn(fractal["direction"], ("top", "bottom"))
             self.assertIsInstance(fractal["price"], float)
 
+        self.assertEqual(len(payload["macd"]), len(payload["candles"]))
+        for item in payload["macd"]:
+            self.assertEqual(set(item.keys()), {"date", "dif", "dea", "hist"})
+
     def test_no_index_fields_leaked(self) -> None:
         payload = build_chart_payload(self.result)
         forbidden = {"bar_index", "start_index", "end_index", "index", "start_fractal", "end_fractal"}
@@ -150,6 +155,7 @@ class TestChartPayloadEdgeCases(unittest.TestCase):
         self.assertEqual(payload["pivots"], [])
         self.assertEqual(payload["strokes"], [])
         self.assertEqual(payload["fractals"], [])
+        self.assertEqual(payload["macd"], [])
         self.assertEqual(payload["divergence_notes"], [])
         self.assertIsNone(payload["error"])
 

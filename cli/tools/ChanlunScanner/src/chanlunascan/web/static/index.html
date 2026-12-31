@@ -116,6 +116,46 @@
     .cards { grid-template-columns: repeat(2, 1fr); }
     .config-grid { grid-template-columns: 1fr; }
   }
+  .paper-config { border:1px solid #e5e7eb; border-radius:10px; padding:10px 12px; background:#fafaf9; margin-bottom:10px; }
+  .paper-config summary { cursor:pointer; font-size:13px; }
+  .paper-form-grid { display:grid; grid-template-columns:repeat(4,minmax(150px,1fr)); gap:10px; margin-top:10px; }
+  .paper-form-grid .field { margin:0; display:flex; flex-direction:column; gap:4px; }
+  .paper-form-grid textarea { width:100%; resize:vertical; font-family:ui-monospace,Menlo,monospace; font-size:12px; }
+  .paper-codes-field { grid-column:span 2; }
+  .paper-desc-field { grid-column:span 2; }
+  @media (max-width:900px) { .paper-form-grid { grid-template-columns:repeat(2,1fr); } .paper-codes-field,.paper-desc-field { grid-column:span 2; } }
+  .paper-tabs { display:flex; gap:6px; flex-wrap:wrap; margin:12px 0 8px; }
+  .paper-tabs button { padding:5px 10px; font-size:12px; }
+  .paper-tabs button.active { background:#1f2937; color:#fff; }
+  .paper-filters { display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end; margin:8px 0; }
+  .paper-filters .field { margin:0; }
+  .paper-pager { display:flex; gap:8px; align-items:center; margin:8px 0; font-size:12px; }
+  .paper-table-wrap { overflow:auto; max-height:420px; border:1px solid #e5e7eb; border-radius:8px; }
+  #paper-detail table { margin:0; min-width:720px; }
+  .modal-backdrop { position:fixed; inset:0; background:rgba(15,23,42,.45); z-index:50; display:flex; align-items:center; justify-content:center; padding:24px; }
+  .modal-backdrop[hidden] { display:none; }
+  .modal-card { background:#fff; border-radius:12px; padding:16px; width:min(1120px,96vw); max-height:92vh; overflow:auto; box-shadow:0 20px 50px rgba(0,0,0,.25); }
+  #paper-chart-svg { width:100%; height:500px; background:#fbfaf7; border:1px solid #e5e7eb; border-radius:8px; }
+  .chart-fill-buy { fill:#dc2626; stroke:#991b1b; }
+  .chart-fill-sell { fill:#16a34a; stroke:#166534; }
+  .chart-stroke { fill:none; stroke:#7c3aed; stroke-width:1.8; opacity:.82; }
+  .chart-fractal { fill:#111827; stroke:#fff; stroke-width:.8; }
+  .chart-signal-buy { fill:#ef4444; stroke:#7f1d1d; stroke-width:1; }
+  .chart-signal-sell { fill:#22c55e; stroke:#14532d; stroke-width:1; }
+  .chart-signal-label { font-size:10px; font-weight:700; paint-order:stroke; stroke:#fff; stroke-width:3px; }
+  .chart-divergence { font-size:10px; fill:#a16207; }
+  .paper-chart-metrics { display:flex; flex-wrap:wrap; gap:6px; margin:4px 0 6px; }
+  .paper-chart-metrics .metric-pill { border:1px solid #e5e7eb; background:#f9fafb; border-radius:999px; padding:3px 9px; font-size:12px; }
+  .paper-chart-legend { display:flex; flex-wrap:wrap; gap:10px; align-items:center; font-size:12px; color:#374151; margin-bottom:6px; }
+  .paper-chart-legend i { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:3px; vertical-align:-1px; }
+  .lg-candle-up { background:#dc2626; } .lg-candle-down { background:#16a34a; }
+  .lg-pivot { background:rgba(245,158,11,.35); border:1px solid #f59e0b; }
+  .lg-stroke { width:14px; height:2px; background:#7c3aed; border-radius:1px; }
+  .lg-fractal { border-radius:50%; background:#111827; }
+  .lg-dif { width:14px; height:2px; background:#2563eb; border-radius:1px; }
+  .lg-dea { width:14px; height:2px; background:#f59e0b; border-radius:1px; }
+  .lg-buy { background:#dc2626; clip-path:polygon(50% 0,100% 100%,0 100%); }
+  .lg-sell { background:#16a34a; clip-path:polygon(0 0,100% 0,50% 100%); }
 </style>
 </head>
 <body>
@@ -312,14 +352,39 @@
         免责声明：本模块结果为基于本地历史/合成数据的研究演算，不构成任何投资建议；不连接券商、不自动下单、不保证盈利。
       </div>
 
-      <div class="row" style="flex-wrap:wrap;gap:8px;align-items:flex-end;">
-        <div class="field"><label>任务名</label><input id="paper-name" placeholder="如 demo-001"></div>
-        <div class="field"><label>股票池（逗号分隔）</label><input id="paper-codes" value="600000,600001,600002"></div>
-        <div class="field"><label>初始资金</label><input id="paper-cash" type="number" value="1000000"></div>
-        <div class="field"><label>开始</label><input id="paper-start" value="2024-01-02"></div>
-        <div class="field"><label>结束</label><input id="paper-end" value="2024-12-31"></div>
-        <button id="paper-create">创建任务</button>
-      </div>
+      <details open class="paper-config">
+        <summary><strong>新建灵活模拟任务（单股 / 多股 / 全市场）</strong></summary>
+        <div class="paper-form-grid">
+          <div class="field"><label>任务名</label><input id="paper-name" placeholder="如 2026全市场-均线交叉"></div>
+          <div class="field"><label>股票池模式</label>
+            <select id="paper-universe-mode">
+              <option value="manual">指定代码（逗号/换行分隔）</option>
+              <option value="all_active">全部活跃 Wind 前复权代码</option>
+            </select>
+          </div>
+          <div class="field paper-codes-field"><label>股票池</label>
+            <textarea id="paper-codes" rows="3" placeholder="600000.SH,000001.SZ；每行一个也可以">600000.SH,600001.SZ</textarea>
+          </div>
+          <div class="field"><label>初始资金</label><input id="paper-cash" type="number" step="10000" value="1000000"></div>
+          <div class="field"><label>开始日期</label><input id="paper-start" type="date" value="2022-06-08"></div>
+          <div class="field"><label>结束日期</label><input id="paper-end" type="date" value="2026-12-30"></div>
+          <div class="field"><label>最多持仓</label><input id="paper-max-pos" type="number" value="20"></div>
+          <div class="field"><label>单票目标仓位</label><input id="paper-target-weight" type="number" step="0.01" value="0.05"></div>
+          <div class="field"><label>每手股数</label><input id="paper-lot" type="number" value="100"></div>
+          <div class="field"><label>信号有效天数</label><input id="paper-entry-days" type="number" value="5"></div>
+          <div class="field"><label>退出等待天数</label><input id="paper-exit-days" type="number" value="15"></div>
+          <div class="field"><label>佣金率（双边）</label><input id="paper-commission" type="number" step="0.00001" value="0.00025"></div>
+          <div class="field"><label>最低佣金</label><input id="paper-min-commission" type="number" step="0.01" value="5"></div>
+          <div class="field"><label>卖出印花税</label><input id="paper-stamp" type="number" step="0.00001" value="0.0005"></div>
+          <div class="field"><label>滑点</label><input id="paper-slippage" type="number" step="0.00001" value="0.0005"></div>
+          <div class="field"><label>基准代码（可选）</label><input id="paper-benchmark" placeholder="如 000300.SH"></div>
+          <div class="field paper-desc-field"><label>备注</label><input id="paper-description" placeholder="任务口径/数据版本/备注"></div>
+        </div>
+        <div class="row" style="margin-top:8px;">
+          <button id="paper-create">创建任务</button>
+          <span class="meta-line">创建后在任务行点“真实行情运行”；长任务后台执行，页面自动轮询状态。</span>
+        </div>
+      </details>
       <div id="paper-msg" class="form-msg"></div>
 
       <div class="row" style="margin-top:12px;"><strong>任务列表</strong>
@@ -334,9 +399,48 @@
         <tbody></tbody>
       </table>
 
+      <details class="paper-config" style="margin-top:14px;">
+        <summary><strong>策略版本排行榜（按已完成样本聚合；仅研究统计，不代表未来收益）</strong></summary>
+        <div class="paper-table-wrap" style="margin-top:8px;">
+          <table id="paper-leaderboard-table">
+            <thead><tr>
+              <th>策略/版本</th><th>样本任务</th><th>平均收益</th><th>平均回撤</th>
+              <th>平均夏普</th><th>平均胜率</th><th>成交</th><th>最佳任务</th>
+            </tr></thead>
+            <tbody><tr><td colspan="8" class="meta-line">加载中…</td></tr></tbody>
+          </table>
+        </div>
+      </details>
+
       <div id="paper-detail" style="margin-top:16px;"></div>
     </section>
   </main>
+
+  <div id="paper-chart-modal" class="modal-backdrop" hidden>
+    <div class="modal-card">
+      <div class="row">
+        <strong id="paper-chart-title">成交 K 线 / 中枢</strong>
+        <button class="secondary" id="paper-chart-close" style="margin-left:auto;">关闭</button>
+      </div>
+      <div class="row" style="margin:8px 0;flex-wrap:wrap;gap:8px;align-items:flex-end;">
+        <div class="field"><label>代码</label><input id="paper-chart-code"></div>
+        <div class="field"><label>起始</label><input id="paper-chart-start" type="date"></div>
+        <div class="field"><label>截止</label><input id="paper-chart-end" type="date"></div>
+        <button id="paper-chart-reload">查询行情/中枢</button>
+        <span class="meta-line" id="paper-chart-state"></span>
+      </div>
+      <div id="paper-chart-metrics" class="paper-chart-metrics"></div>
+      <div class="paper-chart-legend">
+        <span><i class="lg-candle-up"></i>阳线</span><span><i class="lg-candle-down"></i>阴线</span>
+        <span><i class="lg-pivot"></i>中枢</span><span><i class="lg-stroke"></i>笔</span>
+        <span><i class="lg-fractal"></i>分型</span><span><i class="lg-dif"></i>DIF</span>
+        <span><i class="lg-dea"></i>DEA</span><span><i class="lg-buy"></i>买/成交</span>
+        <span><i class="lg-sell"></i>卖/成交</span><span class="meta-line">信号按引擎 buy1/buy2/sell1/sell2 与账本成交叠加；MACD 柱红正绿负。</span>
+      </div>
+      <svg id="paper-chart-svg" viewBox="0 0 1000 560" role="img" aria-label="模拟盘成交叠加 K 线、中枢、笔、分型、买卖点和信号"></svg>
+      <div id="paper-chart-fills" style="margin-top:8px;max-height:180px;overflow:auto;"></div>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -370,6 +474,11 @@ function escapeHtml(value) {
   return String(value)
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function safeJson(value, fallback) {
+  try { return JSON.parse(value || "{}"); }
+  catch (e) { return fallback === undefined ? {} : fallback; }
 }
 
 async function fetchJSON(url, options) {
@@ -1509,25 +1618,36 @@ async function loadPaperJobs() {
     paperState.jobs.forEach((j) => {
       const tr = document.createElement("tr");
       const counts = j.counts || {};
+      const universeText = (j.universe || []).length
+        ? (j.universe.length > 5 ? j.universe.slice(0, 5).join(", ") + " 等 " + j.universe.length + " 只" : j.universe.join(", "))
+        : (j.universe_mode === "all_active" ? "全部活跃代码" : "-");
       tr.innerHTML =
-        "<td>" + escapeHtml(j.name) + "</td>" +
+        "<td>" + escapeHtml(j.name) + "<div class='meta-line'>" + escapeHtml(j.id) + "</div></td>" +
         "<td>" + escapeHtml(j.status) + "</td>" +
-        "<td>" + escapeHtml((j.universe || []).join(", ")) + "</td>" +
+        "<td>" + escapeHtml(universeText) + "</td>" +
         "<td>" + fmtNum(j.initial_cash, 0) + "</td>" +
         "<td>" + (counts.equity ? "见详情" : "-") + "</td>" +
         "<td>" + escapeHtml(j.last_trade_date || "-") + "</td>" +
         "<td>" + (counts.fills || 0) + "</td>" +
-        "<td>" + (counts.orders ? "-" : 0) + "</td>" +
+        "<td>" + (counts.rejected || 0) + "</td>" +
         "<td>" +
         "<button class='secondary' data-act='detail'>详情</button> " +
-        "<button class='secondary' data-act='run'>运行</button> " +
-        "<button class='secondary' data-act='resume'>续跑</button> " +
+        "<button class='secondary' data-act='run'>真实行情运行</button> " +
+        "<button class='secondary' data-act='resume'>增量续跑</button> " +
+        "<button class='secondary' data-act='reset'>归档重算</button> " +
+        "<button class='secondary' data-act='link'>链接</button> " +
         "<button class='secondary' data-act='pause'>暂停</button> " +
         "<button class='secondary' data-act='stop'>停止</button>" +
         "</td>";
       tr.querySelector("[data-act='detail']").onclick = () => openPaperDetail(j.id);
       tr.querySelector("[data-act='run']").onclick = () => paperRun(j.id, "run");
       tr.querySelector("[data-act='resume']").onclick = () => paperRun(j.id, "resume");
+      tr.querySelector("[data-act='reset']").onclick = () => paperReset(j);
+      tr.querySelector("[data-act='link']").onclick = async () => {
+        const link = location.origin + location.pathname + "?paper_job=" + encodeURIComponent(j.id);
+        try { await navigator.clipboard.writeText(link); paperMsg("已复制详情链接"); }
+        catch (e) { window.prompt("复制链接：", link); }
+      };
       tr.querySelector("[data-act='pause']").onclick = () => paperSimple(j.id, "pause");
       tr.querySelector("[data-act='stop']").onclick = () => paperSimple(j.id, "stop");
       tbody.appendChild(tr);
@@ -1535,35 +1655,148 @@ async function loadPaperJobs() {
   } catch (e) {
     paperMsg("加载任务失败：" + e.message, true);
   }
+  loadPaperLeaderboard().catch(() => {});
+}
+
+async function loadPaperLeaderboard() {
+  const tbody = document.querySelector("#paper-leaderboard-table tbody");
+  if (!tbody) return;
+  try {
+    const r = await paperApi("/strategy-leaderboard?limit=20");
+    const rows = r.data || [];
+    if (!rows.length) {
+      tbody.innerHTML = "<tr><td colspan='8' class='meta-line'>暂无满足样本条件（已完成、≥20 个交易日且有成交）的策略版本。</td></tr>";
+      return;
+    }
+    tbody.innerHTML = rows.map((g) => {
+      const best = g.best_job || {};
+      const params = g.params || {};
+      const paramText = [
+        params.max_positions ? "持仓≤" + params.max_positions : "",
+        params.target_weight !== undefined ? "仓位" + (Number(params.target_weight) * 100).toFixed(1) + "%" : "",
+        params.entry_valid_days ? "信号有效" + params.entry_valid_days + "d" : "",
+      ].filter(Boolean).join("，");
+      return "<tr>" +
+        "<td><strong>" + escapeHtml(g.strategy_title || g.strategy_name) + "</strong>" +
+        "<div class='meta-line'>v" + escapeHtml(String(g.strategy_version ?? "-")) + " · " + escapeHtml(paramText) + "</div></td>" +
+        "<td>" + g.eligible_count + "/" + g.job_count + "</td>" +
+        "<td>" + fmtPct(g.avg_total_return) + "</td>" +
+        "<td>" + fmtPct(g.avg_max_drawdown) + "</td>" +
+        "<td>" + (g.avg_sharpe === null || g.avg_sharpe === undefined ? "-" : Number(g.avg_sharpe).toFixed(3)) + "</td>" +
+        "<td>" + fmtPct(g.avg_win_rate) + "</td>" +
+        "<td>" + (g.total_fills || 0) + "</td>" +
+        "<td>" + (best.name ? "<button class='secondary' data-leader-job='" + escapeHtml(best.job_id) + "'>" + escapeHtml(best.name) + "</button>" : "-") +
+        "<div class='meta-line'>" + (best.total_return !== undefined ? fmtPct(best.total_return) + " / 回撤 " + fmtPct(best.max_drawdown) : "") + "</div></td>" +
+        "</tr>";
+    }).join("");
+    tbody.querySelectorAll("[data-leader-job]").forEach((btn) => {
+      btn.onclick = () => openPaperDetail(btn.dataset.leaderJob);
+    });
+  } catch (e) {
+    tbody.innerHTML = "<tr><td colspan='8' class='meta-line'>排行榜加载失败：" + escapeHtml(e.message) + "</td></tr>";
+  }
 }
 
 async function createPaperJob() {
+  const mode = document.getElementById("paper-universe-mode").value;
   const body = {
     name: document.getElementById("paper-name").value.trim(),
+    universe_mode: mode,
     codes: document.getElementById("paper-codes").value,
+    description: document.getElementById("paper-description").value.trim(),
     initial_cash: Number(document.getElementById("paper-cash").value),
     start_date: document.getElementById("paper-start").value,
     end_date: document.getElementById("paper-end").value,
+    max_positions: Number(document.getElementById("paper-max-pos").value),
+    target_weight: Number(document.getElementById("paper-target-weight").value),
+    lot_size: Number(document.getElementById("paper-lot").value),
+    entry_valid_days: Number(document.getElementById("paper-entry-days").value),
+    exit_max_wait_days: Number(document.getElementById("paper-exit-days").value),
+    commission_rate: Number(document.getElementById("paper-commission").value),
+    min_commission: Number(document.getElementById("paper-min-commission").value),
+    stamp_tax: Number(document.getElementById("paper-stamp").value),
+    slippage: Number(document.getElementById("paper-slippage").value),
+    benchmark_code: document.getElementById("paper-benchmark").value.trim(),
+    data_source: "real",
   };
   if (!body.name) { paperMsg("请填写任务名", true); return; }
+  if (mode === "manual" && !body.codes.trim()) { paperMsg("请填写股票池，或选择全部活跃代码", true); return; }
   try {
-    await paperPost("/jobs", body);
-    paperMsg("任务已创建（合成数据演示）");
+    const r = await paperPost("/jobs", body);
+    paperMsg("任务已创建：" + (r.data && r.data.id ? r.data.id : ""));
     document.getElementById("paper-name").value = "";
     loadPaperJobs();
+    openPaperDetail(r.data.id);
   } catch (e) { paperMsg("创建失败：" + e.message, true); }
+}
+
+let paperPollTimer = null;
+
+function stopPaperPolling() {
+  if (paperPollTimer) { clearInterval(paperPollTimer); paperPollTimer = null; }
+}
+
+function startPaperPolling(id) {
+  stopPaperPolling();
+  paperPollTimer = setInterval(async () => {
+    try {
+      const r = await paperApi("/jobs/" + encodeURIComponent(id));
+      const j = r.data || {};
+      if (j.status === "running") {
+        paperMsg("后台运行中：已结算到 " + (j.last_trade_date || "等待首个交易日") + "，可稍后刷新详情");
+        loadPaperJobs();
+        return;
+      }
+      stopPaperPolling();
+      if (j.status === "completed") {
+        paperMsg("运行完成：成交 " + ((j.counts || {}).fills || 0) + "，拒单 " +
+          ((j.counts || {}).rejected || 0) + "，期末权益见详情");
+      } else if (j.status === "error") {
+        paperMsg("运行失败，请查看任务运行记录/日志", true);
+      }
+      await loadPaperJobs();
+      if (paperState.selected === id) await openPaperDetail(id);
+    } catch (e) {
+      paperMsg("轮询状态失败：" + e.message, true);
+    }
+  }, 3000);
 }
 
 async function paperRun(id, action) {
   try {
-    paperMsg("正在运行（合成行情，T+1/费用/滑点/涨跌停/流动性/整数手口径）…");
-    const r = await paperPost("/jobs/" + encodeURIComponent(id) + "/" + action, { days: 120 });
-    const d = r.data || {};
-    paperMsg("完成：" + (d.status || "") + " 成交腿=" + ((d.counts || {}).fills || 0) +
-             " 拒单=" + ((d.rejects) || 0));
-    loadPaperJobs();
-    openPaperDetail(id);
-  } catch (e) { paperMsg("运行失败：" + e.message, true); }
+    const current = paperState.jobs.find((j) => j.id === id);
+    if (current && current.status === "running") {
+      paperMsg("任务正在运行，请等待状态更新", true);
+      startPaperPolling(id);
+      return;
+    }
+    if (action === "run" && current && current.status === "completed") {
+      paperMsg("该任务已有结算账本；如需全量重算请先点“归档重算”，增量处理请点“增量续跑”。", true);
+      return;
+    }
+    paperMsg("已提交后台真实行情任务，页面会自动轮询状态…");
+    await paperPost("/jobs/" + encodeURIComponent(id) + "/" + action, {
+      background: true,
+      data_source: "real",
+      batch_days: 20,
+    });
+    await loadPaperJobs();
+    startPaperPolling(id);
+  } catch (e) { paperMsg("启动失败：" + e.message, true); }
+}
+
+async function paperReset(job) {
+  const confirm = window.prompt(
+    "将归档并清空任务「" + job.name + "」的成交/资金/持仓/净值/信号，任务配置保留。\n" +
+    "输入任务名或 RESET 确认：", "RESET");
+  if (confirm === null) return;
+  try {
+    const r = await paperPost("/jobs/" + encodeURIComponent(job.id) + "/reset", { confirm });
+    paperMsg("已归档重置：" + ((r.data && r.data.archive_path) || ""));
+    stopPaperPolling();
+    await loadPaperJobs();
+    if (paperState.selected === job.id) await openPaperDetail(job.id);
+  } catch (e) { paperMsg("重置失败：" + e.message, true); }
 }
 
 async function paperSimple(id, action) {
@@ -1582,20 +1815,217 @@ function paperTable(headers, rows) {
   return html + "</tbody></table>";
 }
 
+const paperDetailState = { id: null, tab: "fills", page: 1, filters: {}, total: 0, pages: 0 };
+
+const PAPER_TABS = [
+  { key: "fills", label: "成交", table: "fills" },
+  { key: "orders", label: "订单/拒单", table: "orders" },
+  { key: "cash", label: "资金流水", table: "cash_ledger" },
+  { key: "signals", label: "信号", table: "signal_events" },
+  { key: "equity", label: "净值/回撤", table: "equity_snapshots" },
+  { key: "positions", label: "持仓", table: "positions" },
+];
+
+const PAPER_COL_LABELS = {
+  id: "记录ID", wind_code: "代码", fill_date: "成交日", fill_price: "成交价",
+  shares: "数量", gross_amount: "成交额", commission: "佣金", stamp_tax: "印花税",
+  slippage_cost: "滑点成本", net_amount: "净额", liquidity_status: "流动性口径",
+  order_id: "订单ID", intended_date: "意图日", submit_date: "提交日", fill_date: "成交日",
+  status: "状态", reject_reason: "拒因", requested_shares: "请求量", filled_shares: "成交量",
+  limit_price: "挂单价", avg_fill_price: "成交均价", fees: "费用", side: "方向",
+  trade_date: "日期", change_type: "类型", amount: "发生额", balance_after: "余额",
+  ref_order_id: "关联订单", note: "备注", signal_date: "信号日", endpoint_date: "端点日",
+  confirm_date: "确认日", direction: "方向", kind: "信号类型", confirmed: "已确认",
+  executable: "可执行", signal_price: "信号价", strength: "强度", reason: "原因",
+  cash: "现金", market_value: "市值", equity: "权益", total_pnl: "累计盈亏",
+  daily_return: "日收益", drawdown: "回撤", position_count: "持仓数",
+  gross_exposure: "总敞口", benchmark_equity: "基准权益", available_shares: "可卖",
+  avg_cost: "成本价", cost_amount: "成本额", last_price: "最新价",
+  unrealized_pnl: "浮动盈亏", realized_pnl: "已实现盈亏", first_entry_date: "首次买入",
+  last_update_date: "更新日", created_at: "创建时间", updated_at: "更新时间",
+};
+
+const PAPER_FILTER_DEFS = {
+  fills: [
+    { key: "code", label: "代码" }, { key: "date_from", label: "起", type: "date" },
+    { key: "date_to", label: "止", type: "date" }],
+  orders: [
+    { key: "code", label: "代码" }, { key: "date_from", label: "起", type: "date" },
+    { key: "date_to", label: "止", type: "date" },
+    { key: "side", label: "方向", type: "select", options: ["", "buy", "sell"] },
+    { key: "status", label: "状态", type: "select",
+      options: ["", "pending", "filled", "rejected", "canceled", "partial"] }],
+  cash_ledger: [
+    { key: "date_from", label: "起", type: "date" }, { key: "date_to", label: "止", type: "date" },
+    { key: "change_type", label: "类型", type: "select",
+      options: ["", "buy", "sell", "fee", "deposit", "withdraw", "dividend", "interest"] }],
+  signal_events: [
+    { key: "code", label: "代码" }, { key: "date_from", label: "起", type: "date" },
+    { key: "date_to", label: "止", type: "date" },
+    { key: "direction", label: "方向", type: "select", options: ["", "buy", "sell"] },
+    { key: "kind", label: "类型" }],
+  equity_snapshots: [
+    { key: "date_from", label: "起", type: "date" }, { key: "date_to", label: "止", type: "date" }],
+  positions: [{ key: "code", label: "代码" }],
+};
+
+function paperFormatCell(col, value) {
+  if (value === null || value === undefined || value === "") return "";
+  if (["side", "direction"].includes(col)) return value === "buy" ? "买入" : value === "sell" ? "卖出" : value;
+  if (col === "status") {
+    return { filled: "已成交", rejected: "已拒单", pending: "待成交", canceled: "已撤销", partial: "部分成交" }[value] || value;
+  }
+  if (["drawdown", "daily_return", "total_pnl"].includes(col) && typeof value === "number") return fmtPct(value);
+  if (typeof value === "number" && /(price|amount|commission|tax|cost|fee|cash|equity|pnl|value|balance|expense)/i.test(col)) {
+    return fmtNum(value, 2);
+  }
+  return escapeHtml(String(value));
+}
+
+function paperQueryParams(table, page) {
+  const p = new URLSearchParams();
+  p.set("table", table);
+  p.set("page", String(page));
+  p.set("page_size", "50");
+  Object.entries(paperDetailState.filters).forEach(([k, v]) => {
+    if (v !== "" && v !== null && v !== undefined) p.set(k, v);
+  });
+  return p;
+}
+
+function renderPaperFilters(table) {
+  const defs = PAPER_FILTER_DEFS[table] || [];
+  const html = defs.map((f) => {
+    const val = escapeHtml(paperDetailState.filters[f.key] || "");
+    const label = "<label>" + escapeHtml(f.label) + "</label>";
+    if (f.type === "select") {
+      const opts = f.options.map((o) =>
+        "<option value='" + escapeHtml(o) + "'" + (o === val ? " selected" : "") + ">" +
+        escapeHtml(o || "全部") + "</option>").join("");
+      return "<div class='field'>" + label + "<select data-filter='" + f.key + "'>" + opts + "</select></div>";
+    }
+    return "<div class='field'>" + label +
+      "<input data-filter='" + f.key + "' type='" + (f.type || "text") + "' value='" + val + "'></div>";
+  }).join("");
+  return "<div class='paper-filters'>" + html +
+    "<button class='secondary' id='paper-filter-apply'>查询</button>" +
+    "<button class='secondary' id='paper-filter-reset'>重置</button></div>";
+}
+
+function renderPaperRecordTable(data) {
+  const cols = (data.columns || []).filter((c) => !["job_id", "strategy_version_id"].includes(c));
+  const head = cols.map((c) => "<th>" + escapeHtml(PAPER_COL_LABELS[c] || c) + "</th>");
+  const rows = (data.items || []).map((row) => {
+    const cells = cols.map((c) => "<td>" + paperFormatCell(c, row[c]) + "</td>");
+    if (paperDetailState.tab === "fills" && row.wind_code) {
+      cells.push("<td><button class='secondary' data-chart-code='" + escapeHtml(row.wind_code) +
+        "' data-chart-date='" + escapeHtml(row.fill_date || "") + "'>K线/中枢</button></td>");
+    }
+    return "<tr>" + cells.join("") + "</tr>";
+  });
+  const actionHead = paperDetailState.tab === "fills" ? "<th>图表</th>" : "";
+  return "<div class='paper-table-wrap'><table><thead><tr>" + head.join("") + actionHead +
+    "</tr></thead><tbody>" + (rows.join("") || "<tr><td colspan='99'>无记录</td></tr>") +
+    "</tbody></table></div>";
+}
+
+function renderPaperEquityCurve(items) {
+  const rows = (items || []).slice().reverse();
+  if (rows.length < 2) return "<div class='meta-line'>净值点不足</div>";
+  const w = 1000, h = 240, padL = 56, padR = 16, padT = 16, padB = 28;
+  const vals = rows.map((r) => Number(r.equity || 0));
+  const min = Math.min(...vals), max = Math.max(...vals);
+  const span = Math.max(max - min, 1e-9);
+  const x = (i) => padL + i * (w - padL - padR) / Math.max(rows.length - 1, 1);
+  const y = (v) => padT + (max - v) / span * (h - padT - padB);
+  const path = vals.map((v, i) => (i ? "L" : "M") + x(i).toFixed(1) + "," + y(v).toFixed(1)).join(" ");
+  const last = rows[rows.length - 1];
+  return "<svg viewBox='0 0 1000 240' style='width:100%;height:240px;background:#fff;border:1px solid #e5e7eb;border-radius:8px;'>" +
+    "<line x1='" + padL + "' y1='" + (h - padB) + "' x2='" + (w - padR) + "' y2='" + (h - padB) + "' stroke='#9ca3af'/>" +
+    "<text x='8' y='18' font-size='11' fill='#6b7280'>" + fmtNum(max, 0) + "</text>" +
+    "<text x='8' y='" + (h - padB) + "' font-size='11' fill='#6b7280'>" + fmtNum(min, 0) + "</text>" +
+    "<path d='" + path + "' fill='none' stroke='#2563eb' stroke-width='2'/>" +
+    "<circle cx='" + x(rows.length - 1) + "' cy='" + y(vals[vals.length - 1]) + "' r='4' fill='#2563eb'/>" +
+    "<text x='" + (w - padR - 150) + "' y='20' font-size='12' fill='#111827'>期末权益 " + fmtNum(last.equity, 2) + "</text>" +
+    "</svg>";
+}
+
+async function loadPaperTab() {
+  const tab = PAPER_TABS.find((t) => t.key === paperDetailState.tab) || PAPER_TABS[0];
+  const box = document.getElementById("paper-tab-body");
+  if (!box) return;
+  box.innerHTML = "<div class='meta-line'>加载中…</div>";
+  try {
+    const data = await paperApi("/jobs/" + encodeURIComponent(paperDetailState.id) +
+      "/records?" + paperQueryParams(tab.table, paperDetailState.page));
+    const d = data.data || {};
+    paperDetailState.total = d.total || 0;
+    paperDetailState.pages = d.pages || 0;
+    const pager = "<div class='paper-pager'><button class='secondary' id='paper-prev' " +
+      (paperDetailState.page <= 1 ? "disabled" : "") + ">上一页</button>" +
+      "<span>第 " + paperDetailState.page + " / " + Math.max(d.pages || 1, 1) + " 页，共 " +
+      paperDetailState.total + " 条</span>" +
+      "<button class='secondary' id='paper-next' " +
+      (paperDetailState.page >= d.pages ? "disabled" : "") + ">下一页</button></div>";
+    const chart = tab.key === "equity" ? renderPaperEquityCurve(d.items) : "";
+    box.innerHTML = renderPaperFilters(tab.table) + chart + pager + renderPaperRecordTable(d);
+    document.getElementById("paper-filter-apply").onclick = () => {
+      box.querySelectorAll("[data-filter]").forEach((el) => {
+        paperDetailState.filters[el.dataset.filter] = el.value;
+      });
+      paperDetailState.page = 1;
+      loadPaperTab();
+    };
+    document.getElementById("paper-filter-reset").onclick = () => {
+      paperDetailState.filters = {};
+      paperDetailState.page = 1;
+      loadPaperTab();
+    };
+    document.getElementById("paper-prev").onclick = () => {
+      if (paperDetailState.page > 1) { paperDetailState.page--; loadPaperTab(); }
+    };
+    document.getElementById("paper-next").onclick = () => {
+      if (paperDetailState.page < paperDetailState.pages) { paperDetailState.page++; loadPaperTab(); }
+    };
+    box.querySelectorAll("[data-chart-code]").forEach((btn) => {
+      btn.onclick = () => openPaperChart(btn.dataset.chartCode, btn.dataset.chartDate);
+    });
+  } catch (e) {
+    box.innerHTML = "<div class='form-msg' style='color:#b91c1c;'>记录加载失败：" + escapeHtml(e.message) + "</div>";
+  }
+}
+
 async function openPaperDetail(id) {
   paperState.selected = id;
+  paperDetailState.id = id;
+  paperDetailState.page = 1;
+  paperDetailState.filters = {};
   const box = document.getElementById("paper-detail");
   box.innerHTML = "<div class='meta-line'>加载详情…</div>";
   try {
     const r = await paperApi("/jobs/" + encodeURIComponent(id));
     const j = r.data || {};
     const eq = (j.equity || []).slice(-1)[0] || {};
+    const dateRange = (j.parameters && j.parameters.date_range) || {};
+    const latestRun = (j.runs || [])[0] || {};
+    const runMetrics = safeJson(latestRun.metrics_json, {});
     const metrics = await paperApi("/jobs/" + encodeURIComponent(id) + "/report").catch(() => null);
     let m = {};
     if (metrics && metrics.data && metrics.data.metrics && metrics.data.metrics[0]) m = metrics.data.metrics[0];
+    const link = location.origin + location.pathname + "?paper_job=" + encodeURIComponent(id);
+    const tabs = PAPER_TABS.map((t) =>
+      "<button data-paper-tab='" + t.key + "' class='" + (t.key === paperDetailState.tab ? "active" : "") + "'>" +
+      t.label + "</button>").join("");
     box.innerHTML =
       "<div class='row'><strong>" + escapeHtml(j.name) + " · " + escapeHtml(j.status) + "</strong>" +
-      "<span class='meta-line' style='margin-left:auto;'>区间 " + escapeHtml(j.last_trade_date || "-") + "</span></div>" +
+      "<span class='meta-line' style='margin-left:auto;'>Job ID: " + escapeHtml(j.id) + " ｜ 区间 " +
+      escapeHtml(dateRange.start || j.start_date || "-") + "~" +
+      escapeHtml(dateRange.end || j.end_date || j.last_trade_date || "-") +
+      " ｜ 最近运行 " + escapeHtml(latestRun.status || "-") +
+      (latestRun.trade_date ? "，结算至 " + escapeHtml(latestRun.trade_date) : "") +
+      (latestRun.error_summary ? "，错误：" + escapeHtml(latestRun.error_summary) : "") + "</span></div>" +
+      "<div class='row' style='margin:6px 0;'><button class='secondary' id='paper-copy-link'>复制动态详情链接</button>" +
+      "<span class='meta-line'>链接可直接定位该执行；数据来自运行时 SQLite，不是静态文件。</span></div>" +
       "<div class='cards'>" +
       paperCard("期末权益", fmtNum(eq.equity, 2)) +
       paperCard("总收益", fmtPct(m.total_return)) +
@@ -1605,28 +2035,50 @@ async function openPaperDetail(id) {
       paperCard("胜率(FIFO)", fmtPct(m.win_rate)) +
       paperCard("费用", fmtNum(m.fees, 2)) +
       paperCard("拒单", m.rejects || 0) +
+      paperCard("运行耗时", latestRun.duration_seconds === null || latestRun.duration_seconds === undefined ? "-" : Number(latestRun.duration_seconds).toFixed(2) + "s") +
+      paperCard("峰值RSS", latestRun.peak_rss_mb === null || latestRun.peak_rss_mb === undefined ? "-" : Number(latestRun.peak_rss_mb).toFixed(1) + "MB") +
+      paperCard("行情吞吐", latestRun.rows_per_second === null || latestRun.rows_per_second === undefined ? "-" : fmtNum(latestRun.rows_per_second, 0) + "行/s") +
       "</div>" +
-      "<div class='meta-line' style='margin:8px 0;'>订单（最近 200）</div>" +
-      paperTable(["代码", "方向", "状态", "意图日", "成交日", "数量", "成交价", "费用", "拒因"],
-        (j.orders || []).map((o) => [o.wind_code, o.side, o.status, o.intended_date, o.fill_date,
-          o.filled_shares, o.avg_fill_price, o.fees, o.reject_reason])) +
-      "<div class='meta-line' style='margin:12px 0 8px;'>成交（最近 200）</div>" +
-      paperTable(["代码", "成交日", "价", "数量", "佣金", "印花税", "滑点成本", "净额"],
-        (j.fills || []).map((f) => [f.wind_code, f.fill_date, f.fill_price, f.shares,
-          f.commission, f.stamp_tax, f.slippage_cost, f.net_amount])) +
-      "<div class='meta-line' style='margin:12px 0 8px;'>持仓</div>" +
-      paperTable(["代码", "数量", "可卖(T+1)", "均价", "成本", "首次买入", "更新日"],
-        (j.positions || []).map((p) => [p.wind_code, p.shares, p.available_shares,
-          p.avg_cost, p.cost_amount, p.first_entry_date, p.last_update_date])) +
-      "<div class='meta-line' style='margin:12px 0 8px;'>净值（尾部 20）</div>" +
-      paperTable(["日期", "现金", "市值", "权益", "回撤", "持仓数"],
-        (j.equity || []).slice(-20).map((e) => [e.trade_date, e.cash, e.market_value,
-          e.equity, e.drawdown, e.position_count])) +
+      "<details class='paper-config' style='margin:8px 0;'><summary>任务参数、股票池与运行审计</summary>" +
+      "<div class='paper-table-wrap' style='margin-top:8px;'><table><tbody>" +
+      "<tr><th>股票池模式</th><td>" + escapeHtml(j.universe_mode || "manual") + "</td></tr>" +
+      "<tr><th>股票池</th><td>" + escapeHtml((j.universe || []).join(", ") || "全部活跃代码（运行时解析）") + "</td></tr>" +
+      "<tr><th>组合参数</th><td>" + escapeHtml(JSON.stringify({
+        initial_cash: j.initial_cash, max_positions: j.max_positions,
+        target_weight: j.target_weight, lot_size: j.lot_size,
+        entry_valid_days: j.entry_valid_days, exit_max_wait_days: j.exit_max_wait_days,
+        benchmark_code: j.benchmark_code,
+      }, null, 2)) + "</td></tr>" +
+      "<tr><th>完整参数快照</th><td><pre class='paper-json'>" +
+      escapeHtml(JSON.stringify(j.parameters || {}, null, 2)) + "</pre></td></tr>" +
+      "<tr><th>最近运行</th><td><pre class='paper-json'>" +
+      escapeHtml(JSON.stringify((j.runs || []).slice(0, 3), null, 2)) + "</pre></td></tr>" +
+      "<tr><th>操作时间线</th><td><pre class='paper-json'>" +
+      escapeHtml(JSON.stringify((j.events || []).slice(0, 30).map((e) => ({
+        at: e.created_at, type: e.event_type, status: e.status,
+        message: e.message, run_id: e.run_id, metrics: safeJson(e.metrics_json, null),
+      })), null, 2)) + "</pre></td></tr>" +
+      "</tbody></table></div></details>" +
+      "<div class='paper-tabs'>" + tabs + "</div>" +
+      "<div id='paper-tab-body'></div>" +
       "<div class='row' style='margin-top:12px;'>" +
       "<button class='secondary' id='paper-soft'>软删除（归档隐藏）</button> " +
       "<button id='paper-hard' style='background:#b91c1c;color:#fff;'>物理删除（需输入任务名确认）</button> " +
-      "<button class='secondary' id='paper-report'>生成对比报表</button>" +
+      "<button class='secondary' id='paper-report'>生成静态归档报表</button>" +
       "</div>";
+    box.querySelectorAll("[data-paper-tab]").forEach((btn) => {
+      btn.onclick = () => {
+        paperDetailState.tab = btn.dataset.paperTab;
+        paperDetailState.page = 1;
+        paperDetailState.filters = {};
+        box.querySelectorAll("[data-paper-tab]").forEach((b) => b.classList.toggle("active", b === btn));
+        loadPaperTab();
+      };
+    });
+    document.getElementById("paper-copy-link").onclick = async () => {
+      try { await navigator.clipboard.writeText(link); paperMsg("已复制详情链接"); }
+      catch (e) { window.prompt("复制此链接：", link); }
+    };
     document.getElementById("paper-soft").onclick = () => paperSimple(id, "soft-delete").then(loadPaperJobs);
     document.getElementById("paper-hard").onclick = async () => {
       const confirmText = window.prompt("物理删除将清除该任务全部派生记录（保留运行审计）。请输入任务名「" + j.name + "」确认：");
@@ -1642,12 +2094,397 @@ async function openPaperDetail(id) {
       try {
         const r = await paperPost("/report", { job_ids: [id] });
         const p = (r.data && r.data.paths) || {};
-        paperMsg("报表已生成：" + (p.html || p.markdown || ""));
+        paperMsg("静态归档报表已生成：" + (p.html || p.markdown || ""));
       } catch (e) { paperMsg("报表失败：" + e.message, true); }
     };
+    await loadPaperTab();
   } catch (e) {
     box.innerHTML = "<div class='form-msg' style='color:#b91c1c;'>详情加载失败：" + escapeHtml(e.message) + "</div>";
   }
+}
+
+async function openPaperChart(code, date) {
+  const modal = document.getElementById("paper-chart-modal");
+  modal.hidden = false;
+  document.getElementById("paper-chart-code").value = code || "";
+  if (date) {
+    const d = new Date(date + "T00:00:00");
+    const start = new Date(d.getTime() - 365 * 86400000).toISOString().slice(0, 10);
+    document.getElementById("paper-chart-start").value = start;
+    document.getElementById("paper-chart-end").value = date;
+  }
+  await loadPaperChart();
+}
+
+async function loadPaperChart() {
+  const stateEl = document.getElementById("paper-chart-state");
+  stateEl.textContent = "加载真实日行情与缠论结构…";
+  const code = document.getElementById("paper-chart-code").value.trim();
+  const start = document.getElementById("paper-chart-start").value;
+  const end = document.getElementById("paper-chart-end").value;
+  if (!code) { stateEl.textContent = "请输入代码"; return; }
+  try {
+    const params = new URLSearchParams({ code, window_days: "365" });
+    if (start) params.set("date_from", start);
+    if (end) params.set("date_to", end);
+    const r = await paperApi("/jobs/" + encodeURIComponent(paperDetailState.id) + "/chart?" + params);
+    const d = r.data || {};
+    renderPaperChart(d);
+    stateEl.textContent = "行情行数 " + ((d.range && d.range.rows) || 0) +
+      " ｜ 成交 " + (d.fills || []).length + " ｜ 信号 " + (d.signals || []).length;
+  } catch (e) {
+    stateEl.textContent = "图表加载失败：" + e.message;
+  }
+}
+
+function renderPaperChartLegacy(d) {
+  const chart = d.chart || {};
+  const candles = chart.candles || [];
+  const svg = document.getElementById("paper-chart-svg");
+  const NS = "http://www.w3.org/2000/svg";
+  svg.innerHTML = "";
+  const w = 1000, h = 420, ml = 56, mr = 16, mt = 18, mb = 30;
+  const plotW = w - ml - mr, plotH = h - mt - mb;
+  if (!candles.length) {
+    svg.innerHTML = "<text x='500' y='210' text-anchor='middle' fill='#6b7280'>无行情数据（可能该代码在所选窗口无 Wind 前复权日K）</text>";
+    document.getElementById("paper-chart-fills").innerHTML = "";
+    return;
+  }
+  const dateIndex = new Map(candles.map((c, i) => [c.date, i]));
+  const allPrices = candles.flatMap((c) => [c.high, c.low]);
+  (d.fills || []).forEach((f) => allPrices.push(f.price));
+  const min = Math.min(...allPrices), max = Math.max(...allPrices);
+  const span = Math.max(max - min, 1e-9);
+  const x = (i) => ml + i * plotW / Math.max(candles.length - 1, 1);
+  const y = (p) => mt + (max - p) / span * plotH;
+  const idxOf = (date) => {
+    if (dateIndex.has(date)) return dateIndex.get(date);
+    let best = 0, diff = Infinity;
+    candles.forEach((c, i) => {
+      const dd = Math.abs(new Date(c.date) - new Date(date));
+      if (dd < diff) { diff = dd; best = i; }
+    });
+    return best;
+  };
+  const el = (tag, attrs) => {
+    const node = document.createElementNS(NS, tag);
+    Object.entries(attrs).forEach(([k, v]) => node.setAttribute(k, v));
+    return node;
+  };
+  for (let i = 0; i <= 4; i++) {
+    const price = max - span * i / 4;
+    svg.appendChild(el("line", { x1: ml, x2: w - mr, y1: y(price), y2: y(price), stroke: "#e5e7eb" }));
+    const t = el("text", { x: 6, y: y(price) + 4, "font-size": 10, fill: "#6b7280" });
+    t.textContent = fmtNum(price, 2); svg.appendChild(t);
+  }
+  (chart.pivots || []).forEach((pv) => {
+    const i1 = idxOf(pv.date_start), i2 = idxOf(pv.date_end);
+    const rect = el("rect", {
+      x: x(Math.min(i1, i2)), y: y(pv.upper_edge),
+      width: Math.max(x(Math.max(i1, i2)) - x(Math.min(i1, i2)), 2),
+      height: Math.max(y(pv.lower_edge) - y(pv.upper_edge), 1),
+      fill: "rgba(245,158,11,.14)", stroke: "#f59e0b", "stroke-width": 1
+    });
+    const title = el("title", {});
+    title.textContent = "中枢 " + pv.date_start + "~" + pv.date_end + " 上沿 " + pv.upper_edge + " 下沿 " + pv.lower_edge;
+    rect.appendChild(title); svg.appendChild(rect);
+  });
+  const cw = Math.max(2, plotW / candles.length * 0.62);
+  candles.forEach((c, i) => {
+    const cx = x(i);
+    const up = c.close >= c.open;
+    const color = up ? "#dc2626" : "#16a34a";
+    svg.appendChild(el("line", { x1: cx, x2: cx, y1: y(c.high), y2: y(c.low), stroke: color, "stroke-width": 1 }));
+    const bodyY = y(Math.max(c.open, c.close));
+    const bodyH = Math.max(Math.abs(y(c.open) - y(c.close)), 1);
+    svg.appendChild(el("rect", { x: cx - cw / 2, y: bodyY, width: cw, height: bodyH, fill: color }));
+  });
+  (d.fills || []).forEach((f) => {
+    const i = idxOf(f.date), cx = x(i), cy = y(f.price);
+    const tri = el("path", {
+      d: f.side === "buy"
+        ? `M${cx},${cy + 8} L${cx - 6},${cy - 4} L${cx + 6},${cy - 4} Z`
+        : `M${cx},${cy - 8} L${cx - 6},${cy + 4} L${cx + 6},${cy + 4} Z`,
+      class: f.side === "buy" ? "chart-fill-buy" : "chart-fill-sell"
+    });
+    const title = el("title", {});
+    title.textContent = (f.side === "buy" ? "买入" : "卖出") + " " + f.date + " @ " + f.price + " x" + f.shares;
+    tri.appendChild(title); svg.appendChild(tri);
+  });
+  (d.signals || []).forEach((s) => {
+    if (!s.price) return;
+    const i = idxOf(s.date), cx = x(i), cy = y(s.price);
+    const circle = el("circle", { cx, cy, r: 3, fill: s.direction === "buy" ? "#dc2626" : "#16a34a", opacity: .75 });
+    const title = el("title", {});
+    title.textContent = (s.direction || "") + " " + (s.kind || "") + " " + s.date + " @ " + s.price;
+    circle.appendChild(title); svg.appendChild(circle);
+  });
+  const fillRows = (d.fills || []).map((f) => "<tr><td>" + escapeHtml(f.date) + "</td><td>" +
+    escapeHtml(f.side === "buy" ? "买入" : "卖出") + "</td><td>" + fmtNum(f.price, 2) +
+    "</td><td>" + escapeHtml(f.shares) + "</td><td>" + fmtNum(f.commission, 2) + "</td></tr>").join("");
+  document.getElementById("paper-chart-fills").innerHTML =
+    "<table><thead><tr><th>日期</th><th>方向</th><th>价格</th><th>数量</th><th>佣金</th></tr></thead><tbody>" +
+    (fillRows || "<tr><td colspan='5'>窗口内无成交</td></tr>") + "</tbody></table>";
+}
+
+function paperSignalLabel(s) {
+  const kind = String(s.kind || "").toLowerCase();
+  const direction = String(s.direction || "").toLowerCase();
+  const isBuy = direction === "buy" || kind.includes("buy") || kind.includes("买");
+  const num = (kind.match(/[123]/) || [])[0];
+  if (kind.includes("sell") || kind.includes("卖") || direction === "sell") {
+    return (num ? num : "") + "卖";
+  }
+  return (num ? num : "") + "买";
+}
+
+function paperChartMetric(label, value) {
+  return "<span class='metric-pill'><b>" + escapeHtml(label) + "</b> " + escapeHtml(value) + "</span>";
+}
+
+function renderPaperChart(d) {
+  const chart = d.chart || {};
+  const candles = chart.candles || [];
+  const svg = document.getElementById("paper-chart-svg");
+  const metricsEl = document.getElementById("paper-chart-metrics");
+  const NS = "http://www.w3.org/2000/svg";
+  svg.innerHTML = "";
+  const w = 1000, h = 600, ml = 58, mr = 16, mt = 24, mb = 58;
+  const plotW = w - ml - mr;
+  const priceH = 330;
+  const volTop = mt + priceH + 10;
+  const volH = 34;
+  const macdTop = volTop + volH + 12;
+  const macdH = 72;
+  const xAxisY = macdTop + macdH + 20;
+  const el = (tag, attrs) => {
+    const node = document.createElementNS(NS, tag);
+    Object.entries(attrs || {}).forEach(([k, v]) => node.setAttribute(k, v));
+    return node;
+  };
+  const setTitle = (node, text) => {
+    const t = el("title", {});
+    t.textContent = text;
+    node.appendChild(t);
+    return node;
+  };
+
+  const noteCount = (chart.divergence_notes || []).length;
+  const macdRows = chart.macd || [];
+  const latestMacd = macdRows[macdRows.length - 1] || {};
+  metricsEl.innerHTML = [
+    paperChartMetric("趋势", chart.trend_state || "-"),
+    paperChartMetric("MACD", latestMacd.dif === undefined ? "-" :
+      "DIF " + fmtNum(latestMacd.dif, 3) + " / DEA " + fmtNum(latestMacd.dea, 3) +
+      " / 柱 " + fmtNum(latestMacd.hist, 3)),
+    paperChartMetric("K线", candles.length),
+    paperChartMetric("中枢", (chart.pivots || []).length),
+    paperChartMetric("笔", (chart.strokes || []).length),
+    paperChartMetric("分型", (chart.fractals || []).length),
+    paperChartMetric("引擎信号", (chart.signals || []).length),
+    paperChartMetric("成交标记", (d.fills || []).length),
+    paperChartMetric("背驰备注", noteCount),
+  ].join("") + (chart.divergence_notes || []).slice(0, 3)
+    .map((n) => paperChartMetric("背驰", n)).join("");
+
+  if (!candles.length) {
+    svg.appendChild(el("text", { x: 500, y: 260, "text-anchor": "middle", fill: "#6b7280", "font-size": 14 }))
+      .textContent = "无行情数据（可能该代码在所选窗口无 Wind 前复权日K，或行情库未覆盖该日期）";
+    document.getElementById("paper-chart-fills").innerHTML = "";
+    return;
+  }
+
+  const dateIndex = new Map(candles.map((c, i) => [c.date, i]));
+  const allPrices = candles.flatMap((c) => [c.high, c.low]);
+  const allVol = candles.map((c) => c.volume || 0);
+  (d.fills || []).forEach((f) => allPrices.push(Number(f.price) || 0));
+  (d.signals || []).forEach((s) => { if (s.price) allPrices.push(Number(s.price)); });
+  (chart.strokes || []).forEach((s) => allPrices.push(Number(s.start_price) || 0, Number(s.end_price) || 0));
+  (chart.fractals || []).forEach((f) => allPrices.push(Number(f.price) || 0, Number(f.high) || 0, Number(f.low) || 0));
+  let min = Math.min(...allPrices.filter((v) => v > 0));
+  let max = Math.max(...allPrices.filter((v) => v > 0));
+  if (!Number.isFinite(min) || !Number.isFinite(max)) { min = 0; max = 1; }
+  const pad = (max - min) * 0.08 || Math.max(max * 0.01, 1e-6);
+  min -= pad; max += pad;
+  const maxVol = Math.max(...allVol, 1);
+  const slot = plotW / candles.length;
+  const x = (i) => ml + (i + 0.5) * slot;
+  const y = (p) => mt + (max - p) / (max - min) * priceH;
+  const yVol = (v) => volTop + volH - (v / maxVol) * volH;
+  const idxOf = (date) => {
+    if (dateIndex.has(date)) return dateIndex.get(date);
+    let best = 0, diff = Infinity;
+    candles.forEach((c, i) => {
+      const dd = Math.abs(new Date(c.date) - new Date(date));
+      if (dd < diff) { diff = dd; best = i; }
+    });
+    return best;
+  };
+
+  for (let i = 0; i <= 4; i++) {
+    const price = max - (max - min) * i / 4;
+    svg.appendChild(el("line", { x1: ml, x2: w - mr, y1: y(price), y2: y(price), stroke: "#e5e7eb" }));
+    const t = el("text", { x: ml - 8, y: y(price) + 4, "text-anchor": "end", "font-size": 10, fill: "#6b7280" });
+    t.textContent = fmtNum(price, 2);
+    svg.appendChild(t);
+  }
+
+  (chart.pivots || []).forEach((pv) => {
+    const i1 = idxOf(pv.date_start), i2 = idxOf(pv.date_end);
+    const rect = el("rect", {
+      x: x(Math.min(i1, i2)) - slot / 2, y: y(pv.upper_edge),
+      width: Math.max(x(Math.max(i1, i2)) - x(Math.min(i1, i2)) + slot, 3),
+      height: Math.max(y(pv.lower_edge) - y(pv.upper_edge), 2),
+      fill: "rgba(245,158,11,.16)", stroke: "#f59e0b", "stroke-width": 1.2, rx: 3,
+    });
+    setTitle(rect, "中枢 " + (pv.date_start || "") + "~" + (pv.date_end || "") +
+      " 上沿 " + fmtNum(pv.upper_edge, 2) + " 下沿 " + fmtNum(pv.lower_edge, 2));
+    svg.appendChild(rect);
+  });
+
+  candles.forEach((c, i) => {
+    const up = c.close >= c.open;
+    const vol = el("rect", {
+      x: x(i) - slot * 0.32, y: yVol(c.volume || 0), width: Math.max(slot * 0.64, 1),
+      height: volTop + volH - yVol(c.volume || 0),
+      fill: up ? "rgba(220,38,38,.35)" : "rgba(22,163,74,.35)",
+    });
+    svg.appendChild(vol);
+  });
+
+  const macd = chart.macd || [];
+  if (macd.length) {
+    let mMin = 0, mMax = 0;
+    macd.forEach((m) => {
+      mMin = Math.min(mMin, m.dif, m.dea, m.hist);
+      mMax = Math.max(mMax, m.dif, m.dea, m.hist);
+    });
+    const mPad = (mMax - mMin) * 0.12 || 1e-6;
+    mMin -= mPad; mMax += mPad;
+    const yMacd = (v) => macdTop + (mMax - v) / (mMax - mMin) * macdH;
+    const zeroY = yMacd(0);
+    svg.appendChild(el("line", {
+      x1: ml, x2: w - mr, y1: zeroY, y2: zeroY,
+      stroke: "#9ca3af", "stroke-width": 1, "stroke-dasharray": "3 3",
+    }));
+    const macdLabel = el("text", { x: ml, y: macdTop - 4, "font-size": 10, fill: "#6b7280" });
+    macdLabel.textContent = "MACD(12,26,9)";
+    svg.appendChild(macdLabel);
+    macd.forEach((m, i) => {
+      const histY = yMacd(Math.max(m.hist, 0));
+      const histBottom = yMacd(Math.min(m.hist, 0));
+      const bar = el("rect", {
+        x: x(i) - slot * 0.28, y: histY, width: Math.max(slot * 0.56, 1),
+        height: Math.max(histBottom - histY, 1),
+        fill: m.hist >= 0 ? "rgba(220,38,38,.55)" : "rgba(22,163,74,.55)",
+      });
+      setTitle(bar, "MACD柱 " + m.date + " " + fmtNum(m.hist, 4));
+      svg.appendChild(bar);
+    });
+    const pathFor = (key) => macd.map((m, i) =>
+      (i === 0 ? "M" : "L") + x(i).toFixed(1) + "," + yMacd(m[key]).toFixed(1)).join(" ");
+    [["dif", "#2563eb", "DIF"], ["dea", "#f59e0b", "DEA"]].forEach(([key, color, label]) => {
+      const path = el("path", { d: pathFor(key), fill: "none", stroke: color, "stroke-width": 1.4 });
+      setTitle(path, label);
+      svg.appendChild(path);
+    });
+  }
+
+  (chart.strokes || []).forEach((st) => {
+    const i1 = idxOf(st.date_start), i2 = idxOf(st.date_end);
+    const line = el("line", {
+      x1: x(i1), y1: y(st.start_price), x2: x(i2), y2: y(st.end_price),
+      class: "chart-stroke",
+    });
+    setTitle(line, "笔 " + (st.direction || "") + " " + (st.date_start || "") + "~" +
+      (st.date_end || "") + " " + fmtNum(st.start_price, 2) + "→" + fmtNum(st.end_price, 2));
+    svg.appendChild(line);
+  });
+
+  const cw = Math.max(1, slot * 0.62);
+  candles.forEach((c, i) => {
+    const cx = x(i), up = c.close >= c.open;
+    const color = up ? "#dc2626" : "#16a34a";
+    const wick = el("line", { x1: cx, x2: cx, y1: y(c.high), y2: y(c.low), stroke: color, "stroke-width": 1 });
+    setTitle(wick, c.date + " 开 " + fmtNum(c.open, 2) + " 高 " + fmtNum(c.high, 2) +
+      " 低 " + fmtNum(c.low, 2) + " 收 " + fmtNum(c.close, 2));
+    svg.appendChild(wick);
+    const bodyY = y(Math.max(c.open, c.close));
+    const bodyH = Math.max(Math.abs(y(c.open) - y(c.close)), 1);
+    const body = el("rect", { x: cx - cw / 2, y: bodyY, width: cw, height: bodyH, fill: color });
+    setTitle(body, c.date + " 开 " + fmtNum(c.open, 2) + " 高 " + fmtNum(c.high, 2) +
+      " 低 " + fmtNum(c.low, 2) + " 收 " + fmtNum(c.close, 2));
+    svg.appendChild(body);
+  });
+
+  (chart.fractals || []).forEach((f) => {
+    const i = idxOf(f.date), cx = x(i);
+    const cy = y(f.price || f.high || f.low);
+    const diamond = el("polygon", {
+      points: `${cx},${cy - 4} ${cx + 4},${cy} ${cx},${cy + 4} ${cx - 4},${cy}`,
+      class: "chart-fractal",
+    });
+    setTitle(diamond, "分型 " + (f.direction || "") + " " + f.date + " @ " + fmtNum(f.price, 2));
+    svg.appendChild(diamond);
+  });
+
+  (d.signals || []).forEach((s) => {
+    if (!s.price && !s.date) return;
+    const i = idxOf(s.date), cx = x(i);
+    const target = candles[i] || {};
+    const isBuy = s.direction !== "sell" && !String(s.kind || "").toLowerCase().includes("sell");
+    const base = isBuy ? (target.low || s.price) : (target.high || s.price);
+    const cy = y(base) + (isBuy ? 15 : -15);
+    const size = 6;
+    const arrow = el("polygon", {
+      points: isBuy
+        ? `${cx},${cy - size} ${cx - size},${cy + size} ${cx + size},${cy + size}`
+        : `${cx},${cy + size} ${cx - size},${cy - size} ${cx + size},${cy - size}`,
+      class: isBuy ? "chart-signal-buy" : "chart-signal-sell",
+    });
+    setTitle(arrow, "缠论信号 " + paperSignalLabel(s) + " " + s.date + " @ " + fmtNum(s.price, 2) +
+      (s.note ? "：" + s.note : ""));
+    svg.appendChild(arrow);
+    const label = el("text", {
+      x: cx, y: isBuy ? cy + 22 : cy - 10, "text-anchor": "middle",
+      "font-size": 10, class: "chart-signal-label",
+      fill: isBuy ? "#b91c1c" : "#15803d",
+    });
+    label.textContent = paperSignalLabel(s);
+    svg.appendChild(label);
+  });
+
+  (d.fills || []).forEach((f) => {
+    const i = idxOf(f.date), cx = x(i), cy = y(f.price);
+    const tri = el("path", {
+      d: f.side === "buy"
+        ? `M${cx},${cy + 10} L${cx - 7},${cy - 5} L${cx + 7},${cy - 5} Z`
+        : `M${cx},${cy - 10} L${cx - 7},${cy + 5} L${cx + 7},${cy + 5} Z`,
+      class: f.side === "buy" ? "chart-fill-buy" : "chart-fill-sell",
+      "stroke-width": 1.2,
+    });
+    setTitle(tri, (f.side === "buy" ? "成交买入" : "成交卖出") + " " + f.date +
+      " @ " + fmtNum(f.price, 2) + " x" + f.shares + " 佣金 " + fmtNum(f.commission, 2));
+    svg.appendChild(tri);
+  });
+
+  const step = Math.max(1, Math.floor(candles.length / 8));
+  candles.forEach((c, i) => {
+    if (i % step !== 0) return;
+    const t = el("text", { x: x(i), y: xAxisY, "text-anchor": "middle", "font-size": 10, fill: "#6b7280" });
+    t.textContent = String(c.date || "").slice(0, 10);
+    svg.appendChild(t);
+  });
+  const volLabel = el("text", { x: ml, y: volTop - 4, "font-size": 10, fill: "#9ca3af" });
+  volLabel.textContent = "成交量";
+  svg.appendChild(volLabel);
+
+  const fillRows = (d.fills || []).map((f) => "<tr><td>" + escapeHtml(f.date) + "</td><td>" +
+    escapeHtml(f.side === "buy" ? "买入" : "卖出") + "</td><td>" + fmtNum(f.price, 2) +
+    "</td><td>" + escapeHtml(f.shares) + "</td><td>" + fmtNum(f.commission, 2) + "</td></tr>").join("");
+  document.getElementById("paper-chart-fills").innerHTML =
+    "<table><thead><tr><th>日期</th><th>方向</th><th>价格</th><th>数量</th><th>佣金</th></tr></thead><tbody>" +
+    (fillRows || "<tr><td colspan='5'>窗口内无成交</td></tr>") + "</tbody></table>";
 }
 
 function paperCard(label, value) {
@@ -1666,6 +2503,25 @@ async function paperReportAll() {
 document.getElementById("paper-create").addEventListener("click", createPaperJob);
 document.getElementById("paper-refresh").addEventListener("click", loadPaperJobs);
 document.getElementById("paper-report-all").addEventListener("click", paperReportAll);
+document.getElementById("paper-chart-reload").addEventListener("click", loadPaperChart);
+document.getElementById("paper-chart-close").addEventListener("click", () => {
+  document.getElementById("paper-chart-modal").hidden = true;
+});
+document.getElementById("paper-chart-modal").addEventListener("click", (ev) => {
+  if (ev.target.id === "paper-chart-modal") ev.currentTarget.hidden = true;
+});
+document.getElementById("paper-universe-mode").addEventListener("change", (ev) => {
+  const all = ev.target.value === "all_active";
+  const textarea = document.getElementById("paper-codes");
+  textarea.disabled = all;
+  textarea.placeholder = all ? "已选择全部活跃 Wind 前复权代码；无需填写" : "600000.SH,000001.SZ；每行一个也可以";
+  if (all) textarea.value = "";
+});
+
+(function openPaperJobFromUrl() {
+  const jobId = new URLSearchParams(location.search).get("paper_job");
+  if (jobId) setTimeout(() => openPaperDetail(jobId), 400);
+})();
 
 checkSession();
 </script>

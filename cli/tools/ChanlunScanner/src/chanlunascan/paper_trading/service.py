@@ -16,9 +16,12 @@
 from __future__ import annotations
 
 import json
+import resource
 import sqlite3
+import time
 import uuid
-from datetime import datetime, timezone
+from datetime import date as dt_date
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -27,10 +30,15 @@ import pandas as pd
 from ..strategy_lab.adapter import BacktestRequest, run_backtest
 from . import db as db_mod
 from .daily import DailyPaperEngine
-from .market import DataFrameDayStream
-from .reports import build_reports, metrics_json
+from .market import (
+    DAILY_PERIOD,
+    WIND_ADJUSTMENT,
+    DataFrameDayStream,
+    resolve_market_db,
+)
+from .reports import build_reports, job_metrics, metrics_json
 from .signals import IncrementalMaCrossSignals
-from .synthetic import ma_cross_events
+from .synthetic import ma_cross_events, normalize_code
 
 _NS = uuid.UUID("1b5c7a9e-3f2d-4a6b-8c1e-9d0f2a4b6c8d")
 STRATEGY_ID = "strat_strict_lab"
@@ -67,6 +75,34 @@ _HARD_DELETE_TABLES = [
     "cash_ledger", "fills", "orders", "equity_snapshots", "positions",
     "signal_events", "job_parameters", "job_universe",
 ]
+
+# 网页端动态查询白名单：表名、日期列、代码列、可精确过滤列。
+RECORD_TABLES: dict[str, dict[str, Optional[str]]] = {
+    "orders": {
+        "date_col": "intended_date", "code_col": "wind_code",
+        "exact_cols": "side,status",
+    },
+    "fills": {
+        "date_col": "fill_date", "code_col": "wind_code",
+        "exact_cols": "",
+    },
+    "cash_ledger": {
+        "date_col": "trade_date", "code_col": None,
+        "exact_cols": "change_type",
+    },
+    "signal_events": {
+        "date_col": "signal_date", "code_col": "wind_code",
+        "exact_cols": "direction,kind,confirmed,executable",
+    },
+    "equity_snapshots": {
+        "date_col": "trade_date", "code_col": None,
+        "exact_cols": "",
+    },
+    "positions": {
+        "date_col": "last_update_date", "code_col": "wind_code",
+        "exact_cols": "",
+    },
+}
 
 
 def _now() -> str:
@@ -117,6 +153,111 @@ class PaperService:
             jobs.append(d)
         return jobs
 
+    def strategy_leaderboard(self, limit: int = 20) -> list[dict[str, Any]]:
+        """按不可变策略版本聚合模拟盘表现，供后台做策略横向比较。
+
+        只统计已完成且样本不少于 20 个交易日的任务；排序默认用 Sharpe，
+        同时保留收益、回撤、胜率、成交数和最佳单任务。结果是历史研究统计，
+        不构成收益承诺或自动下单建议。
+        """
+        rows = self.con.execute(
+            """
+            SELECT j.id AS job_id, j.name AS job_name, j.status,
+                   j.strategy_version_id, j.initial_cash, j.created_at,
+                   sv.version AS strategy_version, sv.params_json AS params_json,
+                   s.name AS strategy_name, s.title AS strategy_title
+            FROM paper_jobs j
+            LEFT JOIN strategy_versions sv ON sv.id = j.strategy_version_id
+            LEFT JOIN strategies s ON s.id = sv.strategy_id
+            WHERE j.deleted_at IS NULL
+            ORDER BY j.created_at DESC
+            """
+        ).fetchall()
+        groups: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            job = dict(row)
+            metrics = job_metrics(self.con, job["job_id"])
+            eligible = (
+                job["status"] == "completed"
+                and int(metrics.get("trading_days") or 0) >= 20
+                and int(metrics.get("fills") or 0) > 0
+            )
+            key = job["strategy_version_id"] or "unversioned"
+            group = groups.setdefault(key, {
+                "strategy_version_id": key,
+                "strategy_name": job.get("strategy_name") or "unknown",
+                "strategy_title": job.get("strategy_title") or job.get("strategy_name") or "未命名策略",
+                "strategy_version": job.get("strategy_version"),
+                "params": json.loads(job.get("params_json") or "{}"),
+                "job_count": 0,
+                "completed_count": 0,
+                "eligible_count": 0,
+                "total_fills": 0,
+                "returns": [],
+                "drawdowns": [],
+                "sharpes": [],
+                "win_rates": [],
+                "best_job": None,
+                "jobs": [],
+            })
+            group["job_count"] += 1
+            if job["status"] == "completed":
+                group["completed_count"] += 1
+            if eligible:
+                group["eligible_count"] += 1
+                group["total_fills"] += int(metrics.get("fills") or 0)
+                group["returns"].append(float(metrics.get("total_return") or 0))
+                group["drawdowns"].append(float(metrics.get("max_drawdown") or 0))
+                if metrics.get("sharpe") is not None:
+                    group["sharpes"].append(float(metrics["sharpe"]))
+                if metrics.get("win_rate") is not None:
+                    group["win_rates"].append(float(metrics["win_rate"]))
+                score = float(metrics.get("sharpe") or 0.0)
+                candidate = {
+                    "job_id": job["job_id"], "name": job["job_name"],
+                    "score": round(score, 4), **metrics,
+                }
+                if group["best_job"] is None or score > group["best_job"]["score"]:
+                    group["best_job"] = candidate
+            group["jobs"].append({
+                "job_id": job["job_id"], "name": job["job_name"],
+                "status": job["status"], "eligible": eligible, **metrics,
+            })
+
+        def avg(values: list[float]) -> Optional[float]:
+            return round(sum(values) / len(values), 6) if values else None
+
+        result = []
+        for group in groups.values():
+            if not group["eligible_count"]:
+                continue
+            result.append({
+                "strategy_version_id": group["strategy_version_id"],
+                "strategy_name": group["strategy_name"],
+                "strategy_title": group["strategy_title"],
+                "strategy_version": group["strategy_version"],
+                "params": group["params"],
+                "job_count": group["job_count"],
+                "completed_count": group["completed_count"],
+                "eligible_count": group["eligible_count"],
+                "total_fills": group["total_fills"],
+                "avg_total_return": avg(group["returns"]),
+                "avg_max_drawdown": avg(group["drawdowns"]),
+                "avg_sharpe": avg(group["sharpes"]),
+                "avg_win_rate": avg(group["win_rates"]),
+                "best_job": group["best_job"],
+                "jobs": sorted(
+                    group["jobs"],
+                    key=lambda x: (x.get("sharpe") or 0, x.get("total_return") or 0),
+                    reverse=True,
+                )[:10],
+            })
+        result.sort(
+            key=lambda x: (x["avg_sharpe"] or 0, x["avg_total_return"] or 0),
+            reverse=True,
+        )
+        return result[:max(1, min(50, int(limit)))]
+
     def _job_counts(self, job_id: str) -> dict[str, int]:
         out = {}
         for table, col in [("orders", "id"), ("fills", "id"), ("positions", "id"),
@@ -124,6 +265,9 @@ class PaperService:
                            ("job_runs", "id"), ("signal_events", "id")]:
             out[table] = self.con.execute(
                 f"SELECT COUNT(*) FROM {table} WHERE job_id=?", (job_id,)).fetchone()[0]
+        out["rejected"] = self.con.execute(
+            "SELECT COUNT(*) FROM orders WHERE job_id=? AND status='rejected'",
+            (job_id,)).fetchone()[0]
         return out
 
     def _daily_watermark(self, job_id: str) -> Optional[str]:
@@ -146,6 +290,7 @@ class PaperService:
                 "SELECT param_key,param_value FROM job_parameters WHERE job_id=?",
                 (job_id,))
         }
+        job["events"] = self.list_job_events(job_id, limit=50)
         return job
 
     def job_detail(self, job_id: str, limit: int = 500) -> dict[str, Any]:
@@ -171,6 +316,180 @@ class PaperService:
             rows = self.con.execute(sql, params).fetchall()
             job[section] = [dict(r) for r in rows]
         return job
+
+    def query_records(
+        self,
+        job_id: str,
+        table: str,
+        *,
+        page: int = 1,
+        page_size: int = 50,
+        filters: Optional[dict[str, str]] = None,
+    ) -> dict[str, Any]:
+        """按任务分页查询账本表；表名/列名均走白名单，不接受原始 SQL。"""
+        self._job_or_raise(job_id)
+        if table not in RECORD_TABLES:
+            raise ValueError(f"不支持的记录表：{table}")
+        spec = RECORD_TABLES[table]
+        page = max(1, int(page or 1))
+        page_size = min(500, max(1, int(page_size or 50)))
+        filters = filters or {}
+
+        columns = [r[1] for r in self.con.execute(f"PRAGMA table_info({table})")]
+        where = ["job_id = ?"]
+        params: list[Any] = [job_id]
+
+        date_col = spec.get("date_col")
+        code_col = spec.get("code_col")
+        if date_col and date_col in columns:
+            date_from = filters.get("date_from")
+            date_to = filters.get("date_to")
+            if date_from:
+                where.append(f"{date_col} >= ?")
+                params.append(str(date_from))
+            if date_to:
+                where.append(f"{date_col} <= ?")
+                params.append(str(date_to))
+        if code_col and code_col in columns and filters.get("code"):
+            where.append(f"{code_col} = ?")
+            params.append(str(filters["code"]).strip())
+
+        exact_cols = (spec.get("exact_cols") or "").split(",")
+        for col in exact_cols:
+            col = col.strip()
+            if col and col in columns and filters.get(col):
+                where.append(f"{col} = ?")
+                params.append(str(filters[col]).strip())
+
+        q = filters.get("q")
+        if q:
+            text_cols = [
+                c for c in columns
+                if c in {"wind_code", "side", "status", "reject_reason", "note",
+                         "change_type", "kind", "reason", "liquidity_status"}
+            ]
+            if text_cols:
+                where.append("(" + " OR ".join(f"{c} LIKE ?" for c in text_cols) + ")")
+                params.extend([f"%{q.strip()}%"] * len(text_cols))
+
+        where_sql = " AND ".join(where)
+        total = int(self.con.execute(
+            f"SELECT COUNT(*) FROM {table} WHERE {where_sql}", params).fetchone()[0])
+        order_col = date_col if date_col and date_col in columns else "id"
+        rows = self.con.execute(
+            f"SELECT * FROM {table} WHERE {where_sql} "
+            f"ORDER BY {order_col} DESC, id DESC LIMIT ? OFFSET ?",
+            [*params, page_size, (page - 1) * page_size],
+        ).fetchall()
+        return {
+            "items": [dict(r) for r in rows],
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "pages": (total + page_size - 1) // page_size,
+            "columns": columns,
+        }
+
+    def job_chart(
+        self,
+        job_id: str,
+        code: str,
+        *,
+        date_from: Optional[str] = None,
+        date_to: Optional[str] = None,
+        around_date: Optional[str] = None,
+        window_days: int = 365,
+        market_db: Optional[str | Path] = None,
+    ) -> dict[str, Any]:
+        """读取真实只读日行情并生成缠论图表，同时叠加该任务的成交/信号。"""
+        job = self._job_or_raise(job_id)
+        code = normalize_code(code)
+        end = str(date_to or around_date or job["end_date"] or "")
+        if not date_from:
+            if around_date:
+                start = str(dt_date.fromisoformat(end) - timedelta(days=int(window_days)))
+            else:
+                start = str(job["start_date"] or "")
+        else:
+            start = str(date_from)
+
+        db_path = resolve_market_db(market_db)
+        con = sqlite3.connect(f"file:{db_path.resolve()}?mode=ro", uri=True, timeout=30)
+        con.row_factory = sqlite3.Row
+        try:
+            market_where = ["period=?", "adjustment_type=?", "wind_code=?"]
+            market_params: list[Any] = [DAILY_PERIOD, WIND_ADJUSTMENT, code]
+            if start:
+                market_where.append("trade_date >= ?")
+                market_params.append(start)
+            if end:
+                market_where.append("trade_date <= ?")
+                market_params.append(end)
+            rows = con.execute(
+                """
+                SELECT trade_date AS date, open, high, low, close, volume, amount,
+                       turnover_rate AS turnover, avg_price, source
+                FROM kline_agg
+                WHERE {where}
+                ORDER BY trade_date
+                """.format(where=" AND ".join(market_where)),
+                market_params,
+            ).fetchall()
+        finally:
+            con.close()
+
+        from chanlunascan.chanlun.bars import from_records
+        from chanlunascan.chanlun.engine import analyze
+        from chanlunascan.web.chart_data import build_chart_payload
+
+        bars = from_records([dict(r) for r in rows])
+        result = analyze(bars)
+        result.code = code
+        result.period = DAILY_PERIOD
+        chart = build_chart_payload(result, period=DAILY_PERIOD)
+
+        fill_where = ["f.job_id=?", "f.wind_code=?"]
+        fill_params: list[Any] = [job_id, code]
+        if start:
+            fill_where.append("f.fill_date >= ?")
+            fill_params.append(start)
+        if end:
+            fill_where.append("f.fill_date <= ?")
+            fill_params.append(end)
+        fill_rows = self.con.execute(
+            """
+            SELECT f.fill_date AS date, f.fill_price AS price, f.shares,
+                   o.side, f.commission, f.stamp_tax, f.net_amount, f.order_id
+            FROM fills f JOIN orders o ON o.id=f.order_id
+            WHERE {where}
+            ORDER BY f.fill_date, f.id
+            """.format(where=" AND ".join(fill_where)),
+            fill_params,
+        ).fetchall()
+        signal_where = ["job_id=?", "wind_code=?"]
+        signal_params: list[Any] = [job_id, code]
+        if start:
+            signal_where.append("signal_date >= ?")
+            signal_params.append(start)
+        if end:
+            signal_where.append("signal_date <= ?")
+            signal_params.append(end)
+        signal_rows = self.con.execute(
+            """
+            SELECT signal_date AS date, signal_price AS price, direction, kind,
+                   confirmed, executable, reason
+            FROM signal_events
+            WHERE {where}
+            ORDER BY signal_date, id
+            """.format(where=" AND ".join(signal_where)),
+            signal_params,
+        ).fetchall()
+        return {
+            "chart": chart,
+            "fills": [dict(r) for r in fill_rows],
+            "signals": [dict(r) for r in signal_rows],
+            "range": {"start": start, "end": end, "rows": len(rows)},
+        }
 
     # ------------------------------------------------------------------ #
     # 创建任务
@@ -199,8 +518,8 @@ class PaperService:
     ) -> dict[str, Any]:
         if not name or not str(name).strip():
             raise ValueError("任务名称不能为空")
-        if not universe:
-            raise ValueError("股票池不能为空")
+        if not universe and universe_mode != "all_active":
+            raise ValueError("股票池不能为空；若要全市场请选择“全部活跃代码”")
         costs = {**DEFAULT_COSTS, **(costs or {})}
         liquidity = {**DEFAULT_LIQUIDITY, **(liquidity or {})}
         risk = {**DEFAULT_RISK, **(risk or {})}
@@ -263,6 +582,11 @@ class PaperService:
                     (pid, job_id, key, json.dumps(value, ensure_ascii=False),
                      start_date or "1970-01-01", ts),
                 )
+        self._record_job_event(
+            job_id, "created", status="draft",
+            message=f"任务创建：{name.strip()}",
+            metrics={"universe_count": len(universe), "universe_mode": universe_mode},
+        )
         return self.get_job(job_id)
 
     # ------------------------------------------------------------------ #
@@ -277,6 +601,7 @@ class PaperService:
             self.con.execute(
                 "UPDATE paper_jobs SET status='paused',updated_at=? WHERE id=?",
                 (_now(), job_id))
+        self._record_job_event(job_id, "paused", status="paused")
         return self.get_job(job_id)
 
     def stop_job(self, job_id: str) -> dict[str, Any]:
@@ -288,6 +613,7 @@ class PaperService:
             self.con.execute(
                 "UPDATE paper_jobs SET status='stopped',stopped_at=?,updated_at=? "
                 "WHERE id=?", (ts, ts, job_id))
+        self._record_job_event(job_id, "stopped", status="stopped")
         return self.get_job(job_id)
 
     def start_job(self, job_id: str, *, df: Optional[pd.DataFrame] = None,
@@ -612,6 +938,11 @@ class PaperService:
             "started_at=COALESCE(started_at,?),updated_at=? WHERE id=?",
             (ts, ts, job_id))
         self.con.commit()
+        perf_start = time.perf_counter()
+        self._record_job_event(
+            job_id, "run_started", run_id=run_id, status="running",
+            message=f"{trigger} 开始执行", metrics={"trigger": trigger, "resume": resume},
+        )
 
         try:
             streaming = stream_source is not None
@@ -769,6 +1100,18 @@ class PaperService:
                         crash_after_days=crash_after_days, day_index=i)
                     last_date = date
 
+            duration = round(time.perf_counter() - perf_start, 3)
+            peak_rss = self._process_peak_rss_mb()
+            market_rows = int((market_meta or {}).get("daily_rows") or 0)
+            metrics = {
+                **totals,
+                "duration_seconds": duration,
+                "peak_rss_mb": peak_rss,
+                "market_rows": market_rows,
+                "rows_per_second": round(market_rows / duration, 2) if duration and market_rows else None,
+                "codes_per_second": round(totals["codes"] / duration, 2) if duration and totals["codes"] else None,
+                "market": market_meta or {},
+            }
             with self.con:
                 self.con.execute(
                     "UPDATE paper_jobs SET status='completed',last_trade_date=?,"
@@ -777,13 +1120,23 @@ class PaperService:
                 self.con.execute(
                     "UPDATE job_runs SET status='success',finished_at=?,"
                     "trade_date=?,processed_codes=?,success_count=?,failed_count=0,"
-                    "heartbeat_at=? WHERE id=?",
+                    "duration_seconds=?,peak_rss_mb=?,rows_per_second=?,"
+                    "metrics_json=?,heartbeat_at=? WHERE id=?",
                     (_now(), last_date, totals["codes"], totals["filled"],
-                     _now(), run_id))
+                     duration, peak_rss, metrics["rows_per_second"],
+                     json.dumps(metrics, ensure_ascii=False), _now(), run_id))
+            self._record_job_event(
+                job_id, "run_completed", run_id=run_id, status="completed",
+                message=f"执行完成，结算至 {last_date}", metrics=metrics)
             return {
                 "run_id": run_id, "job_id": job_id, "status": "completed",
                 "engine": "daily", "last_trade_date": last_date,
-                "counts": totals, "resume": resume,
+                "counts": totals, "performance": {
+                    "duration_seconds": duration,
+                    "peak_rss_mb": peak_rss,
+                    "rows_per_second": metrics["rows_per_second"],
+                },
+                "resume": resume,
                 "streaming": streaming,
                 "watermark": last_date,
                 "market": market_meta or {},
@@ -795,14 +1148,21 @@ class PaperService:
             }
         except Exception as exc:  # noqa: BLE001
             err = f"{type(exc).__name__}: {exc}"
+            duration = round(time.perf_counter() - perf_start, 3)
+            peak_rss = self._process_peak_rss_mb()
             with self.con:
                 self.con.execute(
                     "UPDATE paper_jobs SET status='error',updated_at=? WHERE id=?",
                     (_now(), job_id))
                 self.con.execute(
                     "UPDATE job_runs SET status='failed',finished_at=?,"
-                    "heartbeat_at=?,error_summary=? WHERE id=?",
-                    (_now(), _now(), err[:2000], run_id))
+                    "duration_seconds=?,peak_rss_mb=?,heartbeat_at=?,error_summary=? "
+                    "WHERE id=?",
+                    (_now(), duration, peak_rss, _now(), err[:2000], run_id))
+            self._record_job_event(
+                job_id, "run_failed", run_id=run_id, status="error",
+                message=err[:500],
+                metrics={"duration_seconds": duration, "peak_rss_mb": peak_rss})
             raise
 
     def _persist_bundle(self, job_id: str, bundle, events: pd.DataFrame,
@@ -1027,6 +1387,11 @@ class PaperService:
             {"job_runs_retained": runs_before, "archive_path": str(archive_path)},
             confirm_text, backup_path=str(archive_path),
         )
+        self._record_job_event(
+            job_id, "ledger_reset", status="draft",
+            message=f"账本已归档重置：{archive_path}",
+            metrics={"deleted_counts": before, "archive_path": str(archive_path)},
+        )
         return {
             "ok": True,
             "job_id": job_id,
@@ -1058,6 +1423,63 @@ class PaperService:
             "SELECT * FROM cleanup_audit ORDER BY operated_at DESC LIMIT ?",
             (limit,)).fetchall()
         return [dict(r) for r in rows]
+
+    def _record_job_event(
+        self, job_id: str, event_type: str, *, run_id: Optional[str] = None,
+        status: Optional[str] = None, message: Optional[str] = None,
+        metrics: Optional[dict[str, Any]] = None, commit: bool = True,
+    ) -> str:
+        event_id = _uid("jev", f"{job_id}:{event_type}:{_now()}:{uuid.uuid4().hex}")
+        self.con.execute(
+            "INSERT INTO job_events(id,job_id,run_id,event_type,status,message,"
+            "metrics_json,created_at) VALUES(?,?,?,?,?,?,?,?)",
+            (event_id, job_id, run_id, event_type, status, message,
+             json.dumps(metrics or {}, ensure_ascii=False), _now()))
+        if commit:
+            self.con.commit()
+        return event_id
+
+    @staticmethod
+    def _process_peak_rss_mb() -> Optional[float]:
+        try:
+            return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0, 2)
+        except Exception:  # noqa: BLE001 - 非 Linux/受限环境不影响主流程
+            return None
+
+    def list_job_events(self, job_id: str, limit: int = 100) -> list[dict[str, Any]]:
+        self._job_or_raise(job_id)
+        rows = self.con.execute(
+            "SELECT * FROM job_events WHERE job_id=? "
+            "ORDER BY created_at DESC,id DESC LIMIT ?",
+            (job_id, min(500, max(1, int(limit))))).fetchall()
+        return [dict(r) for r in rows]
+
+    def annotate_run_performance(
+        self, run_id: str, *, peak_rss_mb: Optional[float] = None,
+        duration_seconds: Optional[float] = None,
+        extra_metrics: Optional[dict[str, Any]] = None,
+    ) -> None:
+        row = self.con.execute(
+            "SELECT metrics_json FROM job_runs WHERE id=?", (run_id,)).fetchone()
+        if row is None:
+            return
+        try:
+            metrics = json.loads(row["metrics_json"] or "{}")
+        except json.JSONDecodeError:
+            metrics = {}
+        if peak_rss_mb is not None:
+            metrics["sampled_peak_rss_mb"] = round(float(peak_rss_mb), 2)
+        if duration_seconds is not None:
+            metrics["wall_duration_seconds"] = round(float(duration_seconds), 3)
+        if extra_metrics:
+            metrics.update(extra_metrics)
+        self.con.execute(
+            "UPDATE job_runs SET peak_rss_mb=COALESCE(?,peak_rss_mb),"
+            "duration_seconds=COALESCE(?,duration_seconds),metrics_json=? "
+            "WHERE id=?",
+            (peak_rss_mb, duration_seconds,
+             json.dumps(metrics, ensure_ascii=False), run_id))
+        self.con.commit()
 
     # ------------------------------------------------------------------ #
     # 报表

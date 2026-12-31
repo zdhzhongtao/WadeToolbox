@@ -77,6 +77,65 @@ batch = run_pipeline([
 批次文件落在 `runtime/ingest/ingest_batches/<batch_id>.json` 与 `index.json`；
 锁为 `runtime/ingest/ingest.lock`（fcntl，进程退出自动释放）。
 
+## 宇宙快照 / 在线备份 / 周月聚合导出（离线）
+
+### 某日宇宙快照
+
+基于只读 `stock_master` 与 `kline_agg`(period=10) 生成快照，输出 JSON/CSV；
+默认只写文件/stdout，`--output-db` 仅写入**独立派生库** `universe_status`
+（按 `snapshot_date+wind_code` 幂等 upsert），绝不写源行情库：
+
+```bash
+PYTHONPATH=src python -m chanlunascan.cli universe-snapshot \
+  --db db/market_archive.sqlite --date 2026-12-31 \
+  --format json --out universe_20261231.json
+# 可选：--format csv --out universe.csv；--active-only；--source sina_public
+# 可选独立派生库：--output-db runtime/universe.sqlite
+```
+
+`tradability_proxy` 口径：最新会话有 bar 为 `quoted_tradable_proxy`；bar 滞后为
+`stale_quote_suspension_or_delisting_or_fetch_failed_unconfirmed`（停牌/退市/抓取
+失败不可区分，**不得据此判定退市**）；无 bar 再按上市日区分
+`listing_date_missing` / `not_yet_listed` / `no_bar_after_listing_unconfirmed`；
+交易日数明显偏少另标 `is_short_history`。质量计数同时保留 K 线侧
+`kline_distinct_codes`、`kline_codes_without_master`（有行情但主数据缺失的孤儿
+代码）与 `lagging_kline_codes`。退出码：0=ok，3=partial，4=unavailable。
+
+### SQLite 在线备份（显式人工执行）
+
+使用 SQLite backup API 只读备份源库（不 VACUUM/迁移/删除、不回写
+`archive_manifest`），每个备份附带 `<file>.manifest.json`（源/目标绝对路径、
+字节数、SHA256、起止时间、表行数、失败状态），目录级 `manifest.json` 仅在
+全部成功后更新：
+
+```bash
+PYTHONPATH=src python -m chanlunascan.cli backup \
+  --source db/market_archive.sqlite --target-dir backups/ \
+  [--paper-db path/to/paper.sqlite] [--label daily] \
+  [--keep 7] [--prune]   # 仅显式 --prune 才清理旧备份；默认永不删除
+```
+
+> 本仓库任务批次不会自动执行该命令；2.33GB 主库备份需人工确认磁盘空间与窗口。
+
+### 周/月聚合导出
+
+复用 `aggregate_higher`（11=周K ISO 周键，12=月K），从只读日 K 聚合为
+JSON/CSV；`--output-db` 写独立派生库 `kline_agg_higher`（按
+`wind_code+period+trade_date` 幂等 upsert），**不写主库 period=11/12**。
+同代码同日多来源/复权重复时保留 `fetched_at` 最新者（可用 `--source` /
+`--adjustment-type` 限定口径）；空数据输出空行文件与零计数，非法 period 退出 2：
+
+```bash
+PYTHONPATH=src python -m chanlunascan.cli aggregate-higher \
+  --period 12 --db db/market_archive.sqlite \
+  [--code 000001.SZ] [--start 2026-01-01] [--end 2026-06-30] \
+  [--source sina_public] [--adjustment-type 2] \
+  --out monthly.json [--format csv] [--output-db runtime/higher.sqlite]
+```
+
+可选只读 HTTP：登录后 `GET /api/universe?date=YYYY-MM-DD&limit=500`
+复用同一快照模块，鉴权与响应结构沿用既有 `/api/*`。
+
 ## 口径
 
 - 日 K 优先使用 Wind 前复权序列；缺失日期再用新浪公开 OHLCV 补齐。

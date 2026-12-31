@@ -460,6 +460,9 @@ def build_handler(
                 fmt = query.get("format", ["json"])[0]
                 self._handle_export(code, period, fmt)
                 return
+            if route == "/api/universe":
+                self._handle_universe(query)
+                return
 
             # 模拟盘（历史/仿真研究）API；未命中 /api/paper 时返回 False。
             from chanlunascan.paper_trading.api import dispatch_paper
@@ -795,6 +798,41 @@ def build_handler(
 
             payload = build_export(records, code, period)
             self._send_json(200, payload)
+
+        def _handle_universe(self, query: dict[str, list[str]]) -> None:
+            """只读宇宙快照；复用 data.universe_snapshot，不写源库。"""
+            from chanlunascan.data.universe_snapshot import (
+                build_universe_snapshot,
+            )
+
+            cfg = self.handler_config
+            db_path = (cfg.get("data", {}) or {}).get("sqlite_path")
+            date = query.get("date", [None])[0] or None
+            active_only = query.get("active_only", ["0"])[0].lower() in (
+                "1", "true", "yes",
+            )
+            try:
+                limit = int(query.get("limit", ["500"])[0])
+            except (TypeError, ValueError):
+                limit = 500
+            limit = max(1, min(limit, 10000))
+
+            try:
+                report = build_universe_snapshot(
+                    db_path, snapshot_date=date, active_only=active_only
+                )
+            except Exception as exc:  # 防御：快照模块自身已处理缺库/坏库
+                self._send_json(503, {
+                    "ok": False,
+                    "error": f"宇宙快照生成失败: {type(exc).__name__}",
+                })
+                return
+
+            rows = report.get("rows", [])
+            report["truncated"] = len(rows) > limit
+            report["limit"] = limit
+            report["rows"] = rows[:limit]
+            self._send_json(200, report)
 
     return WebHandler
 

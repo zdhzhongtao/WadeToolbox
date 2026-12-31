@@ -370,6 +370,57 @@ def build_parser() -> argparse.ArgumentParser:
         "--summary", action="store_true",
         help="打印人类可读摘要而非完整 JSON",
     )
+
+    universe_parser = subparsers.add_parser(
+        "universe-snapshot",
+        parents=[common],
+        help="生成某日证券宇宙快照（只读 stock_master+日K；不补造行情）",
+    )
+    universe_parser.add_argument("--db", help="行情 SQLite 路径（默认取 data.sqlite_path）")
+    universe_parser.add_argument("--date", help="快照日 YYYY-MM-DD（默认取库内最新交易日）")
+    universe_parser.add_argument("--source", help="仅统计指定 kline_agg.source")
+    universe_parser.add_argument("--active-only", action="store_true",
+                                 help="仅保留 active_flag=1 的主数据")
+    universe_parser.add_argument("--format", choices=("json", "csv"), default="json",
+                                 help="输出格式（默认 json）")
+    universe_parser.add_argument("--out", help="输出文件路径；缺省输出到 stdout")
+    universe_parser.add_argument("--output-db",
+                                 help="可选独立下游 SQLite，写入 universe_status（幂等 upsert）；"
+                                      "不得与源库相同")
+
+    backup_parser = subparsers.add_parser(
+        "backup",
+        parents=[common],
+        help="对行情库/可选 paper 库做 SQLite 在线备份并生成 manifest（显式人工执行）",
+    )
+    backup_parser.add_argument("--source", help="源行情 SQLite 路径（默认取 data.sqlite_path）")
+    backup_parser.add_argument("--paper-db", help="可选 paper 交易库路径，一并备份")
+    backup_parser.add_argument("--target-dir", required=True, help="备份输出目录")
+    backup_parser.add_argument("--label", help="文件名标签（如 daily）")
+    backup_parser.add_argument("--keep", type=int, default=None,
+                              help="保留同前缀备份数量（仅记录策略，不自动删除）")
+    backup_parser.add_argument("--prune", action="store_true",
+                              help="显式启用旧备份清理；必须与 --keep 一起使用")
+    backup_parser.add_argument("--no-row-counts", action="store_true",
+                              help="跳过各表 COUNT(*)（大库可减少读盘）")
+
+    higher_parser = subparsers.add_parser(
+        "aggregate-higher",
+        parents=[common],
+        help="从只读日K聚合周K(11)/月K(12)，输出 JSON/CSV 或独立派生库",
+    )
+    # --period 由 common 提供（10 日K / 11 周K / 12 月K）；本命令仅接受 11/12。
+    higher_parser.add_argument("--db", help="行情 SQLite 路径（默认取 data.sqlite_path）")
+    higher_parser.add_argument("--code", action="append", help="仅处理指定代码，可重复")
+    higher_parser.add_argument("--start", help="起始日 YYYY-MM-DD")
+    higher_parser.add_argument("--end", help="截止日 YYYY-MM-DD")
+    higher_parser.add_argument("--source", help="限定 kline_agg.source")
+    higher_parser.add_argument("--adjustment-type", help="限定复权类型 adjustment_type")
+    higher_parser.add_argument("--format", choices=("json", "csv"), default="json")
+    higher_parser.add_argument("--out", help="输出文件路径；缺省 JSON 输出到 stdout")
+    higher_parser.add_argument("--output-db",
+                              help="可选独立派生 SQLite，写入 kline_agg_higher（幂等 upsert）；"
+                                   "不得与源库相同；不写主库 period=11/12")
     return parser
 
 
@@ -573,6 +624,157 @@ def _cmd_data_quality(config: dict[str, Any], args: argparse.Namespace) -> int:
     return 4  # unavailable 或未知：数据层不可用，供外部告警/调度判定
 
 
+def _resolve_market_db(config: dict[str, Any], args: argparse.Namespace) -> str | None:
+    data_cfg = config.get("data", {}) or {}
+    nightly_cfg = config.get("nightly", {}) or {}
+    return (
+        getattr(args, "db", None)
+        or data_cfg.get("sqlite_path")
+        or nightly_cfg.get("minute_db")
+    )
+
+
+def _cmd_universe_snapshot(config: dict[str, Any], args: argparse.Namespace) -> int:
+    """生成宇宙快照；默认只写文件/stdout，--output-db 写独立派生库。"""
+    import csv
+
+    from chanlunascan.data.universe_snapshot import (
+        SNAPSHOT_FIELDS,
+        build_universe_snapshot,
+        write_snapshot_csv,
+        write_snapshot_db,
+        write_snapshot_json,
+    )
+
+    db_path = _resolve_market_db(config, args)
+    report = build_universe_snapshot(
+        db_path,
+        snapshot_date=getattr(args, "date", None),
+        source=getattr(args, "source", None),
+        active_only=bool(getattr(args, "active_only", False)),
+    )
+
+    out_path = getattr(args, "out", None)
+    if out_path:
+        if args.format == "csv":
+            written = write_snapshot_csv(report, Path(out_path))
+        else:
+            written = write_snapshot_json(report, Path(out_path))
+        print(f"已写出快照：{written}（{len(report.get('rows', []))} 行）")
+    elif args.format == "csv":
+        writer = csv.DictWriter(sys.stdout, fieldnames=list(SNAPSHOT_FIELDS))
+        writer.writeheader()
+        for row in report.get("rows", []):
+            writer.writerow({k: row.get(k) for k in SNAPSHOT_FIELDS})
+    else:
+        print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
+
+    output_db = getattr(args, "output_db", None)
+    if output_db:
+        counts = write_snapshot_db(report, Path(output_db), db_path)
+        print(f"已写入派生库：{output_db} {counts}", file=sys.stderr)
+
+    status = report.get("status")
+    if status == "ok":
+        return 0
+    if status == "partial":
+        return 3
+    return 4
+
+
+def _cmd_backup(config: dict[str, Any], args: argparse.Namespace) -> int:
+    """SQLite 在线备份 + manifest；默认不清理旧备份。"""
+    from chanlunascan.ops.backup import BackupError, backup_many
+
+    source = getattr(args, "source", None) or (
+        (config.get("data", {}) or {}).get("sqlite_path")
+    )
+    if not source:
+        print("备份源未指定：使用 --source 或在配置中设置 data.sqlite_path",
+              file=sys.stderr)
+        return 2
+
+    keep = getattr(args, "keep", None)
+    prune = bool(getattr(args, "prune", False))
+    if prune and keep is None:
+        print("--prune 必须与 --keep N 一起使用（默认不删除任何旧备份）",
+              file=sys.stderr)
+        return 2
+
+    sources: list[tuple[str, str | None]] = [(source, getattr(args, "label", None))]
+    paper_db = getattr(args, "paper_db", None)
+    if paper_db:
+        sources.append((paper_db, "paper"))
+
+    try:
+        result = backup_many(
+            sources,
+            args.target_dir,
+            keep=keep,
+            prune=prune,
+            include_row_counts=not bool(getattr(args, "no_row_counts", False)),
+        )
+    except BackupError as exc:
+        print(f"备份失败：{exc}", file=sys.stderr)
+        return 1
+
+    print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+    return 0
+
+
+def _cmd_aggregate_higher(config: dict[str, Any], args: argparse.Namespace) -> int:
+    """日K -> 周/月聚合；默认写文件/stdout，不写主库 period=11/12。"""
+    import csv
+
+    from chanlunascan.data.higher_export import CSV_FIELDS, export_higher
+
+    if args.period not in ("11", "12"):
+        print(
+            f"aggregate-higher 仅支持 --period 11(周K)/12(月K)，收到 {args.period!r}",
+            file=sys.stderr,
+        )
+        return 2
+
+    db_path = _resolve_market_db(config, args)
+    if not db_path or not Path(db_path).expanduser().exists():
+        print(f"行情数据库不存在：{db_path}（可用 --db 指定）", file=sys.stderr)
+        return 2
+
+    codes = args.code or None
+    try:
+        report = export_higher(
+            db_path,
+            args.period,
+            codes=codes,
+            start=args.start,
+            end=args.end,
+            source=args.source,
+            adjustment_type=args.adjustment_type,
+            out_path=args.out,
+            fmt=args.format,
+            output_db=args.output_db,
+        )
+    except ValueError as exc:
+        print(f"参数错误：{exc}", file=sys.stderr)
+        return 2
+
+    if not args.out:
+        if args.format == "csv":
+            writer = csv.DictWriter(sys.stdout, fieldnames=list(CSV_FIELDS))
+            writer.writeheader()
+            for row in report.get("rows", []):
+                writer.writerow({k: row.get(k) for k in CSV_FIELDS})
+        else:
+            print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
+    else:
+        print(
+            f"聚合完成：period={args.period} "
+            f"rows={report['counts']['aggregated_rows']} "
+            f"written={report.get('written', {})}"
+        )
+    return 0
+
+
 def _print_summary(output: dict[str, Any]) -> None:
     report = output["report"]
     buy_count = sum(len(report["buy_candidates"][k]) for k in ("buy1", "buy2"))
@@ -610,6 +812,15 @@ def main(argv: Optional[list[str]] = None) -> int:
 
         if args.command == "data-quality":
             return _cmd_data_quality(config, args)
+
+        if args.command == "universe-snapshot":
+            return _cmd_universe_snapshot(config, args)
+
+        if args.command == "backup":
+            return _cmd_backup(config, args)
+
+        if args.command == "aggregate-higher":
+            return _cmd_aggregate_higher(config, args)
 
         if args.command == "web":
             from chanlunascan.web.auth import ensure_auth

@@ -1,0 +1,54 @@
+# ChanlunScanner 当前状态
+
+更新时间：2026-12-31 夜间离线收口。本文只记录可由命令、数据库结构和测试支持的状态；历史批次细节见 [`docs/archive/DEV_STATUS_20261231.md`](docs/archive/DEV_STATUS_20261231.md)。
+
+> 所有扫描、模拟成交、评分和报表均为本地技术研究结果，不构成投资建议，不接入券商或自动下单通道，也不承诺收益。
+
+## 1. 本轮收口结论
+
+- 分支：`feature/chanlun-scanner`；收口前 HEAD 为 `a69c743`，远端同名分支已同步。
+- 测试：`PYTHONPATH=src:tests python3 -m pytest -q` 两次均通过；收口文档修改后复跑为 **435 passed, 15 warnings in 43.31s**（首次 41.85s）。
+- 数据质量实测：`status=partial`，最新日 K 为 `2026-12-30`；`kline_agg` 为 **10,586,065 行 / 5,596 只代码**；滞后代码 12 只；5 分钟数据为 0 行；Wind 状态 `pending=771 / failed=25`。
+- 业务库：当前代码 `SCHEMA_VERSION=5`，`schema/migrations/paper_trading_schema.sql` 含 **17 张表**；`migrate_schema()` 会幂等执行 DDL 并补跑 v2–v5 增量迁移。注意：本机历史性能库 `.scratch/perf/fullmarket/paper_fullmarket.sqlite` 本轮只读核验仍为 **v1、14 张表**，未触发迁移；复跑前应先备份并由当前 CLI 打开/迁移。
+- 文档：主 README 已精简；当前操作见 [`docs/DAILY_RUNBOOK.md`](docs/DAILY_RUNBOOK.md)，数据/备份/迁移见 [`docs/DATA_AND_STORAGE.md`](docs/DATA_AND_STORAGE.md)，后续优先级见 [`ROADMAP.md`](ROADMAP.md)。
+
+## 2. 能力状态
+
+| 模块 | 当前状态 | 边界 |
+| --- | --- | --- |
+| 日 K 扫描与日报 | 已具备本地全市场流式扫描、台账幂等、多级别信号降级和 JSON/CSV/HTML/MD 报告 | 5m/15m/30m/60m 信号在分钟数据恢复前不可用；信号是候选，不是买卖建议 |
+| 数据入库与质量报告 | 已具备 Wind JSON 导入、新浪备用源、质量摘要、批次记录、宇宙快照和周/月派生聚合 | 仓库内 CLI 不联网、不直连 Wind；每日增量仍依赖代理侧导出/入库；停牌、退市、抓取失败尚不能完全区分 |
+| 模拟盘账本 | 已具备任务、股票池、参数版本、信号、订单、成交、资金、持仓、净值、事件、日志和清理审计；逐日引擎含 T+1、费用、滑点、涨跌停/流动性等待、止损/移动止盈/固定止盈/最大持有天数和断点恢复 | 成交为规则近似；未建模真实封单、成交概率、历史涨跌停规则变更、分红送转、退市与完整公司行动 |
+| 策略与适配 | 内置 `strict-lab/ema/macd/donchian/rsi/pullback` 策略目录、不可变参数版本、策略排行榜、规则版个股适配评分及 API/CLI/页面入口 | 个股评分不是历史胜率模型；参数网格、样本外选优、按个股混合分配和真实全市场主流策略性能复跑仍待完成 |
+| Web 后台 | 单文件离线后台支持 K 线/信号、任务运行与恢复、策略版本、适配评分、日志、记录分页和报表 | 仅 HTTP 级测试与 JS 语法检查，未做完整浏览器 E2E；无 SSE/WS、多用户和 HTTPS；进度仍以轮询为主 |
+| 运维与导出 | 支持 SQLite 在线备份、manifest、业务库全表 CSV/JSONL/SQL dump、恢复测试和 CLI 清理保护 | 2.33GB 行情库与约 371MB 全市场性能业务库尚未做真实大库备份/恢复演练；配置仍以 JSON 文件为主，未全部入库 |
+| 定时与通知 | 外部调度平台可在工作日 17:30 触发 nightly；nightly 有锁、心跳、runstate、失败摘要和可选 webhook | 仓库不注册系统 cron；`fetch_command` 默认空，不能自动补拉 Wind；当前未配置真实告警 webhook，无 IM/附件渠道 |
+
+## 3. 已验证的主要证据路径
+
+- 只读行情库：`/home/user/.doubao/agent_mode/workspace/data/market/data-archive/db/market_archive.sqlite`（约 2.33GiB）。
+- 外部数据脚本与导出目录：`/home/user/.doubao/agent_mode/workspace/data/market/data-archive/scripts/`、`exports/wind/`。
+- 本轮夜间运行配置：`.scratch/nightly/full_config.json`；运行产物：`.scratch/nightly/reports/nightly/2026-12-31/`。
+- 全市场性能/模拟证据：`.scratch/perf/fullmarket/`，其中包含 SQLite、CSV、HTML/MD 报告；该目录是本地 ignored 运行产物，不作为 Git 交付物。
+- 研究报告归档：`/home/user/.doubao/agent_mode/workspace/data/strategy-reports/strategy-backtest-20261231/`。
+- 清理清单：`/home/user/.doubao/agent_mode/workspace/data/runtime-archives/cleanup-20261231/`（被删缓存/日志的 SHA256 与元数据）。
+
+## 4. 已知阻塞与风险
+
+1. **Wind 额度与 5m 数据**：配额恢复前无法验证分钟导入、分钟聚合和分钟级信号；不得把空分钟库表述为分钟能力已完成。
+2. **每日增量自动取数未闭环**：17:30 任务只负责读本地库、校验、扫描和报告；Wind 导出/入库仍需代理侧或授权数据源执行。
+3. **市场主数据不完整**：退市、停牌、ST、板块、上市日、复权因子、分红送转和公司事件缺少权威字段；当前部分状态是代理推断。
+4. **模拟成交不是真实成交**：涨跌停、停牌、流动性、滑点、封单、冲击成本和公司行动均为简化模型；历史全市场样例为负收益，不能据此宣称存在最优策略。
+5. **真实大库运维演练不足**：尚未实际备份/恢复 2.33GiB 行情库，也未对约 371MB 性能业务库做全量导出恢复；该历史性能库仍为 v1/14 表，迁移到 v5 后的结果也需单独验证；自动化测试使用临时库。
+6. **前端与部署仍需收尾**：缺少真实浏览器 E2E、实时进度推送、配置入库、容器/systemd 部署、异地备份和真实告警渠道。
+7. **未提交代码风险**：本轮收口前工作区干净且 435 个测试通过；若后续修改导致测试失败，应保留失败代码和原因，不得为了干净而 stash/删除未完成实现。
+
+## 5. 文档索引
+
+- 快速开始与命令：[`README.md`](README.md)
+- 每日运行和明天恢复步骤：[`docs/DAILY_RUNBOOK.md`](docs/DAILY_RUNBOOK.md)
+- 数据库、导出、备份和迁移：[`docs/DATA_AND_STORAGE.md`](docs/DATA_AND_STORAGE.md)
+- 后续迭代与验收标准：[`ROADMAP.md`](ROADMAP.md)
+- 缠论口径：[`docs/CHANLUN_RULES.md`](docs/CHANLUN_RULES.md)
+- 风险边界：[`docs/RISK_AND_LIMITS.md`](docs/RISK_AND_LIMITS.md)
+- 历史详细状态：[`docs/archive/DEV_STATUS_20261231.md`](docs/archive/DEV_STATUS_20261231.md)

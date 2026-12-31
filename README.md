@@ -2,7 +2,7 @@
 
 Wade 个人本地效率工具箱（统一单 Git 仓库管理，按技术栈分区、各工具独立目录）：零配置、默认不联网、MIT License。
 
-> **ChanlunScanner 当前进度（2026-12-31 命令核验）**：对照“每日买卖点/模拟盘选优/每日数据/性能/管理后台/个股策略推荐/5m 与聚合/入库导出/定时推送”九项目标，整体约 **60%**：日K 10,586,065 行（5,596 只，2022-06-08~2026-12-30）、模拟盘逐日状态机与 15 张业务表、4,823 只全市场流式回放（约 316s）、Web 后台与外部 cron 17:30 实跑均已落地并通过 418 个测试；主要缺口为 Wind 5m 分钟数据与每日增量自动抓取、主流策略接入生产模拟盘、个股适配推荐、日志/配置全入库与业务库全表导出、精确停牌/退市/公司事件。完整九项矩阵、表结构、每日链路、部署迁移与下一步批次见 [`cli/tools/ChanlunScanner/docs/DEV_STATUS.md`](cli/tools/ChanlunScanner/docs/DEV_STATUS.md) §0；历史批次报告见 `docs/strategy-backtest/DELIVERY_STATUS_20261231.md`。
+> **ChanlunScanner 当前进度（2026-12-31 夜间收口核验）**：日K 10,586,065 行（5,596 只，最新交易日 2026-12-30）、模拟盘当前迁移定义为 schema v5 共 17 张表（旧性能库仍为 v1/14 表）、435 个测试通过；已具备日 K 扫描与夜间报告、逐日模拟盘/风控退出、主流策略版本与规则版个股适配、Web 后台核心闭环、业务库导出恢复和可选 webhook。主要缺口为 Wind 5m 与每日增量自动抓取、真实全市场主流策略性能复跑、参数寻优/样本外选优、真实大库备份恢复演练、配置入库与精确停牌/退市/公司事件。当前状态、每日运行、数据迁移和迭代排期见 [`cli/tools/ChanlunScanner/STATUS.md`](cli/tools/ChanlunScanner/STATUS.md)、[`README.md`](cli/tools/ChanlunScanner/README.md) 与 [`ROADMAP.md`](cli/tools/ChanlunScanner/ROADMAP.md)。
 
 ## 目录架构
 
@@ -76,7 +76,7 @@ python -m unittest discover -s cli/tools/AiCliConsole/tests -v
 python -m unittest discover -s cli/tools/VaultJanitor/tests -v
 python -m unittest discover -s cli/tools/WorkIndex/tests -v
 python -m unittest discover -s cli/tools/DupScan/tests -v
-python -m unittest discover -s cli/tools/ChanlunScanner/tests -v
+PYTHONPATH=cli/tools/ChanlunScanner/src:cli/tools/ChanlunScanner/tests python3 -m pytest -q cli/tools/ChanlunScanner/tests
 
 # MdViewer 前端页测 & Web 工具箱校验
 npm test --prefix desktop/MdViewer/PageTests

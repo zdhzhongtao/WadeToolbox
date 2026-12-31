@@ -1,0 +1,170 @@
+# 每日运行手册
+
+适用目录：`cli/tools/ChanlunScanner`。所有命令默认在该目录执行；行情库为只读，模拟盘库与行情库分离。
+
+## 1. 环境与路径
+
+```bash
+cd /home/user/.doubao/agent_mode/workspace/WadeToolbox/cli/tools/ChanlunScanner
+
+export MARKET_DB=/home/user/.doubao/agent_mode/workspace/data/market/data-archive/db/market_archive.sqlite
+export DATA_DIR=/home/user/.doubao/agent_mode/workspace/data/market/data-archive
+export WIND_EXPORT_DIR="$DATA_DIR/exports/wind"
+export PAPER_DB=<实际模拟盘 SQLite 路径>
+```
+
+- 行情库当前约 2.33GiB；不要把它作为 `--paper-db` 或业务库写入。
+- 夜间运行配置示例：`.scratch/nightly/full_config.json`；该文件是本机 ignored 运行产物，路径变化时以实际配置为准。
+- 仓库内 CLI 不直连 Wind、不联网取数；Wind 导出由授权代理侧完成。
+
+## 2. 盘后数据核验
+
+```bash
+PYTHONPATH=src python3 -m chanlunascan.cli data-quality \
+  --db "$MARKET_DB" --summary
+```
+
+关注字段：
+
+- `status`：`ok` / `partial` / `unavailable`。
+- `latest`：最新日 K 交易日；若滞后，先确认是否为交易日、停牌、抓取失败或入库失败。
+- `rows` / `codes`：日 K 行数和代码数。
+- `lagging`：滞后代码数；当前不能仅凭该字段区分停牌、退市和抓取失败。
+- `minute5m`：5m 行数；为 0 时分钟信号不可用，nightly 应降级为日 K 扫描。
+- `wind_pending` / `wind_failed`：Wind 导出状态；额度恢复后再导入，不重复发起超额度请求。
+
+需要完整 JSON 或 SHA256 时：
+
+```bash
+PYTHONPATH=src python3 -m chanlunascan.cli data-quality \
+  --db "$MARKET_DB" --hash
+```
+
+## 3. Wind 增量与 5m 导入
+
+### 3.1 增量日 K
+
+Wind 导出 JSON 放到 `$WIND_EXPORT_DIR` 后执行：
+
+```bash
+python3 "$DATA_DIR/scripts/ingest_wind_export.py" \
+  --db "$MARKET_DB" \
+  --dir "$WIND_EXPORT_DIR" \
+  --batch-id "wind-daily-$(date +%Y%m%d-%H%M%S)"
+```
+
+导入后重新执行第 2 步质量核验，并检查 `ingest_batch`、`ingest_error` 和最新交易日。重复导入应保持幂等；若出现重复行，先停止后续写入并核对来源、复权口径和批次状态。
+
+### 3.2 5m 数据与分钟聚合
+
+5m 原始数据导入后，可手动补聚合。注意 `aggregate-minutes --db` 指向**分钟运行库**，不是日 K 行情库；本机夜间配置使用 `.scratch/nightly/minute.sqlite`：
+
+```bash
+MINUTE_DB="$PWD/.scratch/nightly/minute.sqlite"
+
+PYTHONPATH=src python3 -m chanlunascan.cli aggregate-minutes \
+  --db "$MINUTE_DB" \
+  --since <YYYY-MM-DD> \
+  --targets 15m,30m,60m
+```
+
+也可传 `--config .scratch/nightly/full_config.json`，让命令读取 `nightly.minute_db`。缺失 bar 不补造，午休时段不合并到同一根 K 线。
+
+## 4. 夜间扫描
+
+外部调度平台工作日 17:30 触发；仓库本身不注册系统 cron。手动运行：
+
+```bash
+PYTHONPATH=src python3 -m chanlunascan.cli nightly \
+  --config .scratch/nightly/full_config.json
+```
+
+只计算和写产物、不写台账、不推送 webhook：
+
+```bash
+PYTHONPATH=src python3 -m chanlunascan.cli nightly \
+  --config .scratch/nightly/full_config.json \
+  --dry-run
+```
+
+nightly 会执行质量检查、日 K 扫描、可用分钟聚合、台账幂等写入和报告归档。报告目录通常为：
+
+```text
+.scratch/nightly/reports/nightly/<YYYY-MM-DD>/
+```
+
+若任务异常退出，先看 `full_state.json`、`run_state.json`、`index.json`、`latest.json`、`runs/` 和日志；锁文件由 flock 管理，不要在确认无进程后随意删除运行状态。
+
+## 5. 周/月派生数据
+
+周/月聚合只写独立派生库或 JSON/CSV，不写主行情库的 `period=11/12`：
+
+```bash
+PYTHONPATH=src python3 -m chanlunascan.cli aggregate-higher \
+  --period 12 \
+  --db "$MARKET_DB" \
+  --output-db "$DATA_DIR/runtime/kline_agg_higher.sqlite"
+```
+
+## 6. 模拟盘日常操作
+
+业务库路径优先级：`--db` > `PAPER_TRADING_DB` > `~/.local/share/wadetoolbox/paper-trading/paper.db`。
+
+> 注意：本机历史全市场性能库仍可能是旧 schema（2026-12-31 核验 `.scratch/perf/fullmarket/paper_fullmarket.sqlite` 为 v1/14 表）。当前 CLI 打开时会执行幂等迁移；迁移前先复制或导出该库，并在迁移后核对 `schema_migrations` 与表数。
+
+```bash
+PAPER_CLI="PYTHONPATH=src python3 -m chanlunascan.paper_trading.cli"
+
+$PAPER_CLI --db "$PAPER_DB" list
+$PAPER_CLI --db "$PAPER_DB" strategies --include-disabled
+$PAPER_CLI --db "$PAPER_DB" fit-score \
+  --market-db "$MARKET_DB" --strategy ema --limit-codes 50
+$PAPER_CLI --db "$PAPER_DB" report --job <JOB_ID>
+```
+
+任务续跑、暂停、停止和重置：
+
+```bash
+$PAPER_CLI --db "$PAPER_DB" resume --job <JOB_ID>
+$PAPER_CLI --db "$PAPER_DB" pause  --job <JOB_ID>
+$PAPER_CLI --db "$PAPER_DB" stop   --job <JOB_ID>
+```
+
+- `reset` 会归档并清空任务账本，仅在确认需要重算时使用。
+- `cleanup-soft` 默认只置删除标记；`cleanup-hard` 需要 `--job <JOB_ID> --confirm-delete <JOB_ID>` 精确确认，并写入审计。
+- 物理清理前应先备份或导出业务库。
+
+## 7. 备份与导出
+
+### 7.1 行情库在线备份
+
+```bash
+PYTHONPATH=src python3 -m chanlunascan.cli backup \
+  --source "$MARKET_DB" \
+  --target-dir "$DATA_DIR/backups" \
+  --label daily
+```
+
+默认不清理旧备份；只有显式传入 `--keep N --prune` 时才会按保留策略删除。真实 2.33GiB 库备份前确认磁盘空间和维护窗口。
+
+### 7.2 业务库导出
+
+```bash
+PYTHONPATH=src python3 -m chanlunascan.paper_trading.cli \
+  --db "$PAPER_DB" export-db \
+  --out-dir "$DATA_DIR/exports/paper-$(date +%Y%m%d-%H%M%S)" \
+  --formats csv,jsonl,sql
+```
+
+导出包含 manifest；恢复演练应使用全新 SQLite 库验证 schema 版本、行数和关键记录。
+
+## 8. 明天建议顺序
+
+1. `data-quality --summary`：确认最新交易日、滞后代码、Wind 状态和分钟行数。
+2. Wind 额度恢复后导入增量日 K；如 5m 权限恢复，再导入分钟数据并聚合。
+3. 再次质量核验，确认批次无错误、分钟聚合非空。
+4. 小样本验证策略、适配评分、风控等待和 resume；不要直接把小样本结果外推到全市场。
+5. 确认磁盘和维护窗口后，再执行行情库备份、业务库导出/恢复演练。
+6. 数据和小样本通过后，再决定是否全市场重跑或 resume 现有任务。
+
+任何删除数据库/报告、真实外发、付费拉数、修改外部 cron、推送 `main/master` 或接入交易的动作，都必须先确认。

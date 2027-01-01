@@ -272,6 +272,94 @@ class PaperService:
             jobs.append(d)
         return jobs
 
+    def overview(self, limit: int = 10) -> dict[str, Any]:
+        """聚合最近任务、运行耗时、错误、成交/拒单和任务级数据质量。"""
+        limit = max(1, min(int(limit or 10), 50))
+        rows = self.con.execute(
+            """
+            SELECT j.id, j.name, j.status AS job_status, j.updated_at,
+                   j.last_trade_date, j.initial_cash,
+                   r.status AS run_status, r.started_at AS run_started_at,
+                   r.finished_at AS run_finished_at,
+                   r.trade_date AS run_trade_date,
+                   r.duration_seconds, r.peak_rss_mb, r.rows_per_second,
+                   r.processed_codes, r.success_count, r.failed_count,
+                   r.error_summary, r.metrics_json
+            FROM paper_jobs j
+            LEFT JOIN job_runs r ON r.id = (
+                SELECT id FROM job_runs
+                WHERE job_id = j.id
+                ORDER BY started_at DESC, id DESC
+                LIMIT 1
+            )
+            WHERE j.deleted_at IS NULL
+            ORDER BY j.updated_at DESC, j.created_at DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+
+        jobs: list[dict[str, Any]] = []
+        status_counts: dict[str, int] = {}
+        run_status_counts: dict[str, int] = {}
+        errors: list[dict[str, Any]] = []
+        durations: list[float] = []
+        total_fills = 0
+        total_rejects = 0
+        latest_data_quality: dict[str, Any] = {}
+
+        for row in rows:
+            item = dict(row)
+            counts = self._job_counts(item["id"])
+            item["counts"] = counts
+            total_fills += int(counts.get("fills") or 0)
+            total_rejects += int(counts.get("rejected") or 0)
+            status_counts[item["job_status"]] = status_counts.get(item["job_status"], 0) + 1
+            if item.get("run_status"):
+                run_status_counts[item["run_status"]] = (
+                    run_status_counts.get(item["run_status"], 0) + 1
+                )
+            if item.get("duration_seconds") is not None:
+                durations.append(float(item["duration_seconds"]))
+            metrics = {}
+            if item.get("metrics_json"):
+                try:
+                    metrics = json.loads(item["metrics_json"])
+                except (TypeError, json.JSONDecodeError):
+                    metrics = {}
+            item["metrics"] = {
+                "data_quality": metrics.get("data_quality") or {},
+                "performance": metrics.get("performance") or {},
+                "counts": metrics.get("counts") or {},
+            }
+            dq = metrics.get("data_quality") or {}
+            if dq and not latest_data_quality:
+                latest_data_quality = dq
+            if item.get("error_summary"):
+                errors.append({
+                    "job_id": item["id"],
+                    "job_name": item["name"],
+                    "status": item.get("run_status") or item.get("job_status"),
+                    "finished_at": item.get("run_finished_at"),
+                    "error": str(item["error_summary"])[:500],
+                })
+            jobs.append(item)
+
+        avg_duration = round(sum(durations) / len(durations), 3) if durations else None
+        return {
+            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "job_count": len(jobs),
+            "status_counts": status_counts,
+            "run_status_counts": run_status_counts,
+            "total_fills": total_fills,
+            "total_rejects": total_rejects,
+            "average_duration_seconds": avg_duration,
+            "max_duration_seconds": round(max(durations), 3) if durations else None,
+            "failed_runs": errors[:10],
+            "latest_data_quality": latest_data_quality,
+            "jobs": jobs,
+        }
+
     def strategy_leaderboard(self, limit: int = 20) -> list[dict[str, Any]]:
         """按不可变策略版本聚合模拟盘表现，供后台做策略横向比较。
 

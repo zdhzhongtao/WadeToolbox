@@ -8,9 +8,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import pandas as pd
 import _path  # noqa: F401
 
 from chanlunascan.paper_trading.synthetic import generate_synthetic_panel
+from chanlunascan.strategy_lab.adapter import BacktestRequest, run_backtest
 import chanlunascan.strategy_lab.__main__ as cli_main
 from chanlunascan.strategy_lab.optimization import (
     derive_walk_forward_windows,
@@ -226,6 +228,113 @@ class ParameterSearchTest(unittest.TestCase):
                         "--oos-start", self.oos_start,
                         "--out-dir", str(tmp),
                     ])
+
+    def test_continuous_walk_forward_carries_equity_across_non_overlapping_oos(self) -> None:
+        result = run_walk_forward_search(
+            self.df,
+            strategy="ema",
+            grid=self.grid,
+            train_window_days=60,
+            oos_window_days=20,
+            step_days=20,
+            min_train_days=10,
+            min_train_trades=0,
+            continuous_portfolio=True,
+        )
+
+        continuous = result.summary["continuous_portfolio"]
+        self.assertTrue(continuous["enabled"])
+        self.assertEqual(continuous["state_carried_folds"], result.summary["fold_count"])
+        self.assertIsNotNone(result.equity_curve)
+        self.assertFalse(result.equity_curve.empty)
+        self.assertTrue(result.equity_curve["date"].is_monotonic_increasing)
+        self.assertEqual(result.equity_curve["date"].nunique(), len(result.equity_curve))
+
+        folds = result.folds.sort_values("fold")
+        for previous, current in zip(folds.itertuples(), folds.iloc[1:].itertuples()):
+            self.assertAlmostEqual(
+                float(previous.fold_end_equity),
+                float(current.fold_start_equity),
+                places=8,
+            )
+            self.assertTrue(bool(current.state_carried))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = result.save(tmp)
+            self.assertTrue((Path(tmp) / "walk_forward_equity_curve.csv").exists())
+            self.assertIn("equity_curve_csv", paths)
+
+    def test_continuous_walk_forward_rejects_overlapping_oos(self) -> None:
+        with self.assertRaises(ValueError):
+            run_walk_forward_search(
+                self.df,
+                strategy="ema",
+                grid=self.grid,
+                train_window_days=60,
+                oos_window_days=20,
+                step_days=10,
+                min_train_days=10,
+                min_train_trades=0,
+                continuous_portfolio=True,
+            )
+
+    def test_engine_carries_pending_exit_and_equity_across_segments(self) -> None:
+        df = generate_synthetic_panel(
+            n_codes=1, n_days=50, start_date="2024-01-02", seed=23
+        )
+        dates = sorted(df["trade_date"].astype(str).unique().tolist())
+        code = str(df["wind_code"].iloc[0])
+        events = pd.DataFrame([
+            {
+                "code": code, "date": dates[25], "side": "entry",
+                "strength": 1.0, "reason": "test_entry", "signal_price": None,
+            },
+            {
+                "code": code, "date": dates[35], "side": "exit",
+                "strength": 1.0, "reason": "test_exit", "signal_price": None,
+            },
+        ])
+        common = {
+            "df": df,
+            "events": events,
+            "initial_cash": 1_000_000.0,
+            "liquidity": {
+                "require_liquidity": True,
+                "min_amount": 0.0,
+                "use_volume_proxy": True,
+                "amount_window": 20,
+                "max_turnover": 100000.0,
+            },
+        }
+
+        full = run_backtest(BacktestRequest(
+            start=dates[25], end=dates[-1], **common,
+        ))
+        first = run_backtest(BacktestRequest(
+            start=dates[25], end=dates[35], **common,
+        ))
+        carried_state = first.raw["final_state"]
+        self.assertTrue(carried_state["pending_exits"])
+
+        second = run_backtest(BacktestRequest(
+            start=dates[36],
+            end=dates[-1],
+            initial_state=carried_state,
+            **common,
+        ))
+
+        self.assertAlmostEqual(
+            float(full.equity.iloc[-1]["equity"]),
+            float(second.equity.iloc[-1]["equity"]),
+            places=6,
+        )
+        self.assertEqual(len(first.trades) + len(second.trades), len(full.trades))
+        split_trades = pd.concat([first.trades, second.trades], ignore_index=True)
+        self.assertAlmostEqual(
+            float(full.trades["net_pnl"].sum()),
+            float(split_trades["net_pnl"].sum()),
+            places=6,
+        )
 
 
 if __name__ == "__main__":

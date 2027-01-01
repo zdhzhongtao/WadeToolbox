@@ -9,8 +9,10 @@
 
 from __future__ import annotations
 
+import json
 import os
 import threading
+import time
 import traceback
 from pathlib import Path
 from typing import Any, Optional
@@ -102,6 +104,10 @@ def dispatch_paper(handler: Any, method: str, route: str,
     try:
         # ---------------- GET ----------------
         if method == "GET":
+            if route == "/api/paper/overview":
+                limit = int(query.get("limit", ["10"])[0])
+                force_refresh = query.get("refresh", ["0"])[0] in {"1", "true", "yes"}
+                return _ok(handler, _overview(handler, svc, limit, force_refresh))
             if route == "/api/paper/jobs":
                 return _ok(handler, [j for j in svc.list_jobs()])
             if route == "/api/paper/strategy-leaderboard":
@@ -305,6 +311,116 @@ def _float(body: dict[str, Any], key: str, default: Optional[float] = None) -> O
 def _market_db(config: Optional[dict[str, Any]]) -> Optional[str]:
     data_cfg = (config or {}).get("data", {}) if isinstance(config, dict) else {}
     return os.environ.get("PAPER_MARKET_DB") or data_cfg.get("sqlite_path")
+
+
+_OVERVIEW_CACHE: dict[str, Any] = {"at": 0.0, "payload": None}
+_OVERVIEW_CACHE_TTL_SECONDS = 60.0
+
+
+def _latest_walk_forward(config: Optional[dict[str, Any]]) -> dict[str, Any]:
+    scanner_root = Path(__file__).resolve().parents[3]
+    research_cfg = (config or {}).get("research", {}) if isinstance(config, dict) else {}
+    configured = research_cfg.get("walk_forward_dir") or research_cfg.get("output_dir")
+    roots = []
+    if configured:
+        roots.append(Path(str(configured)))
+    roots.extend([
+        scanner_root / "data_archive" / "research" / "walk_forward",
+        scanner_root / ".scratch" / "optimization",
+    ])
+
+    candidates: list[Path] = []
+    for root in roots:
+        if not root.exists() or not root.is_dir():
+            continue
+        candidates.extend(root.glob("*/walk_forward_summary.json"))
+    if not candidates:
+        return {
+            "available": False,
+            "reason": "尚未生成 Walk-forward 汇总；运行 strategy_lab --walk-forward 后会在输出目录显示。",
+            "candidate_roots": [str(r) for r in roots],
+        }
+
+    summary_path = max(candidates, key=lambda p: p.stat().st_mtime)
+    try:
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return {
+            "available": False,
+            "path": str(summary_path),
+            "reason": f"汇总文件无法读取：{exc}",
+        }
+
+    aggregate = summary.get("aggregate") or {}
+    continuous = summary.get("continuous_portfolio") or {}
+    return {
+        "available": True,
+        "path": str(summary_path),
+        "generated_at": summary_path.stat().st_mtime,
+        "strategy": summary.get("strategy"),
+        "mode": summary.get("mode"),
+        "fold_count": summary.get("fold_count"),
+        "selected_fold_count": summary.get("selected_fold_count"),
+        "no_selection_fold_count": summary.get("no_selection_fold_count"),
+        "parameter_stability": summary.get("parameter_stability"),
+        "selected_parameter_frequency": summary.get("selected_parameter_frequency"),
+        "aggregate": aggregate,
+        "continuous_portfolio": continuous,
+        "warnings": summary.get("warnings") or [],
+        "disclaimer": summary.get("disclaimer"),
+    }
+
+
+def _market_quality(config: Optional[dict[str, Any]]) -> dict[str, Any]:
+    db_path = _market_db(config)
+    if not db_path or not Path(str(db_path)).exists():
+        return {
+            "available": False,
+            "reason": "未配置或找不到只读行情库；Wind/5m 导入状态需在数据恢复后核对。",
+            "db_path": db_path,
+        }
+    try:
+        from ..data.coverage import build_coverage_report
+
+        report = build_coverage_report(db_path)
+        summary = report.get("summary") or {}
+        reasons = []
+        for component in (report.get("daily"), report.get("minute"),
+                          report.get("ingest"), report.get("wind_quota")):
+            if isinstance(component, dict):
+                reasons.extend(component.get("reasons") or [])
+        return {
+            "available": True,
+            "status": report.get("status"),
+            "generated_at": report.get("generated_at"),
+            "summary": summary,
+            "reasons": reasons[:20],
+            "db_path": str(db_path),
+        }
+    except Exception as exc:  # noqa: BLE001 - 质量聚合失败不应拖垮后台总览
+        return {"available": False, "reason": f"行情质量汇总失败：{exc}", "db_path": db_path}
+
+
+def _overview(handler: Any, svc: PaperService, limit: int, force_refresh: bool = False) -> dict[str, Any]:
+    now = time.monotonic()
+    cached = _OVERVIEW_CACHE.get("payload")
+    if not force_refresh and cached is not None and now - float(_OVERVIEW_CACHE.get("at") or 0) < _OVERVIEW_CACHE_TTL_SECONDS:
+        jobs_summary = svc.overview(limit=limit)
+        recent_jobs = jobs_summary.pop("jobs", [])
+        return {**cached, **jobs_summary, "jobs": recent_jobs, "cached": True}
+
+    config = getattr(handler, "handler_config", {}) or {}
+    market_quality = _market_quality(config)
+    walk_forward = _latest_walk_forward(config)
+    payload = {
+        "market_data_quality": market_quality,
+        "walk_forward": walk_forward,
+    }
+    _OVERVIEW_CACHE["payload"] = payload
+    _OVERVIEW_CACHE["at"] = now
+    jobs_summary = svc.overview(limit=limit)
+    recent_jobs = jobs_summary.pop("jobs", [])
+    return {**payload, **jobs_summary, "jobs": recent_jobs, "cached": False}
 
 
 def _run_background(job_id: str, action: str, body: dict[str, Any],

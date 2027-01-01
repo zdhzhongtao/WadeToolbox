@@ -407,6 +407,13 @@
       </details>
       <div id="paper-msg" class="form-msg"></div>
 
+      <details class="paper-config" id="paper-overview" style="margin:8px 0 12px;" open>
+        <summary><strong>后台总览：Job 耗时/错误/成交、数据质量与滚动寻优</strong>
+          <button id="paper-overview-refresh" class="secondary" style="float:right;">刷新总览</button>
+        </summary>
+        <div id="paper-overview-body" class="meta-line" style="margin-top:8px;">加载中…</div>
+      </details>
+
       <div class="row" style="margin-top:12px;"><strong>任务列表</strong>
         <button id="paper-refresh" class="secondary" style="margin-left:auto;">刷新</button>
         <button id="paper-report-all" class="secondary">生成对比报表</button>
@@ -1694,6 +1701,10 @@ function paperPost(path, body) {
 }
 
 async function loadPaperJobs() {
+  loadPaperOverview().catch((e) => {
+    const box = document.getElementById("paper-overview-body");
+    if (box) box.innerHTML = "<span style='color:#b91c1c;'>后台总览加载失败：" + escapeHtml(e.message) + "</span>";
+  });
   try {
     const data = await paperApi("/jobs");
     paperState.jobs = data.data || [];
@@ -1740,6 +1751,68 @@ async function loadPaperJobs() {
     paperMsg("加载任务失败：" + e.message, true);
   }
   loadPaperLeaderboard().catch(() => {});
+}
+
+async function loadPaperOverview(forceRefresh = false) {
+  const box = document.getElementById("paper-overview-body");
+  if (!box) return;
+  const r = await paperApi("/overview?limit=10" + (forceRefresh ? "&refresh=1" : ""));
+  const d = r.data || {};
+  const q = d.market_data_quality || {};
+  const wf = d.walk_forward || {};
+  const s = q.summary || {};
+  const c = wf.continuous_portfolio || {};
+  const agg = wf.aggregate || {};
+  const cards = [
+    ["最近任务", d.job_count ?? "-"],
+    ["失败运行", (d.failed_runs || []).length],
+    ["成交/拒单", (d.total_fills ?? 0) + " / " + (d.total_rejects ?? 0)],
+    ["平均耗时", d.average_duration_seconds === null || d.average_duration_seconds === undefined ? "-" : fmtNum(d.average_duration_seconds, 1) + "s"],
+    ["OHLC异常", s.invalid_ohlc_rows ?? "-"],
+    ["重复自然键", s.duplicate_natural_key_groups ?? "-"],
+    ["Wind待补/失败", (s.wind_pending ?? "-") + " / " + (s.wind_failed ?? "-")],
+  ];
+  const errors = (d.failed_runs || []).slice(0, 5).map((e) =>
+    "<tr><td>" + escapeHtml(e.job_name || e.job_id || "-") + "</td>" +
+    "<td>" + escapeHtml(e.status || "-") + "</td>" +
+    "<td>" + escapeHtml(e.finished_at || "-") + "</td>" +
+    "<td class='meta-line'>" + escapeHtml(e.error || "") + "</td></tr>"
+  ).join("") || "<tr><td colspan='4' class='meta-line'>最近 10 个任务无失败运行。</td></tr>";
+  const jobs = (d.jobs || []).slice(0, 10).map((j) => {
+    const run = j.metrics || {};
+    const perf = run.performance || {};
+    return "<tr><td>" + escapeHtml(j.name || j.id) + "</td>" +
+      "<td>" + escapeHtml(j.job_status || "-") + "/" + escapeHtml(j.run_status || "-") + "</td>" +
+      "<td>" + (j.duration_seconds === null || j.duration_seconds === undefined ? "-" : fmtNum(j.duration_seconds, 1) + "s") + "</td>" +
+      "<td>" + (j.counts?.fills || 0) + " / " + (j.counts?.rejected || 0) + "</td>" +
+      "<td class='meta-line'>" + escapeHtml(j.error_summary || "") + "</td></tr>";
+  }).join("") || "<tr><td colspan='5' class='meta-line'>暂无任务。</td></tr>";
+  const wfHtml = wf.available ? (
+    "<div class='paper-card-grid'>" +
+      paperCard("滚动折数", wf.fold_count ?? "-") +
+      paperCard("已选参折", wf.selected_fold_count ?? "-") +
+      paperCard("参数稳定性", escapeHtml(wf.parameter_stability || "-")) +
+      paperCard("连续期末权益", c.final_equity === undefined || c.final_equity === null ? "-" : fmtNum(c.final_equity, 0)) +
+      paperCard("连续净值天数", c.equity_curve_days ?? "-") +
+      paperCard("OOS几何近似", agg.compounded_oos_return_approx === undefined || agg.compounded_oos_return_approx === null ? "-" : fmtNum(agg.compounded_oos_return_approx * 100, 2) + "%") +
+    "</div>" +
+    ((wf.warnings || []).length ? "<div class='meta-line' style='margin-top:6px;color:#92400e;'>" + wf.warnings.slice(0, 3).map(escapeHtml).join("；") + "</div>" : "")
+  ) : "<div class='meta-line'>" + escapeHtml(wf.reason || "暂无滚动寻优结果。") + "</div>";
+  const qualityHtml = q.available ? (
+    "<div class='meta-line'>最新日 K：" + escapeHtml(s.latest_daily_date || "-") +
+    "；滞后代码：" + (s.lagging_codes ?? "-") +
+    "；5m 行数：" + (s.minute_5m_rows ?? "-") +
+    "；缺失槽位：" + (s.incomplete_slot_code_dates ?? "-") + "</div>" +
+    ((q.reasons || []).length ? "<div class='meta-line' style='margin-top:4px;color:#92400e;'>" + q.reasons.slice(0, 4).map((r) => escapeHtml(r.message || r.code || JSON.stringify(r))).join("；") + "</div>" : "")
+  ) : "<div class='meta-line'>" + escapeHtml(q.reason || "行情质量暂不可用。") + "</div>";
+  box.innerHTML =
+    "<div class='paper-card-grid'>" + cards.map(([k, v]) => paperCard(k, v)).join("") + "</div>" +
+    "<div class='row' style='margin:10px 0 4px;'><strong>行情数据质量</strong></div>" + qualityHtml +
+    "<div class='row' style='margin:10px 0 4px;'><strong>滚动 Walk-forward</strong></div>" + wfHtml +
+    "<details style='margin-top:8px;'><summary>最近失败运行</summary>" +
+    "<div class='paper-table-wrap'><table><thead><tr><th>任务</th><th>状态</th><th>时间</th><th>错误</th></tr></thead><tbody>" + errors + "</tbody></table></div></details>" +
+    "<details style='margin-top:8px;' open><summary>最近 Job 耗时/成交摘要</summary>" +
+    "<div class='paper-table-wrap'><table><thead><tr><th>任务</th><th>状态</th><th>耗时</th><th>成交/拒单</th><th>最近错误</th></tr></thead><tbody>" + jobs + "</tbody></table></div></details>";
 }
 
 async function loadPaperLeaderboard() {
@@ -2827,6 +2900,7 @@ async function paperReportAll() {
 
 document.getElementById("paper-create").addEventListener("click", createPaperJob);
 document.getElementById("paper-refresh").addEventListener("click", loadPaperJobs);
+document.getElementById("paper-overview-refresh").addEventListener("click", () => loadPaperOverview(true));
 document.getElementById("paper-report-all").addEventListener("click", paperReportAll);
 document.getElementById("paper-save-version").addEventListener("click", savePaperStrategyVersion);
 document.getElementById("paper-load-version").addEventListener("click", loadPaperStrategyVersionIntoForm);

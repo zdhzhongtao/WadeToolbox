@@ -102,6 +102,8 @@ class BacktestRequest:
     start: str | None = None
     end: str | None = None
     initial_cash: float = 10_000_000.0
+    initial_state: dict[str, Any] | None = None
+    """跨窗口续跑时的期末现金、持仓、挂单状态；None 表示从空组合开始。"""
     max_positions: int = 20
     target_weight: float = 0.05
     lot_size: int = 100
@@ -259,6 +261,7 @@ def run_backtest(req: BacktestRequest) -> BacktestResult:
         strategy_name=req.strategy_name,
         scenario=req.scenario,
         signal_source=req.signal_source,
+        initial_state=req.initial_state,
     )
 
     metrics = None

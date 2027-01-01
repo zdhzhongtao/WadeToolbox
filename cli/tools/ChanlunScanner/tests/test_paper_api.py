@@ -105,6 +105,14 @@ class PaperApiTest(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertEqual(len(data["data"]), 2)
 
+        st, data = self._get("/api/paper/overview?limit=5")
+        self.assertEqual(st, 200, data)
+        overview = data["data"]
+        self.assertIn("jobs", overview)
+        self.assertIn("market_data_quality", overview)
+        self.assertIn("walk_forward", overview)
+        self.assertGreaterEqual(overview["job_count"], 2)
+
         st, data = self._post(f"/api/paper/jobs/{jid}/run", {"days": 120})
         self.assertEqual(st, 200, data)
         self.assertEqual(data["data"]["status"], "completed")

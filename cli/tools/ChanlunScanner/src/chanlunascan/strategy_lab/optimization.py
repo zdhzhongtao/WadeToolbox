@@ -46,6 +46,10 @@ class ParameterSearchResult:
 
     results: pd.DataFrame
     summary: dict[str, Any]
+    selected_train_equity: Optional[pd.DataFrame] = None
+    selected_oos_equity: Optional[pd.DataFrame] = None
+    selected_oos_trades: Optional[pd.DataFrame] = None
+    selected_final_state: Optional[dict[str, Any]] = None
 
     def save(self, out_dir: str | Path) -> dict[str, str]:
         out_path = Path(out_dir)
@@ -67,6 +71,8 @@ class WalkForwardResult:
     folds: pd.DataFrame
     candidates: pd.DataFrame
     summary: dict[str, Any]
+    equity_curve: Optional[pd.DataFrame] = None
+    trades: Optional[pd.DataFrame] = None
 
     def save(self, out_dir: str | Path) -> dict[str, str]:
         out_path = Path(out_dir)
@@ -74,8 +80,14 @@ class WalkForwardResult:
         folds_csv = out_path / "walk_forward_folds.csv"
         candidates_csv = out_path / "walk_forward_candidates.csv"
         summary_json = out_path / "walk_forward_summary.json"
+        equity_csv = out_path / "walk_forward_equity_curve.csv"
+        trades_csv = out_path / "walk_forward_trades.csv"
         self.folds.to_csv(folds_csv, index=False, encoding="utf-8-sig")
         self.candidates.to_csv(candidates_csv, index=False, encoding="utf-8-sig")
+        if self.equity_curve is not None and not self.equity_curve.empty:
+            self.equity_curve.to_csv(equity_csv, index=False, encoding="utf-8-sig")
+        if self.trades is not None and not self.trades.empty:
+            self.trades.to_csv(trades_csv, index=False, encoding="utf-8-sig")
         summary_json.write_text(
             json.dumps(self.summary, ensure_ascii=False, indent=2, default=str),
             encoding="utf-8",
@@ -84,6 +96,8 @@ class WalkForwardResult:
             "folds_csv": str(folds_csv),
             "candidates_csv": str(candidates_csv),
             "summary_json": str(summary_json),
+            "equity_curve_csv": str(equity_csv),
+            "trades_csv": str(trades_csv),
         }
 
 
@@ -274,6 +288,8 @@ def _run_one_segment(
     risk_override: Optional[dict[str, Any]] = None,
     events: Optional[pd.DataFrame] = None,
     strategy_risk: Optional[dict[str, Any]] = None,
+    initial_state: Optional[dict[str, Any]] = None,
+    initial_equity: Optional[float] = None,
 ) -> tuple[BacktestResult, int]:
     if events is None:
         events, strategy_risk = _events_for_panel(df, strategy, params)
@@ -292,6 +308,8 @@ def _run_one_segment(
         costs=costs or BacktestRequest().costs,
         liquidity=liquidity or BacktestRequest().liquidity,
         risk=risk,
+        initial_cash=float(initial_equity) if initial_equity is not None else BacktestRequest().initial_cash,
+        initial_state=initial_state,
         compute_metrics=True,
         scenario="parameter_search",
         job_id=f"param-search-{params_fingerprint(params)}",
@@ -333,6 +351,11 @@ def run_parameter_search(
     costs: Optional[dict[str, float]] = None,
     liquidity: Optional[dict[str, Any]] = None,
     risk_override: Optional[dict[str, Any]] = None,
+    initial_state: Optional[dict[str, Any]] = None,
+    initial_equity: Optional[float] = None,
+    carry_train_state_to_oos: bool = True,
+    oos_initial_state: Optional[dict[str, Any]] = None,
+    oos_initial_equity: Optional[float] = None,
 ) -> ParameterSearchResult:
     """在训练段选参，并在独立样本外段评估同一组参数。
 
@@ -349,7 +372,10 @@ def run_parameter_search(
         raise ValueError("样本外开始日必须晚于训练结束日，避免训练/验证区间重叠")
 
     panel = panel_from_dataframe(df, liquidity_cfg=liquidity)
+    if initial_state and initial_equity is None:
+        initial_equity = initial_state.get("equity") or initial_state.get("cash")
     combinations = parameter_grid(grid)
+    segment_outputs: dict[str, dict[str, Any]] = {}
     train_coverage = _segment_coverage(df, train_start, train_end)
     oos_coverage = _segment_coverage(df, oos_start, oos_end)
     warnings: list[str] = []
@@ -397,8 +423,13 @@ def run_parameter_search(
                     panel, df, strategy, params, train_start, train_end,
                     costs=costs, liquidity=liquidity, risk_override=risk_override,
                     events=events, strategy_risk=strategy_risk,
+                    initial_state=initial_state, initial_equity=initial_equity,
                 )
                 row["train_events"] = train_events
+                segment_outputs[fingerprint] = {
+                    "train_equity": train_result.equity.copy(),
+                    "train_final_state": train_result.raw.get("final_state"),
+                }
                 row.update(_metrics_row("train", train_result.metrics))
                 row["train_trade_records"] = int(len(train_result.trades))
                 row["train_trades"] = int(
@@ -413,13 +444,31 @@ def run_parameter_search(
                 row["train_events"] = 0
                 row["train_trades"] = 0
 
+            train_state = (segment_outputs.get(fingerprint) or {}).get("train_final_state")
+            if oos_initial_state is not None:
+                oos_state = oos_initial_state
+                oos_equity = oos_initial_equity
+            elif carry_train_state_to_oos and train_state:
+                oos_state = train_state
+                oos_equity = train_state.get("equity")
+            else:
+                oos_state = initial_state
+                oos_equity = initial_equity
+            if oos_state and oos_equity is None:
+                oos_equity = oos_state.get("equity") or oos_state.get("cash")
             try:
                 oos_result, oos_events = _run_one_segment(
                     panel, df, strategy, params, oos_start, oos_end,
                     costs=costs, liquidity=liquidity, risk_override=risk_override,
                     events=events, strategy_risk=strategy_risk,
+                    initial_state=oos_state, initial_equity=oos_equity,
                 )
                 row["oos_events"] = oos_events
+                segment_outputs.setdefault(fingerprint, {}).update({
+                    "oos_equity": oos_result.equity.copy(),
+                    "oos_trades": oos_result.trades.copy(),
+                    "oos_final_state": oos_result.raw.get("final_state"),
+                })
                 row.update(_metrics_row("oos", oos_result.metrics))
                 row["oos_trade_records"] = int(len(oos_result.trades))
                 row["oos_trades"] = int(
@@ -468,6 +517,11 @@ def run_parameter_search(
         selection_reason = "没有参数满足最小训练天数/成交数，本次不推荐参数。"
         warnings.append(selection_reason)
 
+    selected_output = (
+        segment_outputs.get(selected["param_fingerprint"], {}) if selected else {}
+    )
+    selected_final_state = selected_output.get("oos_final_state")
+
     summary = {
         "strategy": strategy,
         "objective": objective,
@@ -501,6 +555,7 @@ def run_parameter_search(
                     "oos_start", "oos_end",
                 }
             },
+            "final_state": selected_final_state,
         },
         "warnings": warnings,
         "disclaimer": (
@@ -508,7 +563,14 @@ def run_parameter_search(
             "样本外结果不代表未来表现，参数选择存在过拟合风险。"
         ),
     }
-    return ParameterSearchResult(results=results, summary=summary)
+    return ParameterSearchResult(
+        results=results,
+        summary=summary,
+        selected_train_equity=selected_output.get("train_equity"),
+        selected_oos_equity=selected_output.get("oos_equity"),
+        selected_oos_trades=selected_output.get("oos_trades"),
+        selected_final_state=selected_final_state,
+    )
 
 
 def run_walk_forward_search(
@@ -527,11 +589,17 @@ def run_walk_forward_search(
     costs: Optional[dict[str, float]] = None,
     liquidity: Optional[dict[str, Any]] = None,
     risk_override: Optional[dict[str, Any]] = None,
+    continuous_portfolio: bool = False,
+    initial_state: Optional[dict[str, Any]] = None,
+    initial_equity: Optional[float] = None,
 ) -> WalkForwardResult:
     """滚动窗口 Walk-forward：每折只在训练窗选参，在紧随其后的样本外窗评估。
 
-    各折样本外收益默认按独立初始资金几何拼接，仅用于观察参数稳定性；它不是
-    跨折连续持仓、资金结转或真实组合净值。
+    默认各折样本外收益按独立初始资金几何拼接，仅用于观察参数稳定性；它不是
+    跨折连续持仓、资金结转或真实组合净值。设置 ``continuous_portfolio=True``
+    后，相邻折的样本外区间必须按步长不重叠，现金、持仓、挂单和费用会沿时间
+    顺序结转，并输出统一权益曲线。训练窗只用于选参，不把历史训练期末状态
+    回灌到下一段实时样本外组合。
     """
     if df is None or df.empty:
         raise ValueError("Walk-forward 搜索需要非空日 K DataFrame")
@@ -550,12 +618,28 @@ def run_walk_forward_search(
             f"可用交易日 {len(dates)} 天，不足以形成 "
             f"{train_window_days}+{oos_window_days} 天的完整滚动窗口"
         )
+    if continuous_portfolio and window_meta["overlapping_oos"]:
+        raise ValueError(
+            "连续组合口径要求相邻 OOS 区间不重叠；请将 step_days 设置为不小于 "
+            "oos_window_days，或使用默认几何复利近似模式。"
+        )
 
     candidate_frames: list[pd.DataFrame] = []
     fold_rows: list[dict[str, Any]] = []
     selected_params: list[dict[str, Any]] = []
+    equity_frames: list[pd.DataFrame] = []
+    trade_frames: list[pd.DataFrame] = []
     warnings: list[str] = []
     no_selection_folds = 0
+    carried_state = initial_state if continuous_portfolio else None
+    carried_equity = initial_equity
+    if continuous_portfolio and carried_equity is None and carried_state:
+        carried_equity = carried_state.get("equity") or carried_state.get("cash")
+    if continuous_portfolio and carried_equity is None:
+        carried_equity = float(BacktestRequest().initial_cash)
+    continuous_initial_equity = carried_equity
+    state_carried_folds = 0
+    hold_folds = 0
 
     for window in windows:
         fold = window["fold"]
@@ -573,6 +657,11 @@ def run_walk_forward_search(
             costs=costs,
             liquidity=liquidity,
             risk_override=risk_override,
+            initial_state=None,
+            initial_equity=None,
+            carry_train_state_to_oos=not continuous_portfolio,
+            oos_initial_state=carried_state if continuous_portfolio else None,
+            oos_initial_equity=carried_equity if continuous_portfolio else None,
         )
         candidates = search.results.copy()
         candidates.insert(0, "fold", fold)
@@ -600,6 +689,31 @@ def run_walk_forward_search(
                 "selected": False,
                 "fold_status": "no_eligible_parameters",
             })
+            if continuous_portfolio:
+                fold_start_equity = carried_equity
+                hold_result, _ = _run_one_segment(
+                    panel, df, strategy, {}, window["train_start"], window["oos_end"],
+                    events=pd.DataFrame(columns=[
+                        "code", "date", "side", "strength", "reason", "signal_price"
+                    ]),
+                    strategy_risk={},
+                    initial_state=carried_state,
+                    initial_equity=carried_equity,
+                )
+                hold_equity = hold_result.equity.copy()
+                hold_equity["fold"] = fold
+                hold_equity["segment"] = "continuous_hold"
+                equity_frames.append(hold_equity)
+                carried_state = hold_result.raw.get("final_state")
+                carried_equity = carried_state.get("equity") if carried_state else carried_equity
+                hold_folds += 1
+                fold_row.update({
+                    "continuous_portfolio": True,
+                    "state_carried": bool(carried_state),
+                    "fold_start_equity": fold_start_equity,
+                    "fold_end_equity": carried_equity,
+                    "continuous_hold": True,
+                })
             fold_rows.append(fold_row)
             continue
 
@@ -621,6 +735,31 @@ def run_walk_forward_search(
             warnings.append(
                 f"第 {fold} 折已选参，但样本外指标不可用或样本量不足，不能视为有效 OOS 验证。"
             )
+        if continuous_portfolio:
+            fold_start_equity = carried_equity
+            for segment_name, equity_df in (
+                ("oos", search.selected_oos_equity),
+            ):
+                if equity_df is not None and not equity_df.empty:
+                    segment_equity = equity_df.copy()
+                    segment_equity["fold"] = fold
+                    segment_equity["segment"] = segment_name
+                    equity_frames.append(segment_equity)
+            if search.selected_oos_trades is not None and not search.selected_oos_trades.empty:
+                fold_trades = search.selected_oos_trades.copy()
+                fold_trades["fold"] = fold
+                trade_frames.append(fold_trades)
+            carried_state = search.selected_final_state
+            carried_equity = (
+                carried_state.get("equity") if carried_state else None
+            ) or selected_row.get("oos_final_equity") or carried_equity
+            state_carried_folds += 1
+            fold_row.update({
+                "continuous_portfolio": True,
+                "state_carried": bool(carried_state),
+                "fold_start_equity": fold_start_equity,
+                "fold_end_equity": carried_equity,
+            })
         fold_rows.append(fold_row)
 
     folds_df = pd.DataFrame(fold_rows)
@@ -628,6 +767,28 @@ def run_walk_forward_search(
     for candidates in candidate_frames:
         candidate_records.extend(candidates.to_dict("records"))
     candidates_df = pd.DataFrame(candidate_records)
+
+    equity_curve: Optional[pd.DataFrame] = None
+    trades_df = pd.concat(trade_frames, ignore_index=True) if trade_frames else pd.DataFrame()
+    continuous_metrics: dict[str, Any] = {}
+    if continuous_portfolio and equity_frames:
+        equity_curve = pd.concat(equity_frames, ignore_index=True)
+        equity_curve = equity_curve.sort_values("date", kind="stable").reset_index(drop=True)
+        equity_curve["daily_return"] = equity_curve["equity"].pct_change().fillna(0.0)
+        from .bt.metrics import equity_metrics
+        continuous_fees = 0.0
+        if not trades_df.empty:
+            for fee_col in ("entry_fee", "exit_fee"):
+                if fee_col in trades_df.columns:
+                    continuous_fees += float(pd.to_numeric(trades_df[fee_col], errors="coerce").fillna(0).sum())
+        continuous_metrics = equity_metrics(
+            equity_curve,
+            trades_df,
+            float(continuous_initial_equity or BacktestRequest().initial_cash),
+            label=f"{strategy}_walk_forward_continuous",
+        )
+        continuous_metrics["total_fees"] = round(continuous_fees, 2)
+        continuous_metrics["total_trades"] = int(len(trades_df))
 
     selected_folds = [row for row in fold_rows if row.get("selected")]
     oos_returns = [
@@ -709,15 +870,31 @@ def run_walk_forward_search(
                 int(row.get("oos_rejects") or 0) for row in selected_folds
             ),
         },
+        "continuous_portfolio": {
+            "enabled": continuous_portfolio,
+            "initial_equity": continuous_initial_equity,
+            "final_equity": carried_equity if continuous_portfolio else None,
+            "state_carried_folds": state_carried_folds if continuous_portfolio else 0,
+            "hold_folds_without_selected_params": hold_folds if continuous_portfolio else 0,
+            "equity_curve_days": len(equity_curve) if equity_curve is not None else 0,
+            "metrics": continuous_metrics,
+        } if continuous_portfolio else None,
         "warnings": warnings,
         "disclaimer": (
             "Walk-forward 仅用于历史参数稳健性研究，不构成收益承诺或自动交易指令；"
-            "各折 OOS 收益按独立初始资金拼接，未模拟跨折持仓、资金结转、费用累积和真实容量约束，"
-            "参数变化也不代表未来一定有效。"
+            + (
+                "连续组合模式会跨训练/OOS/相邻折结转现金、持仓、挂单和费用，"
+                "但仍未模拟真实成交滑点之外的市场冲击、容量约束或实盘撮合延迟。"
+                if continuous_portfolio
+                else "各折 OOS 收益按独立初始资金拼接，未模拟跨折持仓、资金结转、费用累积和真实容量约束，"
+            )
+            + "参数变化也不代表未来一定有效。"
         ),
     }
     return WalkForwardResult(
         folds=folds_df,
         candidates=candidates_df,
         summary=summary,
+        equity_curve=equity_curve,
+        trades=trades_df,
     )

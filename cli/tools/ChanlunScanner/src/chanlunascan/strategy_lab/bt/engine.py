@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 import numpy as np
@@ -77,6 +77,7 @@ def run_portfolio(
     strategy_name: str = "",
     scenario: str = "base",
     signal_source: str = "strategy",
+    initial_state: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """运行一个策略×费用情景×时间段的组合回测。
 
@@ -126,6 +127,12 @@ def run_portfolio(
     positions: dict[str, Position] = {}
     pending_entries: dict[str, dict] = {}   # code -> {strength,reason,signal_date,attempts}
     pending_exits: dict[str, dict] = {}     # code -> {reason,signal_date,attempts}
+    if initial_state:
+        cash = float(initial_state.get("cash", init_cash))
+        for code, pos_data in (initial_state.get("positions") or {}).items():
+            positions[str(code)] = Position(**dict(pos_data))
+        pending_entries = dict(initial_state.get("pending_entries") or {})
+        pending_exits = dict(initial_state.get("pending_exits") or {})
 
     equity_rows: list[dict] = []
     trades: list[dict] = []
@@ -448,6 +455,16 @@ def run_portfolio(
             "entry_cost": round(float(p.entry_cost), 2),
         })
 
+    final_equity = float(equity_rows[-1]["equity"]) if equity_rows else cash
+    final_state = {
+        "cash": cash,
+        "equity": final_equity,
+        "date": dates[-1] if dates else None,
+        "positions": {code: asdict(pos) for code, pos in positions.items()},
+        "pending_entries": pending_entries,
+        "pending_exits": pending_exits,
+    }
+
     eq = pd.DataFrame(equity_rows)
     if not eq.empty:
         eq["daily_return"] = eq["equity"].pct_change().fillna(0.0)
@@ -463,6 +480,7 @@ def run_portfolio(
     return {
         "equity": eq, "trades": tr, "rejects": rj,
         "outcomes": outcomes, "positions_end": positions_end,
+        "final_state": final_state,
     }
 
 

@@ -96,6 +96,12 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Walk-forward 每折样本外窗口交易日数")
     parser.add_argument("--step-days", type=int, default=None,
                         help="滚动步长；默认等于样本外窗口，样本外区间不重叠")
+    parser.add_argument("--continuous-portfolio", action=argparse.BooleanOptionalAction,
+                        default=True,
+                        help="滚动 Walk-forward 跨折结转现金、持仓、挂单和净值；"
+                             "加 --no-continuous-portfolio 恢复分折独立资金近似")
+    parser.add_argument("--initial-equity", type=float, default=None,
+                        help="连续组合初始权益；默认使用回测引擎初始资金")
     parser.add_argument("--out-dir", required=True, help="CSV/JSON 输出目录")
     return parser
 
@@ -137,6 +143,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             min_train_days=args.min_train_days,
             min_train_trades=args.min_train_trades,
             objective=args.objective,
+            continuous_portfolio=args.continuous_portfolio,
+            initial_equity=args.initial_equity,
         )
     else:
         dates = sorted(df["trade_date"].astype(str).unique().tolist())

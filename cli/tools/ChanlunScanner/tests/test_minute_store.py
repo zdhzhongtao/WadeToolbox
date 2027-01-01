@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
-from chanlunascan.data.minute_store import MinuteStore
+from chanlunascan.data.minute_store import (
+    MinuteStore,
+    code_from_wind_export_path,
+    ingest_wind_export_file,
+    parse_wind_kline_payload,
+)
 from chanlunascan.data.minutes import aggregate_minutes
 
 
@@ -15,6 +21,26 @@ def _wind_record(ts: str, close: str = "10.1") -> dict:
         "TIME": ts, "OPEN": "10.0", "HIGH": "10.2", "LOW": "9.9",
         "MATCH": close, "VOLUME": "1000", "TURNOVER": "10000.0",
         "CHANGEHANDRATE": "0.5", "AVPRICE": "10.05",
+    }
+
+
+def _wind_export_payload(period: str = "3") -> dict:
+    return {
+        "meta": {"period": period, "aftype": "0"},
+        "data": {
+            "columns": [
+                {"name": "TIME"}, {"name": "OPEN"}, {"name": "MATCH"},
+                {"name": "HIGH"}, {"name": "LOW"}, {"name": "VOLUME"},
+                {"name": "TURNOVER"}, {"name": "CHANGEHANDRATE"},
+                {"name": "AVPRICE"},
+            ],
+            "rows": [
+                ["2026-12-31 09:35:00", "10.0", "10.1", "10.2", "9.9",
+                 "1000", "10000.0", "0.5", "10.05"],
+                ["2026-12-31 09:40:00", "10.1", "10.2", "10.3", "10.0",
+                 "1100", "11220.0", "0.6", "10.18"],
+            ],
+        },
     }
 
 
@@ -51,6 +77,31 @@ class TestMinuteStore(unittest.TestCase):
         self.assertEqual(self.store.count("5m"), 1)
         bars = self.store.fetch_bars("A.SH", "5m")
         self.assertAlmostEqual(bars[0]["close"], 10.5)
+
+    def test_wind_array_payload_file_import_is_idempotent(self):
+        stage = self.tmp / "stage"
+        stage.mkdir()
+        path = stage / "600519.SH.period3.kline.json"
+        path.write_text(json.dumps(_wind_export_payload()), encoding="utf-8")
+
+        parsed, period = parse_wind_kline_payload(_wind_export_payload())
+        self.assertEqual(period, "3")
+        self.assertEqual(parsed[0]["TIME"], "2026-12-31 09:35:00")
+        self.assertEqual(code_from_wind_export_path(path), "600519.SH")
+
+        first = ingest_wind_export_file(self.store, path)
+        second = ingest_wind_export_file(self.store, path)
+        self.assertEqual(first["written"], 2)
+        self.assertEqual(second["written"], 2)
+        self.assertEqual(self.store.count("5m"), 2)
+        bars = self.store.fetch_bars("600519.SH", "5m")
+        self.assertEqual([b["close"] for b in bars], [10.1, 10.2])
+        self.assertEqual(bars[0]["amount"], 10000.0)
+
+    def test_wind_daily_payload_rejected_for_minute_import(self):
+        payload = _wind_export_payload(period="10")
+        with self.assertRaises(ValueError):
+            parse_wind_kline_payload(payload, expected_period="3")
 
     def test_window_by_trade_date(self):
         self.store.upsert_bars("A.SH", "5m", [

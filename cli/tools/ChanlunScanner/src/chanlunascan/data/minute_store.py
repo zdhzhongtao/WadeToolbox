@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import sqlite3
 from pathlib import Path
 from typing import Any, Iterable, Optional
@@ -46,6 +47,9 @@ CREATE INDEX IF NOT EXISTS idx_kline_min_date
 """
 
 #: Wind 导出列 -> 存储列（与 data_archive/scripts/ingest_wind_export.py 对齐）。
+#: Wind MCP ``period=3`` 为 5 分钟 K 线；日 K 为 ``period=10``。
+WIND_5M_PERIOD = "3"
+
 WIND_COL_MAP = {
     "TIME": "ts",
     "OPEN": "open",
@@ -57,6 +61,75 @@ WIND_COL_MAP = {
     "CHANGEHANDRATE": "turnover_rate",
     "AVPRICE": "avg_price",
 }
+
+
+def parse_wind_kline_payload(
+    payload: dict[str, Any],
+    expected_period: Optional[str] = WIND_5M_PERIOD,
+) -> tuple[list[dict[str, Any]], str]:
+    """解析 Wind MCP 落盘 envelope，返回 ``(列名记录, period)``。
+
+    MCP 行可能是 ``[TIME, OPEN, ...]`` 数组（配合 ``data.columns``），也可能
+    已经是列名字典；两种形态均支持。``expected_period`` 非空时会拒绝日 K
+    等错误周期，避免把日 K 误写入 5m 表。
+    """
+    if not isinstance(payload, dict):
+        raise ValueError("Wind K 线 payload 必须是 JSON 对象")
+    data = payload.get("data") or {}
+    meta = payload.get("meta") or {}
+    period = str(meta.get("period") or expected_period or "")
+    if expected_period and period != str(expected_period):
+        raise ValueError(
+            f"期望 Wind period={expected_period}，实际为 {period or 'missing'}"
+        )
+
+    columns = [
+        str(col.get("name"))
+        for col in data.get("columns", [])
+        if isinstance(col, dict) and col.get("name")
+    ]
+    rows_raw = data.get("rows", []) or []
+    records: list[dict[str, Any]] = []
+    for raw in rows_raw:
+        if isinstance(raw, dict):
+            records.append(raw)
+        elif isinstance(raw, (list, tuple)):
+            if not columns:
+                continue
+            records.append(dict(zip(columns, raw)))
+    return records, period
+
+
+def code_from_wind_export_path(path: str | Path) -> str:
+    """从 ``600519.SH.period3.kline.json`` 等暂存文件名恢复 Wind 代码。"""
+    name = Path(path).name
+    for suffix in (".period3.kline.json", ".5m.kline.json", ".kline.json"):
+        if name.endswith(suffix):
+            return name[: -len(suffix)]
+    return name.split(".", 1)[0]
+
+
+def ingest_wind_export_file(
+    store: "MinuteStore",
+    path: str | Path,
+    code: Optional[str] = None,
+    *,
+    expected_period: Optional[str] = WIND_5M_PERIOD,
+    source: str = "wind_mcp",
+) -> dict[str, Any]:
+    """读取单个 Wind 5m JSON envelope 并幂等写入 ``kline_min``。"""
+    file_path = Path(path)
+    payload = json.loads(file_path.read_text(encoding="utf-8"))
+    records, period = parse_wind_kline_payload(payload, expected_period)
+    resolved_code = code or code_from_wind_export_path(file_path)
+    written = store.ingest_wind_records(resolved_code, records, source=source)
+    return {
+        "code": resolved_code,
+        "period": period,
+        "rows": len(records),
+        "written": written,
+        "path": str(file_path),
+    }
 
 
 def now_iso() -> str:

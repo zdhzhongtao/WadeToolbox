@@ -359,6 +359,24 @@ def build_parser() -> argparse.ArgumentParser:
     agg_parser.add_argument("--since", help="仅聚合该日期之后的数据 YYYY-MM-DD")
     agg_parser.add_argument("--targets", help="逗号分隔目标级别，如 15m,30m,60m")
 
+    import_minutes_parser = subparsers.add_parser(
+        "import-minutes",
+        parents=[common],
+        help="把代理侧落盘的 Wind period=3 5m JSON 幂等导入 kline_min",
+    )
+    import_minutes_parser.add_argument(
+        "--dir", required=True, help="Wind JSON 暂存目录（扫描 *.kline.json）"
+    )
+    import_minutes_parser.add_argument("--db", help="分钟 SQLite 路径（默认取 nightly.minute_db）")
+    import_minutes_parser.add_argument("--code", action="append", help="仅导入指定代码，可重复")
+    import_minutes_parser.add_argument("--wind-period", default="3", help="Wind K 线周期，5m 为 3")
+    import_minutes_parser.add_argument("--source", default="wind_mcp", help="写入 source 字段")
+    import_minutes_parser.add_argument(
+        "--aggregate", action="store_true", help="导入后顺带聚合 15m/30m/60m"
+    )
+    import_minutes_parser.add_argument("--since", help="聚合起始日期 YYYY-MM-DD")
+    import_minutes_parser.add_argument("--targets", help="聚合目标，如 15m,30m,60m")
+
     quality_parser = subparsers.add_parser(
         "data-quality",
         parents=[common],
@@ -591,6 +609,92 @@ def _cmd_aggregate_minutes(config: dict[str, Any], args: argparse.Namespace) -> 
     return 0
 
 
+def _cmd_import_minutes(config: dict[str, Any], args: argparse.Namespace) -> int:
+    """把代理侧落盘的 Wind 5m JSON 幂等导入 Scanner 分钟库。"""
+    from chanlunascan.data.minute_store import (
+        MinuteStore,
+        code_from_wind_export_path,
+        ingest_wind_export_file,
+    )
+
+    db_path = args.db or (config.get("nightly", {}) or {}).get("minute_db") \
+        or (config.get("data", {}) or {}).get("sqlite_path")
+    if not db_path:
+        print("未配置分钟数据库路径（可用 --db 指定）", file=sys.stderr)
+        return 2
+    db_path = Path(db_path).expanduser()
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+
+    stage_dir = Path(args.dir).expanduser()
+    files = sorted(stage_dir.glob("*.kline.json"))
+    if not files:
+        print(f"暂存目录没有 *.kline.json：{stage_dir}", file=sys.stderr)
+        return 2
+
+    selected_codes = set(args.code or [])
+    summary: dict[str, Any] = {
+        "db": str(db_path),
+        "dir": str(stage_dir),
+        "period": str(args.wind_period),
+        "files": len(files),
+        "imported_files": 0,
+        "skipped_period": 0,
+        "skipped_code_filter": 0,
+        "rows": 0,
+        "written": 0,
+        "codes": [],
+        "errors": [],
+    }
+    store = MinuteStore(db_path)
+    try:
+        for file_path in files:
+            try:
+                payload = json.loads(file_path.read_text(encoding="utf-8"))
+                meta = payload.get("meta") or {}
+                period = str(meta.get("period") or args.period or "")
+                if args.wind_period and period != str(args.wind_period):
+                    summary["skipped_period"] += 1
+                    continue
+                code = code_from_wind_export_path(file_path)
+                if selected_codes and code not in selected_codes:
+                    summary["skipped_code_filter"] += 1
+                    continue
+                result = ingest_wind_export_file(
+                    store,
+                    file_path,
+                    code=code,
+                    expected_period=args.wind_period,
+                    source=args.source,
+                )
+            except Exception as exc:  # 单文件失败不中断整批，错误可审计
+                summary["errors"].append({
+                    "file": file_path.name,
+                    "error": str(exc)[:300],
+                })
+                continue
+            summary["imported_files"] += 1
+            summary["rows"] += int(result.get("rows") or 0)
+            summary["written"] += int(result.get("written") or 0)
+            if result["code"] not in summary["codes"]:
+                summary["codes"].append(result["code"])
+    finally:
+        store.close()
+
+    if args.aggregate and summary["imported_files"]:
+        from chanlunascan.nightly.job import aggregate_minutes_cli
+
+        targets = args.targets.split(",") if args.targets else None
+        summary["aggregate"] = aggregate_minutes_cli(
+            db_path,
+            codes=args.code or None,
+            since=args.since,
+            targets=targets,
+        )
+
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    return 1 if summary["errors"] else 0
+
+
 def _cmd_data_quality(config: dict[str, Any], args: argparse.Namespace) -> int:
     """数据新鲜度/覆盖度报告；不联网、不写库、不补造 K 线或分钟 bar。"""
     from chanlunascan.data.coverage import (
@@ -819,6 +923,9 @@ def main(argv: Optional[list[str]] = None) -> int:
 
         if args.command == "aggregate-minutes":
             return _cmd_aggregate_minutes(config, args)
+
+        if args.command == "import-minutes":
+            return _cmd_import_minutes(config, args)
 
         if args.command == "data-quality":
             return _cmd_data_quality(config, args)

@@ -57,11 +57,25 @@ python3 "$DATA_DIR/scripts/ingest_wind_export.py" \
 
 ### 3.2 5m 数据与分钟聚合
 
-5m 原始数据导入后，可手动补聚合。注意 `aggregate-minutes --db` 指向**分钟运行库**，不是日 K 行情库；本机夜间配置使用 `.scratch/nightly/minute.sqlite`：
+Wind MCP 的 5m 请求使用 `period=3`。代理侧把响应保存为带 `meta.period=3` 的 JSON envelope，建议文件名使用 `<WIND_CODE>.period3.kline.json`（例如 `600519.SH.period3.kline.json`），避免与日 K 的 `<WIND_CODE>.kline.json` 互相覆盖。
+
+Scanner 分钟引擎读取 `kline_min`，不要只把 `period=3` 数据导入归档表 `kline_agg`：
 
 ```bash
 MINUTE_DB="$PWD/.scratch/nightly/minute.sqlite"
+WIND_5M_DIR="$DATA_DIR/exports/wind-5m"
 
+PYTHONPATH=src python3 -m chanlunascan.cli import-minutes \
+  --dir "$WIND_5M_DIR" \
+  --db "$MINUTE_DB" \
+  --aggregate \
+  --since <YYYY-MM-DD> \
+  --targets 15m,30m,60m
+```
+
+命令会跳过 `meta.period != 3` 的日 K 文件，按 `(wind_code, freq, ts, source)` 幂等 upsert；单文件解析或写入失败会进入 `errors`，不中断其他文件。导入后也可单独补聚合：
+
+```bash
 PYTHONPATH=src python3 -m chanlunascan.cli aggregate-minutes \
   --db "$MINUTE_DB" \
   --since <YYYY-MM-DD> \
@@ -69,6 +83,8 @@ PYTHONPATH=src python3 -m chanlunascan.cli aggregate-minutes \
 ```
 
 也可传 `--config .scratch/nightly/full_config.json`，让命令读取 `nightly.minute_db`。缺失 bar 不补造，午休时段不合并到同一根 K 线。
+
+> 归档脚本 `data_archive/scripts/ingest_wind_export.py` 仍可把 `period=3` 原始响应写入归档库的 `kline_agg`，用于原始行情留档；它不会填充 Scanner 分钟扫描使用的 `kline_min`。两条写入路径的用途不同，验收时要分别核对。
 
 ## 4. 夜间扫描
 

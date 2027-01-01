@@ -60,6 +60,114 @@ class ParameterSearchResult:
         return {"results_csv": str(csv_path), "summary_json": str(json_path)}
 
 
+@dataclass
+class WalkForwardResult:
+    """滚动窗口（Walk-forward）寻优结果。"""
+
+    folds: pd.DataFrame
+    candidates: pd.DataFrame
+    summary: dict[str, Any]
+
+    def save(self, out_dir: str | Path) -> dict[str, str]:
+        out_path = Path(out_dir)
+        out_path.mkdir(parents=True, exist_ok=True)
+        folds_csv = out_path / "walk_forward_folds.csv"
+        candidates_csv = out_path / "walk_forward_candidates.csv"
+        summary_json = out_path / "walk_forward_summary.json"
+        self.folds.to_csv(folds_csv, index=False, encoding="utf-8-sig")
+        self.candidates.to_csv(candidates_csv, index=False, encoding="utf-8-sig")
+        summary_json.write_text(
+            json.dumps(self.summary, ensure_ascii=False, indent=2, default=str),
+            encoding="utf-8",
+        )
+        return {
+            "folds_csv": str(folds_csv),
+            "candidates_csv": str(candidates_csv),
+            "summary_json": str(summary_json),
+        }
+
+
+def _compound_returns(returns: list[Any]) -> Optional[float]:
+    """把各折独立区间收益率按几何复利拼接；任一值不可用则返回 None。"""
+    factor = 1.0
+    count = 0
+    for value in returns:
+        number = _clean_number(value)
+        if number is None:
+            return None
+        factor *= 1.0 + number
+        count += 1
+    return round(factor - 1.0, 6) if count else None
+
+
+def _average(values: list[Any]) -> Optional[float]:
+    numbers = [_clean_number(value) for value in values]
+    numbers = [value for value in numbers if value is not None]
+    if not numbers:
+        return None
+    return round(sum(numbers) / len(numbers), 6)
+
+
+def derive_walk_forward_windows(
+    dates: list[str],
+    *,
+    train_window_days: int,
+    oos_window_days: int,
+    step_days: Optional[int] = None,
+    train_start: Optional[str] = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """从有序交易日列表生成滚动训练/样本外窗口。
+
+    默认步长等于样本外窗口，因此相邻折的样本外区间不重叠；若显式传入更小
+    的步长，允许重叠但会在元数据中标记，不能把各折当作独立样本。
+    """
+    if train_window_days <= 0 or oos_window_days <= 0:
+        raise ValueError("训练窗口和样本外窗口必须为正整数")
+    step = oos_window_days if step_days is None else int(step_days)
+    if step <= 0:
+        raise ValueError("滚动步长必须为正整数")
+    if not dates:
+        raise ValueError("没有可用交易日，无法生成滚动窗口")
+
+    start_index = 0
+    if train_start:
+        matches = [index for index, date in enumerate(dates) if date >= str(train_start)]
+        if not matches:
+            raise ValueError(f"训练起始日 {train_start} 之后没有行情")
+        start_index = matches[0]
+
+    windows: list[dict[str, Any]] = []
+    index = start_index
+    last_oos_end_index = -1
+    while index + train_window_days + oos_window_days <= len(dates):
+        train_end_index = index + train_window_days - 1
+        oos_start_index = index + train_window_days
+        oos_end_index = oos_start_index + oos_window_days - 1
+        windows.append({
+            "fold": len(windows) + 1,
+            "train_start": dates[index],
+            "train_end": dates[train_end_index],
+            "oos_start": dates[oos_start_index],
+            "oos_end": dates[oos_end_index],
+            "train_days": train_window_days,
+            "oos_days": oos_window_days,
+        })
+        last_oos_end_index = oos_end_index
+        index += step
+
+    tail_days = len(dates) - last_oos_end_index - 1 if windows else len(dates)
+    metadata = {
+        "total_days": len(dates),
+        "start_index": start_index,
+        "train_window_days": train_window_days,
+        "oos_window_days": oos_window_days,
+        "step_days": step,
+        "overlapping_oos": bool(step < oos_window_days),
+        "tail_days_not_covered_by_complete_folds": tail_days,
+    }
+    return windows, metadata
+
+
 def parameter_grid(grid: Optional[dict[str, list[Any]]]) -> list[dict[str, Any]]:
     """把 ``{param: [values]}`` 展开为确定性的参数组合。"""
     if not grid:
@@ -164,8 +272,14 @@ def _run_one_segment(
     costs: Optional[dict[str, float]] = None,
     liquidity: Optional[dict[str, Any]] = None,
     risk_override: Optional[dict[str, Any]] = None,
+    events: Optional[pd.DataFrame] = None,
+    strategy_risk: Optional[dict[str, Any]] = None,
 ) -> tuple[BacktestResult, int]:
-    events, strategy_risk = _events_for_panel(df, strategy, params)
+    if events is None:
+        events, strategy_risk = _events_for_panel(df, strategy, params)
+    else:
+        # 训练/样本外复用同一组策略事件；复制避免引擎在不同区间运行时改写输入。
+        events = events.copy()
     risk = dict(strategy_risk or {})
     if risk_override:
         risk.update(risk_override)
@@ -266,44 +380,59 @@ def run_parameter_search(
             "oos_coverage": json.dumps(oos_coverage, ensure_ascii=False),
         }
         try:
-            train_result, train_events = _run_one_segment(
-                panel, df, strategy, params, train_start, train_end,
-                costs=costs, liquidity=liquidity, risk_override=risk_override,
-            )
-            row["train_events"] = train_events
-            row.update(_metrics_row("train", train_result.metrics))
-            row["train_trade_records"] = int(len(train_result.trades))
-            row["train_trades"] = int(
-                (train_result.metrics or {}).get(
-                    "n_trades", len(train_result.trades)
-                )
-            )
-            row["train_rejects"] = int(len(train_result.rejects))
-        except Exception as exc:  # noqa: BLE001 - 单参数失败不中断整组搜索
+            events, strategy_risk = _events_for_panel(df, strategy, params)
+        except Exception as exc:  # noqa: BLE001 - 事件生成失败同时保留训练/样本外错误
+            error = f"{type(exc).__name__}: {exc}"[:500]
             row["train_status"] = "error"
-            row["train_error"] = f"{type(exc).__name__}: {exc}"[:500]
+            row["train_error"] = error
             row["train_events"] = 0
             row["train_trades"] = 0
-
-        try:
-            oos_result, oos_events = _run_one_segment(
-                panel, df, strategy, params, oos_start, oos_end,
-                costs=costs, liquidity=liquidity, risk_override=risk_override,
-            )
-            row["oos_events"] = oos_events
-            row.update(_metrics_row("oos", oos_result.metrics))
-            row["oos_trade_records"] = int(len(oos_result.trades))
-            row["oos_trades"] = int(
-                (oos_result.metrics or {}).get(
-                    "n_trades", len(oos_result.trades)
-                )
-            )
-            row["oos_rejects"] = int(len(oos_result.rejects))
-        except Exception as exc:  # noqa: BLE001 - 样本外失败保留错误
             row["oos_status"] = "error"
-            row["oos_error"] = f"{type(exc).__name__}: {exc}"[:500]
+            row["oos_error"] = error
             row["oos_events"] = 0
             row["oos_trades"] = 0
+        else:
+            try:
+                train_result, train_events = _run_one_segment(
+                    panel, df, strategy, params, train_start, train_end,
+                    costs=costs, liquidity=liquidity, risk_override=risk_override,
+                    events=events, strategy_risk=strategy_risk,
+                )
+                row["train_events"] = train_events
+                row.update(_metrics_row("train", train_result.metrics))
+                row["train_trade_records"] = int(len(train_result.trades))
+                row["train_trades"] = int(
+                    (train_result.metrics or {}).get(
+                        "n_trades", len(train_result.trades)
+                    )
+                )
+                row["train_rejects"] = int(len(train_result.rejects))
+            except Exception as exc:  # noqa: BLE001 - 单参数失败不中断整组搜索
+                row["train_status"] = "error"
+                row["train_error"] = f"{type(exc).__name__}: {exc}"[:500]
+                row["train_events"] = 0
+                row["train_trades"] = 0
+
+            try:
+                oos_result, oos_events = _run_one_segment(
+                    panel, df, strategy, params, oos_start, oos_end,
+                    costs=costs, liquidity=liquidity, risk_override=risk_override,
+                    events=events, strategy_risk=strategy_risk,
+                )
+                row["oos_events"] = oos_events
+                row.update(_metrics_row("oos", oos_result.metrics))
+                row["oos_trade_records"] = int(len(oos_result.trades))
+                row["oos_trades"] = int(
+                    (oos_result.metrics or {}).get(
+                        "n_trades", len(oos_result.trades)
+                    )
+                )
+                row["oos_rejects"] = int(len(oos_result.rejects))
+            except Exception as exc:  # noqa: BLE001 - 样本外失败保留错误
+                row["oos_status"] = "error"
+                row["oos_error"] = f"{type(exc).__name__}: {exc}"[:500]
+                row["oos_events"] = 0
+                row["oos_trades"] = 0
 
         train_days = row.get("train_n_days") or 0
         train_trades = row.get("train_trades") or 0
@@ -380,3 +509,215 @@ def run_parameter_search(
         ),
     }
     return ParameterSearchResult(results=results, summary=summary)
+
+
+def run_walk_forward_search(
+    df: pd.DataFrame,
+    *,
+    strategy: str,
+    grid: Optional[dict[str, list[Any]]] = None,
+    train_window_days: int = 252,
+    oos_window_days: int = 63,
+    step_days: Optional[int] = None,
+    train_start: Optional[str] = None,
+    oos_end: Optional[str] = None,
+    min_train_days: int = DEFAULT_MIN_TRAIN_DAYS,
+    min_train_trades: int = DEFAULT_MIN_TRAIN_TRADES,
+    objective: str = DEFAULT_OBJECTIVE,
+    costs: Optional[dict[str, float]] = None,
+    liquidity: Optional[dict[str, Any]] = None,
+    risk_override: Optional[dict[str, Any]] = None,
+) -> WalkForwardResult:
+    """滚动窗口 Walk-forward：每折只在训练窗选参，在紧随其后的样本外窗评估。
+
+    各折样本外收益默认按独立初始资金几何拼接，仅用于观察参数稳定性；它不是
+    跨折连续持仓、资金结转或真实组合净值。
+    """
+    if df is None or df.empty:
+        raise ValueError("Walk-forward 搜索需要非空日 K DataFrame")
+    if oos_end:
+        df = df.loc[df["trade_date"].astype(str) <= str(oos_end)].copy()
+    dates = sorted(df["trade_date"].astype(str).unique().tolist())
+    windows, window_meta = derive_walk_forward_windows(
+        dates,
+        train_window_days=train_window_days,
+        oos_window_days=oos_window_days,
+        step_days=step_days,
+        train_start=train_start,
+    )
+    if not windows:
+        raise ValueError(
+            f"可用交易日 {len(dates)} 天，不足以形成 "
+            f"{train_window_days}+{oos_window_days} 天的完整滚动窗口"
+        )
+
+    candidate_frames: list[pd.DataFrame] = []
+    fold_rows: list[dict[str, Any]] = []
+    selected_params: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    no_selection_folds = 0
+
+    for window in windows:
+        fold = window["fold"]
+        search = run_parameter_search(
+            df,
+            strategy=strategy,
+            grid=grid,
+            train_start=window["train_start"],
+            train_end=window["train_end"],
+            oos_start=window["oos_start"],
+            oos_end=window["oos_end"],
+            min_train_days=min_train_days,
+            min_train_trades=min_train_trades,
+            objective=objective,
+            costs=costs,
+            liquidity=liquidity,
+            risk_override=risk_override,
+        )
+        candidates = search.results.copy()
+        candidates.insert(0, "fold", fold)
+        candidate_frames.append(candidates)
+
+        selected = search.summary.get("selected")
+        fold_row: dict[str, Any] = {
+            "fold": fold,
+            "train_start": window["train_start"],
+            "train_end": window["train_end"],
+            "oos_start": window["oos_start"],
+            "oos_end": window["oos_end"],
+            "train_window_days": window["train_days"],
+            "oos_window_days": window["oos_days"],
+            "candidate_count": search.summary.get("candidate_count"),
+            "eligible_count": search.summary.get("eligible_count"),
+            "fold_warnings": json.dumps(
+                search.summary.get("warnings", []), ensure_ascii=False
+            ),
+        }
+
+        if not selected:
+            no_selection_folds += 1
+            fold_row.update({
+                "selected": False,
+                "fold_status": "no_eligible_parameters",
+            })
+            fold_rows.append(fold_row)
+            continue
+
+        fingerprint = selected["param_fingerprint"]
+        params = selected["params"]
+        selected_params.append({
+            "fold": fold,
+            "param_fingerprint": fingerprint,
+            "params": params,
+        })
+        selected_row = candidates.loc[
+            candidates["param_fingerprint"] == fingerprint
+        ].iloc[0].to_dict()
+        fold_row.update(selected_row)
+        fold_row["selected"] = True
+        fold_row["fold_status"] = "selected"
+
+        if selected_row.get("oos_status") != "ok" or not selected_row.get("oos_eligible"):
+            warnings.append(
+                f"第 {fold} 折已选参，但样本外指标不可用或样本量不足，不能视为有效 OOS 验证。"
+            )
+        fold_rows.append(fold_row)
+
+    folds_df = pd.DataFrame(fold_rows)
+    candidate_records: list[dict[str, Any]] = []
+    for candidates in candidate_frames:
+        candidate_records.extend(candidates.to_dict("records"))
+    candidates_df = pd.DataFrame(candidate_records)
+
+    selected_folds = [row for row in fold_rows if row.get("selected")]
+    oos_returns = [
+        row.get("oos_total_return")
+        for row in selected_folds
+        if row.get("oos_total_return") is not None
+    ]
+    positive_folds = sum(
+        1 for value in oos_returns if _clean_number(value) is not None and value > 0
+    )
+    negative_folds = sum(
+        1 for value in oos_returns if _clean_number(value) is not None and value < 0
+    )
+
+    parameter_frequency: dict[str, dict[str, Any]] = {}
+    for item in selected_params:
+        fingerprint = item["param_fingerprint"]
+        bucket = parameter_frequency.setdefault(fingerprint, {
+            "count": 0,
+            "params": item["params"],
+        })
+        bucket["count"] += 1
+
+    if not selected_params:
+        stability = "no_selection"
+    elif len(parameter_frequency) == 1:
+        stability = "stable_single_parameter"
+    else:
+        stability = "changing_parameters"
+
+    if no_selection_folds:
+        warnings.append(f"{no_selection_folds} 个滚动折没有满足条件的训练段参数，已保留为空选参折。")
+    if window_meta["overlapping_oos"]:
+        warnings.append("滚动步长小于样本外窗口，相邻折 OOS 区间重叠，不能视为完全独立样本。")
+    if window_meta["tail_days_not_covered_by_complete_folds"] > 0:
+        warnings.append(
+            f"末尾 {window_meta['tail_days_not_covered_by_complete_folds']} 个交易日"
+            "不足以构成完整滚动折，未纳入本次 Walk-forward。"
+        )
+    compound_return = _compound_returns(oos_returns)
+    if len(oos_returns) < len(selected_folds):
+        warnings.append("部分折缺少可计算的 OOS 收益率，几何复利拼接结果未生成或仅基于可用折。")
+    if compound_return is not None and compound_return < 0:
+        warnings.append("滚动折 OOS 几何复利近似收益为负；这是真实负期望结果，不应通过事后调参包装。")
+
+    summary = {
+        "mode": "walk_forward",
+        "strategy": strategy,
+        "objective": objective,
+        "windows": window_meta,
+        "fold_count": len(windows),
+        "selected_fold_count": len(selected_folds),
+        "no_selection_fold_count": no_selection_folds,
+        "parameter_stability": stability,
+        "selected_parameter_frequency": parameter_frequency,
+        "selected_params_by_fold": selected_params,
+        "aggregate": {
+            "oos_return_values": oos_returns,
+            "compounded_oos_return_approx": compound_return,
+            "average_oos_return": _average(oos_returns),
+            "positive_oos_folds": positive_folds,
+            "negative_oos_folds": negative_folds,
+            "average_oos_sharpe": _average([
+                row.get("oos_sharpe_rf0") for row in selected_folds
+            ]),
+            "average_oos_max_drawdown": _average([
+                row.get("oos_max_drawdown") for row in selected_folds
+            ]),
+            "average_train_return": _average([
+                row.get("train_total_return") for row in selected_folds
+            ]),
+            "total_oos_events": sum(
+                int(row.get("oos_events") or 0) for row in selected_folds
+            ),
+            "total_oos_trades": sum(
+                int(row.get("oos_trades") or 0) for row in selected_folds
+            ),
+            "total_oos_rejects": sum(
+                int(row.get("oos_rejects") or 0) for row in selected_folds
+            ),
+        },
+        "warnings": warnings,
+        "disclaimer": (
+            "Walk-forward 仅用于历史参数稳健性研究，不构成收益承诺或自动交易指令；"
+            "各折 OOS 收益按独立初始资金拼接，未模拟跨折持仓、资金结转、费用累积和真实容量约束，"
+            "参数变化也不代表未来一定有效。"
+        ),
+    }
+    return WalkForwardResult(
+        folds=folds_df,
+        candidates=candidates_df,
+        summary=summary,
+    )

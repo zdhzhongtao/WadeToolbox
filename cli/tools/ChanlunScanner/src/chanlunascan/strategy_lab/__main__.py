@@ -32,6 +32,7 @@ from .optimization import (
     DEFAULT_MIN_TRAIN_TRADES,
     DEFAULT_OBJECTIVE,
     run_parameter_search,
+    run_walk_forward_search,
 )
 
 DEFAULT_GRIDS = {
@@ -87,6 +88,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--min-train-trades", type=int, default=DEFAULT_MIN_TRAIN_TRADES)
     parser.add_argument("--objective", default=DEFAULT_OBJECTIVE,
                         choices=["sharpe", "total_return"])
+    parser.add_argument("--walk-forward", action="store_true",
+                        help="使用滚动训练/样本外窗口，而不是单一固定切分")
+    parser.add_argument("--train-window-days", type=int, default=252,
+                        help="Walk-forward 每折训练窗口交易日数")
+    parser.add_argument("--oos-window-days", type=int, default=63,
+                        help="Walk-forward 每折样本外窗口交易日数")
+    parser.add_argument("--step-days", type=int, default=None,
+                        help="滚动步长；默认等于样本外窗口，样本外区间不重叠")
     parser.add_argument("--out-dir", required=True, help="CSV/JSON 输出目录")
     return parser
 
@@ -105,26 +114,45 @@ def main(argv: Optional[list[str]] = None) -> int:
         args.market_db,
         codes=codes,
         start=None,
-        end=None,
+        end=args.oos_end,
         limit_codes=args.limit_codes,
     )
     if df.empty:
         raise SystemExit("未读取到日 K 数据")
 
-    dates = sorted(df["trade_date"].astype(str).unique().tolist())
-    train_end, oos_start = _derive_split(dates, args.train_end, args.oos_start)
-    result = run_parameter_search(
-        df,
-        strategy=args.strategy,
-        grid=grid,
-        train_start=args.train_start,
-        train_end=train_end,
-        oos_start=oos_start,
-        oos_end=args.oos_end,
-        min_train_days=args.min_train_days,
-        min_train_trades=args.min_train_trades,
-        objective=args.objective,
-    )
+    if args.walk_forward:
+        if args.train_end or args.oos_start:
+            raise SystemExit(
+                "--walk-forward 使用滚动窗口，不能同时指定固定的 --train-end/--oos-start"
+            )
+        result = run_walk_forward_search(
+            df,
+            strategy=args.strategy,
+            grid=grid,
+            train_window_days=args.train_window_days,
+            oos_window_days=args.oos_window_days,
+            step_days=args.step_days,
+            train_start=args.train_start,
+            oos_end=args.oos_end,
+            min_train_days=args.min_train_days,
+            min_train_trades=args.min_train_trades,
+            objective=args.objective,
+        )
+    else:
+        dates = sorted(df["trade_date"].astype(str).unique().tolist())
+        train_end, oos_start = _derive_split(dates, args.train_end, args.oos_start)
+        result = run_parameter_search(
+            df,
+            strategy=args.strategy,
+            grid=grid,
+            train_start=args.train_start,
+            train_end=train_end,
+            oos_start=oos_start,
+            oos_end=args.oos_end,
+            min_train_days=args.min_train_days,
+            min_train_trades=args.min_train_trades,
+            objective=args.objective,
+        )
     paths = result.save(args.out_dir)
     print(json.dumps({
         "summary": result.summary,

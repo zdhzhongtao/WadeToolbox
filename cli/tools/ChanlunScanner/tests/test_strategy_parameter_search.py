@@ -13,9 +13,11 @@ import _path  # noqa: F401
 from chanlunascan.paper_trading.synthetic import generate_synthetic_panel
 import chanlunascan.strategy_lab.__main__ as cli_main
 from chanlunascan.strategy_lab.optimization import (
+    derive_walk_forward_windows,
     parameter_grid,
     params_fingerprint,
     run_parameter_search,
+    run_walk_forward_search,
 )
 
 
@@ -124,6 +126,106 @@ class ParameterSearchTest(unittest.TestCase):
                 train_end=self.oos_start,
                 oos_start=self.train_end,
             )
+
+    def test_walk_forward_windows_are_complete_and_mark_overlap(self) -> None:
+        dates = [f"2024-01-{day:02d}" for day in range(1, 101)]
+        windows, meta = derive_walk_forward_windows(
+            dates, train_window_days=30, oos_window_days=10
+        )
+        self.assertEqual(len(windows), 7)
+        self.assertEqual(windows[0]["train_start"], dates[0])
+        self.assertEqual(windows[0]["train_end"], dates[29])
+        self.assertEqual(windows[0]["oos_start"], dates[30])
+        self.assertEqual(windows[-1]["oos_end"], dates[99])
+        self.assertFalse(meta["overlapping_oos"])
+        self.assertEqual(meta["tail_days_not_covered_by_complete_folds"], 0)
+
+        overlapping, overlap_meta = derive_walk_forward_windows(
+            dates, train_window_days=30, oos_window_days=10, step_days=5
+        )
+        self.assertTrue(overlap_meta["overlapping_oos"])
+        self.assertGreater(len(overlapping), len(windows))
+
+    def test_walk_forward_aggregates_folds_and_exports_candidates(self) -> None:
+        result = run_walk_forward_search(
+            self.df,
+            strategy="ema",
+            grid=self.grid,
+            train_window_days=60,
+            oos_window_days=20,
+            min_train_days=10,
+            min_train_trades=0,
+        )
+        self.assertEqual(result.summary["fold_count"], 6)
+        self.assertEqual(result.summary["selected_fold_count"], 6)
+        self.assertEqual(len(result.folds), 6)
+        self.assertEqual(len(result.candidates), 24)
+        self.assertIn("compounded_oos_return_approx", result.summary["aggregate"])
+        self.assertIn("selected_parameter_frequency", result.summary)
+        self.assertIn("selected_params_by_fold", result.summary)
+        # 每折选参只来自训练段；候选明细保留 fold 维度。
+        self.assertTrue((result.candidates["fold"] >= 1).all())
+        self.assertTrue(result.folds["selected"].all())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = result.save(tmp)
+            self.assertTrue((Path(tmp) / "walk_forward_folds.csv").exists())
+            self.assertTrue((Path(tmp) / "walk_forward_candidates.csv").exists())
+            self.assertTrue((Path(tmp) / "walk_forward_summary.json").exists())
+            self.assertIn("folds_csv", paths)
+
+    def test_cli_walk_forward_writes_three_artifacts(self) -> None:
+        class FakeWalkForwardResult:
+            summary = {"mode": "walk_forward", "fold_count": 1}
+
+            def save(self, out_dir: str) -> dict[str, str]:
+                path = Path(out_dir)
+                path.mkdir(parents=True, exist_ok=True)
+                for name in (
+                    "walk_forward_folds.csv",
+                    "walk_forward_candidates.csv",
+                    "walk_forward_summary.json",
+                ):
+                    (path / name).write_text("x", encoding="utf-8")
+                return {
+                    "folds_csv": str(path / "walk_forward_folds.csv"),
+                    "candidates_csv": str(path / "walk_forward_candidates.csv"),
+                    "summary_json": str(path / "walk_forward_summary.json"),
+                }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "wf"
+            with patch.object(cli_main, "load_daily_panel", return_value=self.df), \
+                 patch.object(
+                     cli_main,
+                     "run_walk_forward_search",
+                     return_value=FakeWalkForwardResult(),
+                 ) as search:
+                rc = cli_main.main([
+                    "--codes", "600000.SH",
+                    "--strategy", "ema",
+                    "--walk-forward",
+                    "--train-window-days", "60",
+                    "--oos-window-days", "20",
+                    "--out-dir", str(out_dir),
+                ])
+                self.assertEqual(rc, 0)
+                self.assertTrue((out_dir / "walk_forward_summary.json").exists())
+                self.assertEqual(search.call_args.kwargs["train_window_days"], 60)
+                self.assertEqual(search.call_args.kwargs["oos_window_days"], 20)
+
+    def test_cli_rejects_fixed_split_with_walk_forward(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(cli_main, "load_daily_panel", return_value=self.df):
+                with self.assertRaises(SystemExit):
+                    cli_main.main([
+                        "--codes", "600000.SH",
+                        "--strategy", "ema",
+                        "--walk-forward",
+                        "--train-end", self.train_end,
+                        "--oos-start", self.oos_start,
+                        "--out-dir", str(tmp),
+                    ])
 
 
 if __name__ == "__main__":

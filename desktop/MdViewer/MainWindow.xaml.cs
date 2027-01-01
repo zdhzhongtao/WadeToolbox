@@ -71,6 +71,13 @@ namespace MdViewer
         private int _docSeq { get { return _session.DocSeq; } set { _session.DocSeq = value; } }
         private string _docHost { get { return _session.DocHost; } set { _session.DocHost = value; } }
 
+        /// <summary>
+        /// 当前 _docHost 虚拟域名实际映射到的目录。
+        /// WebView2 的虚拟域名映射换目录后，已经加载的壳页不会立刻按新目录取图（同域名旧映射仍生效），
+        /// 所以目录变了就不能走壳页热替换，必须整页重建导航。
+        /// </summary>
+        private string _mappedDocDir { get; set; }
+
         private bool _webReady;
         private bool _webFailed;
         private bool _shellReady;
@@ -1332,6 +1339,7 @@ namespace MdViewer
             {
                 try { _web.Unmap(_docHost); } catch (Exception) { }
                 _docHost = null;
+                _mappedDocDir = null;
             }
             if (!string.IsNullOrEmpty(_epubHost))
             {
@@ -1358,6 +1366,10 @@ namespace MdViewer
                 AppDialog.Error(this, "这个路径看不懂：" + path, "打不开");
                 return;
             }
+
+            // 从压缩包内直接双击打开的 md 会被系统解压到 %TEMP% 的临时目录（只有这一个文件），
+            // 这里找回原压缩包、整包解压到缓存并改用缓存副本路径，同目录图片与相对链接才能加载。
+            full = await ResolveArchiveTempAsync(full);
 
             if (!File.Exists(full))
             {
@@ -1518,6 +1530,10 @@ namespace MdViewer
             _lastKnownDiskText = text;
             HideImportBanner();
             HideExternalConflictBanner();
+            HideZipArchiveBanner();
+            ArchiveTempSource.Origin zipOrigin;
+            if (_pendingArchiveOrigins.TryGetValue(full, out zipOrigin))
+                ShowZipArchiveBanner(zipOrigin);
             _currentKind = KindMarkdown;
             _doc = prepared;
             _epub = null;
@@ -1652,6 +1668,7 @@ namespace MdViewer
                 try
                 {
                     _web.Map(_docHost, dir);
+                    _mappedDocDir = dir;
                     ArmFirstPaintFallback();
                     string stamp = DateTime.UtcNow.Ticks.ToString(CultureInfo.InvariantCulture);
                     StartupPerf.Mark("Navigate");
@@ -1684,8 +1701,10 @@ namespace MdViewer
                 : ImageRewriter.Rewrite(_doc.BodyHtml, dir, _docHost);
             body = ImageRewriter.RewriteLinks(body, dir, _docHost);
 
+            bool sameMappedDir = !string.IsNullOrEmpty(_mappedDocDir) && SameDirectory(_mappedDocDir, dir);
             bool canHotSwap = isReadMarkdown
                 && _shellReady
+                && sameMappedDir
                 && string.Equals(skinKey, _shellCustomCssKey, StringComparison.Ordinal);
 
             try
@@ -1700,6 +1719,7 @@ namespace MdViewer
                 }
 
                 _web.Map(_docHost, dir);
+                _mappedDocDir = dir;
 
                 if (canHotSwap)
                 {
@@ -2226,6 +2246,7 @@ namespace MdViewer
             ApplyTocVisibility();
             HideImportBanner();
             HideExternalConflictBanner();
+            HideZipArchiveBanner();
             UpdateBreadcrumb();
             UpdateNavButtons();
         }

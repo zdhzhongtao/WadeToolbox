@@ -1002,6 +1002,10 @@ namespace MdViewer
                 bool hasSelection = target.HasSelection;
                 bool isEditable = target.IsEditable;
                 bool hasLink = target.HasLinkUri;
+                // 注意：实机运行时图片的 HasSourceUri 可能返回 false，但 SourceUri 已经有值，
+                // 所以这里只认 Kind == Image + SourceUri 非空，别依赖 HasSourceUri。
+                bool isImage = target.Kind == CoreWebView2ContextMenuTargetKind.Image
+                    && !string.IsNullOrWhiteSpace(target.SourceUri);
 
                 // 收集原生可复用的剪贴板命令
                 CoreWebView2ContextMenuItem cutItem = null, copyItem = null, pasteItem = null, selectAllItem = null;
@@ -1017,6 +1021,14 @@ namespace MdViewer
                 }
 
                 items.Clear();
+
+                // 右键点在图片上：最上面给「复制图片」，粘贴到微信 / 飞书 / Word 直接用
+                if (isImage)
+                {
+                    string imageSource = target.SourceUri;
+                    items.Add(MakeWebMenuItem(env, "复制图片", () => _ = CopyImageFromPageAsync(imageSource)));
+                    items.Add(env.CreateContextMenuItem(string.Empty, null, CoreWebView2ContextMenuItemKind.Separator));
+                }
 
                 if (isEditable && cutItem != null) items.Add(cutItem);
                 if (hasSelection && copyItem != null) items.Add(copyItem);

@@ -1340,6 +1340,25 @@
                         </DockPanel>
                     </Border>
 
+                    <!-- 压缩包内直接双击 md 的兼容提示：没自动找到原压缩包时引导手动选择 -->
+                    <Border x:Name="ZipSourceBanner" Visibility="Collapsed" Padding="12,6"
+                            Background="{DynamicResource ThemeNavBg}"
+                            BorderBrush="{DynamicResource ThemeDivider}" BorderThickness="0,0,0,1">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                                <Button Content="选择压缩包…" Style="{StaticResource PrimaryButton}"
+                                        Padding="10,3" FontSize="11.5" Click="ZipSourcePick_Click" />
+                                <Button Style="{StaticResource FlatIconButton}" Width="22" Height="22" Margin="6,0,0,0"
+                                        ToolTip="关闭提示条" Click="ZipSourceBannerClose_Click">
+                                    <Path Style="{StaticResource StatusIconPath}" Data="M5,5 L11,11 M11,5 L5,11" />
+                                </Button>
+                            </StackPanel>
+                            <TextBlock x:Name="ZipSourceBannerText" FontSize="12" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{DynamicResource ThemeTextPrimary}" />
+                        </DockPanel>
+                    </Border>
+
                     <!-- P1-3 编辑态外部修改冲突提示条（不覆盖用户编辑内容） -->
                     <Border x:Name="ExternalConflictBanner" Visibility="Collapsed" Padding="12,6"
                             Background="{DynamicResource ThemeDiffCellBg}"

@@ -60,6 +60,12 @@ namespace MdViewer
             get { return Path.Combine(DataDir, "epub"); }
         }
 
+        /// <summary>从压缩包内直接双击打开的文档：整包解压到这里，图片与相对链接从解压副本加载。</summary>
+        public static string ZipCacheDir
+        {
+            get { return Path.Combine(DataDir, "zip"); }
+        }
+
         /// <summary>用户自定义皮肤（*.css）放这里，设置窗口里可以导入。</summary>
         public static string ThemesDir
         {
@@ -500,6 +506,8 @@ namespace MdViewer
             catch (Exception) { return; }
 
             if (EpubReader.IsEpubFile(full)) return;
+            // 压缩包临时目录里的文档打开时会被重定向到解压缓存，预读路径对不上，白做；
+            if (ArchiveTempSource.Detect(full) != null) return;
 
             AppSettings settings = Settings;
             int tocMaxLevel = settings != null ? settings.TocMaxLevel : 4;
@@ -1047,6 +1055,8 @@ namespace MdViewer
             CacheStore.Trim(CacheDir, keep: 20, maxAgeDays: 7);
             TrimEpubCache();
             TrimUpdateCache();
+            try { ArchiveTempSource.TrimCache(ZipCacheDir); }
+            catch (Exception ex) { Log.Error("清理压缩包解压缓存失败", ex); }
         }
 
         /// <summary>下载缓存目录（%APPDATA%\MdViewer\update）只保留最新 2 个安装包，避免历史版本越堆越大。</summary>

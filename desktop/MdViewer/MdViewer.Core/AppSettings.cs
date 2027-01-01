@@ -237,6 +237,12 @@ namespace MdViewer.Core
 
         /// <summary>即时渲染编辑态下，在光标所在块下方原地实时预览图片 / 图表 / 公式。</summary>
         public bool EditInlinePreview { get; set; } = true;
+
+        /// <summary>
+        /// 从压缩包内直接打开过的文档：压缩包文件名（如 pack.zip）→ 原压缩包完整路径。
+        /// 下次再双击同一压缩包里的 md 时直接定位，不用重新搜索磁盘。
+        /// </summary>
+        public Dictionary<string, string> ZipArchivePaths { get; set; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     }
 
     public static class SettingsStore
@@ -399,6 +405,23 @@ namespace MdViewer.Core
             if (settings.LastDocument == null) settings.LastDocument = string.Empty;
             if (settings.ExternalEditor == null) settings.ExternalEditor = string.Empty;
             if (settings.SkinFile == null) settings.SkinFile = string.Empty;
+
+            if (settings.ZipArchivePaths == null)
+            {
+                settings.ZipArchivePaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            }
+            else
+            {
+                var zipPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var pair in settings.ZipArchivePaths)
+                {
+                    if (string.IsNullOrWhiteSpace(pair.Key) || string.IsNullOrWhiteSpace(pair.Value)) continue;
+                    if (pair.Key.Length > 260 || pair.Value.Length > 1024) continue;
+                    zipPaths[pair.Key] = pair.Value;
+                    if (zipPaths.Count >= 32) break;
+                }
+                settings.ZipArchivePaths = zipPaths;
+            }
 
             if (settings.OpenTabs == null) settings.OpenTabs = new List<string>();
             else
@@ -610,6 +633,9 @@ namespace MdViewer.Core
                 ? new List<string>(current.FolderRoots)
                 : new List<string>();
             defaults.SidebarTab = current.SidebarTab ?? "toc";
+            defaults.ZipArchivePaths = current.ZipArchivePaths != null
+                ? new Dictionary<string, string>(current.ZipArchivePaths, StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
             Normalize(defaults);
             return defaults;

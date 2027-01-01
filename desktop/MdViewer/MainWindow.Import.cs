@@ -39,6 +39,7 @@ namespace MdViewer
             StopWatching();
             StopSpeak(true);
             HideExternalConflictBanner();
+            HideZipArchiveBanner();
 
             ShowBusy("正在转换为 Markdown…");
             ImportResult result;

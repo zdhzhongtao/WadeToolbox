@@ -147,6 +147,35 @@ class TestCoverage(unittest.TestCase):
         self.assertIn("latest_daily_date", report["summary"])
         self.assertTrue(format_coverage_summary(report).startswith("status=partial"))
 
+    def test_invalid_daily_ohlc_is_counted_and_not_repaired(self):
+        valid = _daily("600000.SH", "2026-12-30")
+        high_lower_than_low = (
+            "600001.SH", "2026-12-30", "10", "wind_mcp",
+            10.0, 9.0, 9.8, 10.1, 100, 1000, 0.5, 10.05,
+        )
+        null_close = (
+            "600002.SH", "2026-12-30", "10", "wind_mcp",
+            10.0, 10.2, 9.8, None, 100, 1000, 0.5, 10.05,
+        )
+        db = _db(
+            self.tmp,
+            daily_rows=[valid, high_lower_than_low, null_close],
+            master_codes=["600000.SH", "600001.SH", "600002.SH"],
+        )
+        report = build_coverage_report(db, today="2026-12-30")
+        self.assertEqual(report["daily"]["invalid_ohlc_count"], 2)
+        self.assertEqual(report["summary"]["invalid_ohlc_rows"], 2)
+        self.assertIn(
+            "daily_invalid_ohlc",
+            {r["code"] for r in report["reasons"]},
+        )
+        # 原始脏行保留在样本中，报告不声称已修正或删除。
+        sample_codes = {
+            row["wind_code"] for row in report["daily"]["invalid_ohlc_sample"]
+        }
+        self.assertIn("600001.SH", sample_codes)
+        self.assertIn("600002.SH", sample_codes)
+
     def test_stale_workday_gap(self):
         db = _db(self.tmp, daily_rows=[_daily("A.SH", "2026-12-30")])
         report = build_coverage_report(db, today="2026-12-31")

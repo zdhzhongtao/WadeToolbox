@@ -124,6 +124,108 @@ def calendar_report(
 # 日 K 覆盖
 # --------------------------------------------------------------------------- #
 
+def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+
+
+def _daily_value_quality(
+    conn: sqlite3.Connection, period: str = DAILY_PERIOD
+) -> dict[str, Any]:
+    """检查可由 OHLC 规则直接判定的脏数据与自然键重复。
+
+    这里不尝试推断停牌/退市/抓取失败；那些需要公司行动或停牌日历。
+    不同复权口径（``adjustment_type``）和来源的同日期行属于预期多版本，
+    因此重复检查必须把复权类型纳入自然键。
+    """
+    result: dict[str, Any] = {
+        "status": COMP_OK,
+        "invalid_ohlc_count": 0,
+        "invalid_ohlc_sample": [],
+        "duplicate_natural_key_groups": 0,
+        "duplicate_natural_key_rows": 0,
+        "duplicate_natural_key_sample": [],
+        "error": None,
+    }
+    columns = _table_columns(conn, "kline_agg")
+    core = ("open", "high", "low", "close")
+    if not all(col in columns for col in core):
+        result["status"] = COMP_UNAVAILABLE
+        result["error"] = "kline_agg 缺少 OHLC 列，无法执行数值质量检查"
+        return result
+
+    bad_ohlc = [
+        "(open IS NULL OR high IS NULL OR low IS NULL OR close IS NULL"
+        " OR open <= 0 OR high <= 0 OR low <= 0 OR close <= 0"
+        " OR high < low OR high < open OR high < close"
+        " OR low > open OR low > close)"
+    ]
+    for col in ("volume", "amount"):
+        if col in columns:
+            bad_ohlc.append(f"{col} < 0")
+    where = "period = ? AND (" + " OR ".join(bad_ohlc) + ")"
+    params: list[Any] = [period]
+
+    sample_cols = [
+        col for col in ("wind_code", "trade_date", "open", "high", "low", "close",
+                        "volume", "amount", "source", "adjustment_type")
+        if col in columns
+    ]
+    try:
+        result["invalid_ohlc_count"] = int(conn.execute(
+            f"SELECT COUNT(*) FROM kline_agg WHERE {where}", params
+        ).fetchone()[0])
+        sample_rows = conn.execute(
+            f"SELECT {', '.join(sample_cols)} FROM kline_agg WHERE {where} LIMIT ?",
+            [*params, _MAX_SAMPLE],
+        ).fetchall()
+        result["invalid_ohlc_sample"] = [
+            dict(zip(sample_cols, row)) for row in sample_rows
+        ]
+
+        group_cols = [
+            col for col in (
+                "wind_code", "trade_date", "period", "source", "adjustment_type",
+            )
+            if col in columns
+        ]
+        group_sql = ", ".join(group_cols)
+        dup_row = conn.execute(
+            f"""
+            SELECT COUNT(*), COALESCE(SUM(c - 1), 0)
+            FROM (
+                SELECT {group_sql}, COUNT(*) AS c
+                FROM kline_agg
+                WHERE period = ?
+                GROUP BY {group_sql}
+                HAVING COUNT(*) > 1
+            )
+            """,
+            (period,),
+        ).fetchone()
+        result["duplicate_natural_key_groups"] = int(dup_row[0] or 0)
+        result["duplicate_natural_key_rows"] = int(dup_row[1] or 0)
+
+        dup_sample = conn.execute(
+            f"""
+            SELECT {group_sql}, COUNT(*) AS row_count
+            FROM kline_agg
+            WHERE period = ?
+            GROUP BY {group_sql}
+            HAVING COUNT(*) > 1
+            ORDER BY row_count DESC, wind_code, trade_date
+            LIMIT ?
+            """,
+            (period, _MAX_SAMPLE),
+        ).fetchall()
+        result["duplicate_natural_key_sample"] = [
+            dict(zip([*group_cols, "row_count"], row)) for row in dup_sample
+        ]
+    except sqlite3.Error as exc:
+        result["status"] = COMP_PARTIAL
+        result["error"] = f"日K数值质量检查失败: {exc}"
+    return result
+
+
 def _daily_coverage(conn: sqlite3.Connection, today: str,
                     holidays: Optional[set[str]],
                     workdays: Optional[set[str]]) -> dict[str, Any]:
@@ -142,6 +244,12 @@ def _daily_coverage(conn: sqlite3.Connection, today: str,
         "short_history_count": 0,
         "universe_codes_without_daily": [],
         "universe_total": 0,
+        "invalid_ohlc_count": 0,
+        "invalid_ohlc_sample": [],
+        "duplicate_natural_key_groups": 0,
+        "duplicate_natural_key_rows": 0,
+        "duplicate_natural_key_sample": [],
+        "value_quality": None,
         "freshness": None,
         "reasons": [],
     }
@@ -238,6 +346,7 @@ def _daily_coverage(conn: sqlite3.Connection, today: str,
     short_history.sort(
         key=lambda x: (-x["missing_session_count_proxy"], x["code"])
     )
+    value_quality = _daily_value_quality(conn, DAILY_PERIOD)
 
     universe_total = 0
     missing_universe: list[str] = []
@@ -276,6 +385,18 @@ def _daily_coverage(conn: sqlite3.Connection, today: str,
         "universe_codes_without_daily": missing_universe[:_MAX_SAMPLE],
         "universe_codes_without_daily_count": len(missing_universe),
         "universe_total": universe_total,
+        "invalid_ohlc_count": value_quality.get("invalid_ohlc_count", 0),
+        "invalid_ohlc_sample": value_quality.get("invalid_ohlc_sample", []),
+        "duplicate_natural_key_groups": value_quality.get(
+            "duplicate_natural_key_groups", 0
+        ),
+        "duplicate_natural_key_rows": value_quality.get(
+            "duplicate_natural_key_rows", 0
+        ),
+        "duplicate_natural_key_sample": value_quality.get(
+            "duplicate_natural_key_sample", []
+        ),
+        "value_quality": value_quality,
         "freshness": freshness,
     })
 
@@ -304,6 +425,28 @@ def _daily_coverage(conn: sqlite3.Connection, today: str,
             component["reasons"], "daily_universe_without_kline", "warning",
             f"{len(missing_universe)} 只 stock_master 代码没有日K行",
             count=len(missing_universe), sample=missing_universe[:5],
+        )
+    if value_quality.get("invalid_ohlc_count"):
+        _add_reason(
+            component["reasons"], "daily_invalid_ohlc", "warning",
+            f"{value_quality['invalid_ohlc_count']} 行日K OHLC/成交量字段缺失、非正或高低价关系异常；"
+            "原始数据保留，不自动修正或删除",
+            count=value_quality["invalid_ohlc_count"],
+            sample=value_quality.get("invalid_ohlc_sample", [])[:5],
+        )
+    if value_quality.get("duplicate_natural_key_groups"):
+        _add_reason(
+            component["reasons"], "daily_duplicate_natural_key", "warning",
+            f"{value_quality['duplicate_natural_key_groups']} 个日K自然键存在重复行；"
+            "若来源/复权口径不同则属于预期多版本，需结合 source/adjustment_type 判定",
+            count=value_quality["duplicate_natural_key_groups"],
+            duplicate_rows=value_quality.get("duplicate_natural_key_rows", 0),
+            sample=value_quality.get("duplicate_natural_key_sample", [])[:5],
+        )
+    if value_quality.get("status") == COMP_PARTIAL and value_quality.get("error"):
+        _add_reason(
+            component["reasons"], "daily_value_quality_check_failed", "warning",
+            value_quality["error"],
         )
     return component
 
@@ -744,6 +887,7 @@ def build_coverage_report(
         "ingest": COMP_UNKNOWN, "wind_quota": COMP_UNKNOWN,
         "latest_daily_date": None, "daily_rows": 0, "daily_codes": 0,
         "lagging_codes": 0, "short_history_codes": 0,
+        "invalid_ohlc_rows": 0, "duplicate_natural_key_groups": 0,
         "minute_5m_rows": 0, "minute_5m_codes": 0,
         "minute_5m_latest_ts": None, "incomplete_slot_code_dates": 0,
         "wind_pending": 0, "wind_failed": 0, "ingest_errors_pending": 0,
@@ -828,6 +972,10 @@ def build_coverage_report(
         "daily_codes": daily.get("distinct_codes", 0),
         "lagging_codes": daily.get("lagging_count", 0),
         "short_history_codes": daily.get("short_history_count", 0),
+        "invalid_ohlc_rows": daily.get("invalid_ohlc_count", 0),
+        "duplicate_natural_key_groups": daily.get(
+            "duplicate_natural_key_groups", 0
+        ),
         "minute_5m_rows": minute.get("five_m_rows", 0),
         "minute_5m_codes": minute.get("five_m_codes", 0),
         "minute_5m_latest_ts": minute.get("five_m_latest_ts"),
@@ -857,7 +1005,9 @@ def format_coverage_summary(report: dict[str, Any]) -> str:
         f"status={report.get('status')} "
         f"daily={s.get('daily')} latest={s.get('latest_daily_date')} "
         f"rows={s.get('daily_rows')} codes={s.get('daily_codes')} "
-        f"lagging={s.get('lagging_codes')} minute5m={s.get('minute_5m_rows')} "
+        f"lagging={s.get('lagging_codes')} invalid_ohlc={s.get('invalid_ohlc_rows')} "
+        f"dup_key={s.get('duplicate_natural_key_groups')} "
+        f"minute5m={s.get('minute_5m_rows')} "
         f"wind_pending={s.get('wind_pending')} wind_failed={s.get('wind_failed')} "
         f"reasons={len(report.get('reasons', []))}"
     )

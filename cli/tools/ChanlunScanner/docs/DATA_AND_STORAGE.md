@@ -3,8 +3,8 @@
 ## 1. 行情只读库
 
 - 路径：`/home/user/.doubao/agent_mode/workspace/data/market/data-archive/db/market_archive.sqlite`
-- 体积：约 2.33GiB；`PRAGMA quick_check` 历史核验为 `ok`。
-- 当前主表：`kline_agg`，2026-12-31 实测 **10,586,065 行 / 5,596 只代码**，区间为 2022-06-08 至 2026-12-30。
+- 体积：约 2.33GiB；2027-01-01 11:00 在线备份后 `PRAGMA quick_check=ok`。
+- 当前主表：`kline_agg`，2027-01-01 11:12 实测 **11,229,602 行 / 5,596 只代码**，最新交易日为 `2026-12-30`；2026-12-31 增量仍需单独确认/导入。
 - 主要来源：
   - Wind 前复权：`adjustment_type='0'`，含成交额、换手率、均价等字段。
   - 新浪公开日 K：`adjustment_type='2'`，不复权；部分成交额/换手率字段可能为 NULL。
@@ -27,6 +27,8 @@
 ```
 
 已存在历史整库归档：`archive/20261230-172128/market_archive.sqlite`（约 1.15GiB）。
+
+2027-01-01 wave34 后备份位于 `backups/20270101T031436Z-post-wave34-20270101-1112/market_archive.sqlite`（2,481,049,600 字节，quick_check=ok，11,229,602 行 / 5,596 只 / 最新日 2026-12-30，43 个批次、0 个导入错误）；早前 11:00 快照为 `backups/manual-20270101-1100/market_archive.sqlite`（2,463,313,920 字节）。
 
 仓库内 `data_archive/` 只跟踪清单、脚本和说明；数据库、缓存、导出、日志和大报告默认不入库。
 
@@ -63,13 +65,13 @@ v5 关键变化：`positions.highest_price`、`positions.bars_held`，用于移�
 ### 5.1 行情库
 
 ```bash
-PYTHONPATH=src python3 -m chanlunascan.cli backup \
-  --source "$MARKET_DB" \
-  --target-dir "$DATA_DIR/backups" \
+PYTHONPATH=src python3 scripts/backup_market_db.py \
+  --db "$MARKET_DB" \
+  --out-dir "$DATA_DIR/backups" \
   --label daily
 ```
 
-备份使用 SQLite online backup，并写 `<file>.manifest.json`（路径、字节数、SHA256、时间、表行数和状态）。`--keep` 只记录保留策略，显式 `--prune` 才会删除旧备份。
+也可使用 Scanner 内置 `backup` 命令；两者都不应在未确认保留策略时删除旧备份。脚本写入 `manifest.json`（路径、字节数、时间、关键表行数和 quick_check）；若需要 SHA256，可另行对备份文件计算并追加 manifest。
 
 整库归档脚本：
 

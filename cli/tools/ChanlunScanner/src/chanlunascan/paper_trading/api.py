@@ -363,6 +363,7 @@ def _latest_walk_forward(config: Optional[dict[str, Any]]) -> dict[str, Any]:
         "selected_fold_count": summary.get("selected_fold_count"),
         "no_selection_fold_count": summary.get("no_selection_fold_count"),
         "parameter_stability": summary.get("parameter_stability"),
+        "robustness_gate": summary.get("robustness_gate"),
         "selected_parameter_frequency": summary.get("selected_parameter_frequency"),
         "aggregate": aggregate,
         "continuous_portfolio": continuous,

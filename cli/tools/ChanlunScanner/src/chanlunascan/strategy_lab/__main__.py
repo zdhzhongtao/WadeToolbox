@@ -96,6 +96,16 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Walk-forward 每折样本外窗口交易日数")
     parser.add_argument("--step-days", type=int, default=None,
                         help="滚动步长；默认等于样本外窗口，样本外区间不重叠")
+    parser.add_argument("--stability-min-folds", type=int, default=6,
+                        help="稳健性门槛要求的最少可评估 OOS 折数")
+    parser.add_argument("--stability-min-positive-ratio", type=float, default=0.5,
+                        help="稳健性门槛要求的最低正收益折占比")
+    parser.add_argument("--stability-max-param-change-rate", type=float, default=0.75,
+                        help="相邻折参数切换率超过该值时给出参数漂移警告")
+    parser.add_argument("--stability-decay-window-folds", type=int, default=3,
+                        help="近端/早期收益衰减比较窗口")
+    parser.add_argument("--stability-return-decay-ratio", type=float, default=0.5,
+                        help="近端平均收益相对早期低于该比例时标记衰减")
     parser.add_argument("--continuous-portfolio", action=argparse.BooleanOptionalAction,
                         default=True,
                         help="滚动 Walk-forward 跨折结转现金、持仓、挂单和净值；"
@@ -145,6 +155,11 @@ def main(argv: Optional[list[str]] = None) -> int:
             objective=args.objective,
             continuous_portfolio=args.continuous_portfolio,
             initial_equity=args.initial_equity,
+            stability_min_folds=args.stability_min_folds,
+            stability_min_positive_ratio=args.stability_min_positive_ratio,
+            stability_max_param_change_rate=args.stability_max_param_change_rate,
+            stability_decay_window_folds=args.stability_decay_window_folds,
+            stability_return_decay_ratio=args.stability_return_decay_ratio,
         )
     else:
         dates = sorted(df["trade_date"].astype(str).unique().tolist())

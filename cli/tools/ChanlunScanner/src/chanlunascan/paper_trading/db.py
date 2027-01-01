@@ -16,11 +16,16 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
 SCHEMA_VERSION = 5
+
+# 标准库 HTTPServer 每请求独立建连；SQLite DDL 并发执行会出现 database is locked。
+# 同进程内串行化迁移，跨进程仍由 busy_timeout 和 SQLite 事务处理。
+_MIGRATION_LOCK = threading.Lock()
 
 
 def _resolve_schema_file() -> Path:
@@ -76,9 +81,11 @@ def connect(db_path: str | Path, *, migrate: bool = True) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(str(path), timeout=30)
     con.row_factory = sqlite3.Row
+    con.execute("PRAGMA busy_timeout = 30000")
     con.execute("PRAGMA foreign_keys = ON")
     if migrate:
-        migrate_schema(con)
+        with _MIGRATION_LOCK:
+            migrate_schema(con)
     return con
 
 

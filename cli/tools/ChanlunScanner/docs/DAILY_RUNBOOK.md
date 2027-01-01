@@ -33,12 +33,15 @@ PYTHONPATH=src python3 -m chanlunascan.cli data-quality \
 - `minute5m`：5m 行数；为 0 时分钟信号不可用，nightly 应降级为日 K 扫描。
 - `wind_pending` / `wind_failed`：Wind 导出状态；额度恢复后再导入，不重复发起超额度请求。
 
-需要完整 JSON 或 SHA256 时：
+需要完整 JSON、SHA256 或权威主数据匹配时：
 
 ```bash
 PYTHONPATH=src python3 -m chanlunascan.cli data-quality \
-  --db "$MARKET_DB" --hash
+  --db "$MARKET_DB" --hash \
+  --master-events "$DATA_DIR/master-data/events.csv"
 ```
+
+`--master-events` 支持 CSV/JSON/JSONL，必需字段为 `wind_code,effective_date,event_type`；事件类型包括 `suspension/resumption/delisting/listing/limit_rule/adjustment_factor/corporate_action`。没有快照或代码未匹配时仍标记 `unconfirmed`，不要把滞后代码直接定性为停牌或退市。
 
 ## 3. Wind 增量与 5m 导入
 
@@ -191,13 +194,13 @@ $PAPER_CLI --db "$PAPER_DB" \
 ### 7.1 行情库在线备份
 
 ```bash
-PYTHONPATH=src python3 -m chanlunascan.cli backup \
-  --source "$MARKET_DB" \
-  --target-dir "$DATA_DIR/backups" \
+PYTHONPATH=src python3 scripts/backup_market_db.py \
+  --db "$MARKET_DB" \
+  --out-dir "$DATA_DIR/backups" \
   --label daily
 ```
 
-默认不清理旧备份；只有显式传入 `--keep N --prune` 时才会按保留策略删除。真实 2.33GiB 库备份前确认磁盘空间和维护窗口。
+脚本使用 SQLite backup API 获得一致快照，随后执行 `PRAGMA quick_check`、关键表行数核对并写 `manifest.json`。默认不清理旧备份；只有显式保留策略时才删除旧备份。真实 2.33GiB 库备份前确认磁盘空间和写入窗口。恢复演练必须先复制到独立路径，对副本做 quick_check、行数和应用层查询；确认无误前不要覆盖在用库。
 
 ### 7.2 业务库导出
 
@@ -210,13 +213,22 @@ PYTHONPATH=src python3 -m chanlunascan.paper_trading.cli \
 
 导出包含 manifest；恢复演练应使用全新 SQLite 库验证 schema 版本、行数和关键记录。
 
+### 7.3 浏览器核心路径冒烟
+
+```bash
+RUN_BROWSER_E2E=1 PYTHONPATH=src python3 scripts/e2e_paper_dashboard.py \
+  --screenshot .scratch/e2e/paper-dashboard.png
+```
+
+脚本使用临时模拟盘和合成行情，启动本机 Web 服务并由系统 Chromium 完成登录、创建任务、刷新后台总览。它是核心路径冒烟，不替代完整 E2E 回归；若 Playwright 自带浏览器缺失，可用 `--chromium /usr/local/bin/chromium` 或设置 `CHROMIUM_PATH`。
+
 ## 8. 明天建议顺序
 
-1. `data-quality --summary`：确认最新交易日、滞后代码、Wind 状态和分钟行数。
-2. Wind 额度恢复后导入增量日 K；如 5m 权限恢复，再导入分钟数据并聚合。
-3. 再次质量核验，确认批次无错误、分钟聚合非空。
+1. `data-quality --summary`：确认最新交易日、滞后代码、Wind 状态、分钟行数和可选权威事件匹配。
+2. 先补齐 2026-12-31 增量日 K 并核对批次/错误；若 5m 权限和批量导出可用，再导入分钟数据并聚合。
+3. 再次质量核验，确认批次无错误、分钟聚合非空；失败代码保留原因，不把空分钟库说成已恢复。
 4. 小样本验证策略、适配评分、风控等待和 resume；不要直接把小样本结果外推到全市场。
-5. 确认磁盘和维护窗口后，再执行行情库备份、业务库导出/恢复演练。
-6. 数据和小样本通过后，再决定是否全市场重跑或 resume 现有任务。
+5. 旧性能业务库迁移前先备份/导出，迁移后核对 schema、表数、job/版本/成交记录，再决定全市场复跑。
+6. 行情库备份已可由 `scripts/backup_market_db.py` 完成；独立恢复演练、业务库恢复、异地备份和真实告警需另设维护窗口。
 
 任何删除数据库/报告、真实外发、付费拉数、修改外部 cron、推送 `main/master` 或接入交易的动作，都必须先确认。

@@ -25,6 +25,7 @@ from typing import Any, Optional
 
 from .calendar import is_trading_day
 from .quality import freshness_status
+from .master_data import classify_lagging_codes, load_master_events
 
 #: 整体状态。
 STATUS_OK = "ok"
@@ -840,6 +841,57 @@ def _data_version(db_path: Path, include_hash: bool) -> dict[str, Any]:
     return version
 
 
+def _attach_master_events(
+    daily: dict[str, Any], master_events_path: Optional[str | Path], today: str
+) -> dict[str, Any]:
+    """把可选权威主数据快照匹配到滞后代码；缺失/损坏不阻断行情报告。"""
+    if not master_events_path:
+        return {
+            "status": COMP_UNKNOWN,
+            "available": False,
+            "reason": "未提供权威主数据/公司行动快照；停牌、退市、复权和涨跌停仍不能自动定性。",
+        }
+    try:
+        master = load_master_events(master_events_path)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        return {
+            "status": COMP_PARTIAL,
+            "available": False,
+            "path": str(master_events_path),
+            "reason": f"权威主数据快照读取失败：{exc}",
+        }
+
+    lagging_rows = daily.get("lagging_codes") or []
+    lagging_codes = []
+    for row in lagging_rows:
+        if isinstance(row, dict):
+            code = row.get("wind_code") or row.get("code")
+        else:
+            code = row
+        if code:
+            lagging_codes.append(str(code))
+    classifications = classify_lagging_codes(
+        lagging_codes, master, as_of=today
+    )
+    counts = Counter(
+        item["classification"] for item in classifications.values()
+    )
+    daily["master_event_classification"] = classifications
+    return {
+        "status": COMP_OK if master["error_count"] == 0 else COMP_PARTIAL,
+        "available": True,
+        "path": master["path"],
+        "total_rows": master["total_rows"],
+        "valid_events": master["valid_events"],
+        "error_count": master["error_count"],
+        "codes": len(master["codes"]),
+        "lagging_sample_classified": len(classifications),
+        "classification_counts": dict(counts),
+        "errors": master["errors"][:_MAX_SAMPLE],
+        "note": "仅匹配报告中的滞后代码样本；未匹配项仍为 unconfirmed，不推断停牌/退市。",
+    }
+
+
 # --------------------------------------------------------------------------- #
 # 主入口
 # --------------------------------------------------------------------------- #
@@ -852,6 +904,7 @@ def build_coverage_report(
     workdays: Optional[set[str]] = None,
     wind_state_path: Optional[str | Path] = None,
     quota_manifest_path: Optional[str | Path] = None,
+    master_events_path: Optional[str | Path] = None,
     include_hash: bool = False,
 ) -> dict[str, Any]:
     """生成机器可读的数据新鲜度/覆盖报告。
@@ -877,6 +930,7 @@ def build_coverage_report(
         "minute": None,
         "ingest": None,
         "wind_quota": None,
+        "master_data": None,
         "data_version": None,
         "reasons": [],
         "summary": {},
@@ -891,6 +945,8 @@ def build_coverage_report(
         "minute_5m_rows": 0, "minute_5m_codes": 0,
         "minute_5m_latest_ts": None, "incomplete_slot_code_dates": 0,
         "wind_pending": 0, "wind_failed": 0, "ingest_errors_pending": 0,
+        "master_events_valid": 0, "master_events_errors": 0,
+        "confirmed_suspension_codes": 0, "confirmed_delisting_codes": 0,
     }
 
     def _attach_wind() -> None:
@@ -939,6 +995,17 @@ def build_coverage_report(
     finally:
         conn.close()
 
+    master_data = _attach_master_events(daily, master_events_path, today_str)
+    if master_data.get("status") == COMP_PARTIAL:
+        _add_reason(
+            report["reasons"],
+            "master_data_partial",
+            "warning",
+            master_data.get("reason") or "权威主数据快照存在错误或不可读",
+            path=master_data.get("path"),
+            error_count=master_data.get("error_count"),
+        )
+
     if wind_state_path is None:
         # 常规布局：<archive>/db/market_archive.sqlite -> <archive>/logs/wind_fetch_state.json
         logs_state = path.resolve().parent.parent / "logs" / "wind_fetch_state.json"
@@ -950,6 +1017,7 @@ def build_coverage_report(
     report["minute"] = minute
     report["ingest"] = ingest
     report["wind_quota"] = wind_quota
+    report["master_data"] = master_data
 
     reasons: list[dict[str, Any]] = []
     for block in (daily, minute, ingest, wind_quota):
@@ -982,6 +1050,14 @@ def build_coverage_report(
         "incomplete_slot_code_dates": minute.get("incomplete_slot_date_count", 0),
         "wind_pending": wind_quota.get("pending", 0),
         "wind_failed": wind_quota.get("failed", 0),
+        "master_events_valid": master_data.get("valid_events", 0),
+        "master_events_errors": master_data.get("error_count", 0),
+        "confirmed_suspension_codes": master_data.get(
+            "classification_counts", {}
+        ).get("confirmed_suspension", 0),
+        "confirmed_delisting_codes": master_data.get(
+            "classification_counts", {}
+        ).get("confirmed_delisting", 0),
         "ingest_errors_pending": ingest.get("errors_by_retry_status", {}).get("pending", 0),
     }
     report["summary"] = summary

@@ -1792,6 +1792,7 @@ async function loadPaperOverview(forceRefresh = false) {
       paperCard("滚动折数", wf.fold_count ?? "-") +
       paperCard("已选参折", wf.selected_fold_count ?? "-") +
       paperCard("参数稳定性", escapeHtml(wf.parameter_stability || "-")) +
+      paperCard("稳健性门禁", escapeHtml(wf.robustness_gate?.status || "-")) +
       paperCard("连续期末权益", c.final_equity === undefined || c.final_equity === null ? "-" : fmtNum(c.final_equity, 0)) +
       paperCard("连续净值天数", c.equity_curve_days ?? "-") +
       paperCard("OOS几何近似", agg.compounded_oos_return_approx === undefined || agg.compounded_oos_return_approx === null ? "-" : fmtNum(agg.compounded_oos_return_approx * 100, 2) + "%") +

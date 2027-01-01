@@ -388,6 +388,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--wind-state", help="Wind 抓取状态 JSON 路径（默认自动发现 logs/wind_fetch_state.json）"
     )
     quality_parser.add_argument(
+        "--master-events",
+        help="可选权威主数据/公司行动 CSV/JSON/JSONL 快照，用于解释滞后代码",
+    )
+    quality_parser.add_argument(
         "--hash", action="store_true",
         help="计算整库 SHA256（大库有读盘成本，默认只记录大小/mtime）",
     )
@@ -723,6 +727,7 @@ def _cmd_data_quality(config: dict[str, Any], args: argparse.Namespace) -> int:
         holidays=holidays,
         workdays=workdays,
         wind_state_path=wind_state,
+        master_events_path=getattr(args, "master_events", None),
         include_hash=bool(getattr(args, "hash", False)),
     )
     if getattr(args, "summary", False):

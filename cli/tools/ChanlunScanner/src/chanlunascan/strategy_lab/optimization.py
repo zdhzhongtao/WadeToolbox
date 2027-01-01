@@ -29,6 +29,7 @@ from .adapter import (
     run_backtest,
 )
 from .bt.strategies import run_strategy
+from .stability import assess_walk_forward_stability
 
 DEFAULT_MIN_TRAIN_DAYS = 20
 DEFAULT_MIN_TRAIN_TRADES = 5
@@ -592,6 +593,11 @@ def run_walk_forward_search(
     continuous_portfolio: bool = False,
     initial_state: Optional[dict[str, Any]] = None,
     initial_equity: Optional[float] = None,
+    stability_min_folds: int = 6,
+    stability_min_positive_ratio: float = 0.5,
+    stability_max_param_change_rate: float = 0.75,
+    stability_decay_window_folds: int = 3,
+    stability_return_decay_ratio: float = 0.5,
 ) -> WalkForwardResult:
     """滚动窗口 Walk-forward：每折只在训练窗选参，在紧随其后的样本外窗评估。
 
@@ -819,6 +825,21 @@ def run_walk_forward_search(
     else:
         stability = "changing_parameters"
 
+    robustness_gate = assess_walk_forward_stability(
+        fold_rows,
+        min_folds=stability_min_folds,
+        min_positive_fold_ratio=stability_min_positive_ratio,
+        max_parameter_change_rate=stability_max_param_change_rate,
+        decay_window_folds=stability_decay_window_folds,
+        return_decay_ratio=stability_return_decay_ratio,
+    )
+    if robustness_gate["blockers"]:
+        stability = "not_ready"
+    elif robustness_gate["warnings"]:
+        stability = "watch"
+    elif robustness_gate["status"] == "candidate":
+        stability = "robustness_gate_candidate"
+
     if no_selection_folds:
         warnings.append(f"{no_selection_folds} 个滚动折没有满足条件的训练段参数，已保留为空选参折。")
     if window_meta["overlapping_oos"]:
@@ -833,6 +854,8 @@ def run_walk_forward_search(
         warnings.append("部分折缺少可计算的 OOS 收益率，几何复利拼接结果未生成或仅基于可用折。")
     if compound_return is not None and compound_return < 0:
         warnings.append("滚动折 OOS 几何复利近似收益为负；这是真实负期望结果，不应通过事后调参包装。")
+    warnings.extend(robustness_gate["blockers"])
+    warnings.extend(robustness_gate["warnings"])
 
     summary = {
         "mode": "walk_forward",
@@ -843,6 +866,7 @@ def run_walk_forward_search(
         "selected_fold_count": len(selected_folds),
         "no_selection_fold_count": no_selection_folds,
         "parameter_stability": stability,
+        "robustness_gate": robustness_gate,
         "selected_parameter_frequency": parameter_frequency,
         "selected_params_by_fold": selected_params,
         "aggregate": {

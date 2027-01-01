@@ -5,7 +5,7 @@
 - 全局 ``nightly.lock`` 用 ``fcntl.flock`` 互斥（进程退出自动释放），
   锁文件内保存 run_id/pid/心跳；``heartbeat`` 定期更新。
 - 每次运行在 ``runs/<run_id>.json`` 落完整记录，``index.json`` 保留最近
-  若干次摘要；状态机：``running -> success/failed/interrupted``。
+  若干次摘要；状态机：``running -> success/partial/failed/interrupted/skipped``。
 - 新进程拿到锁时，若上一次仍是 ``running``（崩溃/被杀），将其标记为
   ``interrupted`` 且 ``recoverable=true``，并在新运行记录中写 ``takeover_of``。
 - 所有 JSON 原子写（tmp + ``os.replace``），损坏时回退空索引，不阻塞运行。
@@ -29,8 +29,10 @@ STATUS_SUCCESS = "success"
 STATUS_PARTIAL = "partial"
 STATUS_FAILED = "failed"
 STATUS_INTERRUPTED = "interrupted"
+STATUS_SKIPPED = "skipped"
 TERMINAL_STATUSES = (
     STATUS_SUCCESS, STATUS_PARTIAL, STATUS_FAILED, STATUS_INTERRUPTED,
+    STATUS_SKIPPED,
 )
 
 INDEX_NAME = "index.json"
@@ -173,6 +175,7 @@ class NightlyRunStore:
             "elapsed_seconds": record.get("elapsed_seconds"),
             "counts": record.get("counts"),
             "error_summary": record.get("error_summary"),
+            "skip_reason": record.get("skip_reason"),
             "data_quality": record.get("data_quality"),
             "rerun_of": record.get("rerun_of"),
             "takeover_of": record.get("takeover_of"),
@@ -385,7 +388,7 @@ class NightlyRunStore:
             record["elapsed_seconds"] = elapsed_seconds
         if extra:
             record.update(extra)
-        if status in (STATUS_SUCCESS, STATUS_PARTIAL):
+        if status in (STATUS_SUCCESS, STATUS_PARTIAL, STATUS_SKIPPED):
             record["recoverable"] = False
         self._save_run(record)
         self._append_index(record)

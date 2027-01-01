@@ -147,7 +147,17 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "benchmark_code": "000300.SH",
         "starting_holding": [],
     },
-    "holidays": {"dates": [], "workdays": []},
+    "holidays": {
+        "enabled": True,
+        "dates": [],
+        "workdays": [],
+        # 可选离线交易所日历缓存（JSON/CSV）；相对路径按本配置文件目录解析。
+        "calendar_file": None,
+        # fail_closed：日历文件/日期配置无法解析时，定时任务跳过并记录原因；
+        # warn_run：仅记录警告并回退到周末规则与已解析的内联日期，继续执行。
+        "on_error": "fail_closed",
+        "weekend_closed": True,
+    },
     "news": {
         "enabled": False,
         "weight": 0.0,
@@ -168,6 +178,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "nightly": {
         "enabled": True,
         "run_time": "17:30",
+        # 非交易日（周末、配置节假日/交易所日历休市）不跑扫描、不生成日报。
+        # 手动补跑可传 --force / --ignore-trading-calendar 显式绕过。
+        "skip_non_trading_days": True,
         "levels": ["60m", "30m", "15m", "5m"],
         "minute_history_days": 15,
         "max_minute_codes": 0,
@@ -262,6 +275,7 @@ _CONFIG_RELATIVE_KEYS = (
     ("pool", "external_list_file"),
     ("data", "cache_dir"),
     ("data", "sqlite_path"),
+    ("holidays", "calendar_file"),
     ("report", "out_dir"),
     ("tracking", "ledger_file"),
     ("portfolio", "state_file"),

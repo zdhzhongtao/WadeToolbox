@@ -87,6 +87,29 @@ PYTHONPATH=src python3 -m chanlunascan.cli nightly \
   --dry-run
 ```
 
+交易日闸门默认开启。周末、`holidays.dates` 或 `holidays.calendar_file` 中标记为休市的日期会在数据更新和扫描前结束，运行台账状态为 `skipped`，并在日期目录写入 `nightly_<YYYY-MM-DD>.skipped.json`；该文件只记录跳过原因、日历来源和计数，不是信号日报，也不会写信号台账或推送新信号；夜间运行台账仍会保留这次 skipped 记录。
+
+日历配置示例：
+
+```json
+{
+  "holidays": {
+    "enabled": true,
+    "dates": ["2027-01-01", "2027-01-02", "2027-01-03"],
+    "workdays": [],
+    "calendar_file": "config/ashare_calendar_2027.json",
+    "on_error": "fail_closed",
+    "weekend_closed": true
+  },
+  "nightly": {"skip_non_trading_days": true}
+}
+```
+
+- `workdays` 只放交易所明确开市的调休补班日；国务院行政调休的周末上班日若交易所仍休市，不要填入。
+- `calendar_file` 支持 JSON（`holidays/dates/closed_dates` 与 `workdays/trading_workdays/open_dates`）或 CSV（`date,type` / `date,is_trading_day`）。
+- `on_error="fail_closed"`（默认）时，日历文件缺失、无法解析或日期格式错误会按 `calendar_unavailable` 跳过；`warn_run` 仅用于明确接受“周末规则 + 已解析内联日期”降级的场景，此时运行结果保留 `load_error` 和警告。
+- 手动补跑休市日可加 `--force` 或等价的 `--ignore-trading-calendar`；该开关只绕过交易日闸门，不绕过运行锁、台账幂等或数据质量检查。
+
 nightly 会执行质量检查、日 K 扫描、可用分钟聚合、台账幂等写入和报告归档。报告目录通常为：
 
 ```text

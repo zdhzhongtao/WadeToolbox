@@ -341,6 +341,13 @@ def build_parser() -> argparse.ArgumentParser:
     nightly_parser.add_argument("--no-fetch", action="store_true",
                                 help="跳过配置的数据更新命令")
     nightly_parser.add_argument("--fetch-command", help="临时覆盖数据更新命令")
+    nightly_parser.add_argument(
+        "--force",
+        "--ignore-trading-calendar",
+        dest="ignore_trading_calendar",
+        action="store_true",
+        help="忽略周末/节假日交易日闸门，仅用于显式手动补跑；定时任务默认启用跳过",
+    )
 
     agg_parser = subparsers.add_parser(
         "aggregate-minutes",
@@ -560,6 +567,9 @@ def _cmd_nightly(config: dict[str, Any], args: argparse.Namespace) -> int:
         run_date=getattr(args, "date", None),
         dry_run=bool(getattr(args, "dry_run", False)),
         fetch_command=fetch_command,
+        ignore_trading_calendar=bool(
+            getattr(args, "ignore_trading_calendar", False)
+        ),
     )
     print(json.dumps(summary, ensure_ascii=False, indent=2, default=str))
     return 0 if summary.get("status") != "failed" else 1

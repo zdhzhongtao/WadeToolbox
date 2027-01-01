@@ -75,6 +75,17 @@ PYTHONPATH=src python3 -m chanlunascan.cli nightly \
 
 nightly 只做本地计算和报告；仓库内 CLI 不联网、不直连 Wind。每日增量和 5m 数据需由授权代理侧导出后，通过 `data_archive/scripts/ingest_wind_export.py` 幂等入库。
 
+nightly 入口默认启用交易日闸门：周末、`holidays.dates` 命中的休市日，或本地交易所日历文件中的休市日会记录为 `skipped` 并写入 `nightly_<日期>.skipped.json`，不会跑扫描、写信号台账或生成误导性的新信号日报；任务心跳和运行台账仍保留。手动补跑可显式绕过：
+
+```bash
+PYTHONPATH=src python3 -m chanlunascan.cli nightly \
+  --config .scratch/nightly/full_config.json \
+  --force
+# 等价别名：--ignore-trading-calendar
+```
+
+节假日配置支持内联日期、交易所调休开市日 `workdays`，以及 JSON/CSV 离线日历缓存 `holidays.calendar_file`。注意：国务院行政调休的周末上班日不等于 A 股开市日；只有交易所公告明确开市时才写入 `workdays`。日历文件或日期配置无法解析时，默认 `holidays.on_error="fail_closed"`，定时任务按 `calendar_unavailable` 跳过；如确认要在日历故障时按周末规则和已解析日期继续，可设为 `warn_run`，但运行结果会保留警告。
+
 完整盘后核验、Wind 导入、分钟聚合、备份、业务库导出和明天恢复顺序见 [`docs/DAILY_RUNBOOK.md`](docs/DAILY_RUNBOOK.md)。
 
 ## 5. 策略、模拟盘与后台

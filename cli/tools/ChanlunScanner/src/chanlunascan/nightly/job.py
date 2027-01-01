@@ -37,12 +37,18 @@ from ..chanlun.multilevel import (
     analyze_multi_level,
     envelope_to_candidate,
 )
+from ..data.calendar import (
+    CalendarConfigError,
+    TradingCalendar,
+    load_trading_calendar,
+)
 from ..data.coverage import build_coverage_report
 from ..data.minutes import FREQ_5M, TARGET_FREQS, aggregate_minutes
 from ..data.minute_store import MinuteStore
 from ..data.quality import check_minute_bars, freshness_status
 from ..data.sqlite_provider import SqliteKlineProvider
 from ..nightly.runstate import (
+    STATUS_SKIPPED,
     NightlyRunStore,
     RunLocked,
     file_entry,
@@ -115,6 +121,7 @@ def _record_nightly_app_log(
             "run_date": (summary or {}).get("run_date"),
             "run_id": (summary or {}).get("run_id"),
             "status": (summary or {}).get("status"),
+            "skip_reason": (summary or {}).get("skip_reason"),
             "counts": (summary or {}).get("counts"),
             "data_quality": (summary or {}).get("data_quality"),
             "freshness": (summary or {}).get("freshness"),
@@ -485,6 +492,108 @@ def scan_minute_levels(
 
 
 # --------------------------------------------------------------------------- #
+# 交易日闸门
+# --------------------------------------------------------------------------- #
+
+def _evaluate_trading_calendar(
+    config: dict[str, Any],
+    run_date: str,
+    *,
+    force: bool = False,
+) -> tuple[dict[str, Any], Optional[TradingCalendar]]:
+    """评估夜间任务是否应跳过；显式手动开关优先于所有日历规则。"""
+    night_cfg = config.get("nightly", {}) or {}
+    holiday_cfg = config.get("holidays", {}) or {}
+    gate_enabled = bool(night_cfg.get("skip_non_trading_days", True))
+    info: dict[str, Any] = {
+        "enabled": gate_enabled,
+        "forced": bool(force),
+        "calendar_source": None,
+        "warnings": [],
+        "decision": None,
+    }
+
+    if not gate_enabled:
+        info["decision"] = {
+            "is_trading_day": True,
+            "reason": "calendar_gate_disabled",
+            "date": run_date,
+        }
+        return info, None
+
+    if force:
+        info["decision"] = {
+            "is_trading_day": True,
+            "reason": "manual_force",
+            "date": run_date,
+        }
+        return info, None
+
+    on_error = str(
+        holiday_cfg.get("on_error")
+        or night_cfg.get("calendar_on_error")
+        or "fail_closed"
+    ).strip().lower()
+    warn_run = on_error in {
+        "warn", "warn_run", "warn_and_run", "allow", "continue", "run",
+    }
+    strict = not warn_run
+
+    try:
+        calendar = load_trading_calendar(config, strict=strict)
+    except CalendarConfigError as exc:
+        info.update({
+            "calendar_source": "unavailable",
+            "load_error": str(exc),
+            "warnings": [str(exc)],
+            "decision": {
+                "is_trading_day": False,
+                "reason": "calendar_unavailable",
+                "date": run_date,
+                "error": str(exc),
+            },
+        })
+        return info, None
+
+    decision = calendar.decide(run_date)
+    info.update({
+        "calendar_source": calendar.source,
+        "source_path": str(calendar.source_path) if calendar.source_path else None,
+        "loaded_at": calendar.loaded_at,
+        "warnings": list(calendar.warnings),
+        "load_error": calendar.load_error,
+        "holiday_count": len(calendar.holidays),
+        "workday_count": len(calendar.workdays),
+        "weekend_closed": calendar.weekend_closed,
+        "decision": decision,
+    })
+    return info, calendar
+
+
+def _write_skip_artifact(
+    out_dir: Path,
+    summary: dict[str, Any],
+) -> tuple[Path, Path]:
+    """写入明确标注 skipped 的机器可读结果；不生成扫描日报/信号产物。"""
+    skip_path = out_dir / f"nightly_{summary['run_date']}.skipped.json"
+    _write_json(skip_path, summary)
+    manifest = write_artifacts_manifest(
+        out_dir,
+        {
+            "run_date": summary["run_date"],
+            "run_id": summary.get("run_id"),
+            "status": STATUS_SKIPPED,
+            "generated_at": summary.get("finished_at"),
+            "skip_reason": summary.get("skip_reason"),
+            "artifacts": {
+                "skip_json": file_entry(skip_path),
+            },
+        },
+    )
+    return skip_path, manifest
+
+
+# --------------------------------------------------------------------------- #
 # 主入口
 # --------------------------------------------------------------------------- #
 
@@ -497,6 +606,7 @@ def run_nightly(
     run_date: Optional[str] = None,
     dry_run: bool = False,
     fetch_command: Optional[str] = None,
+    ignore_trading_calendar: bool = False,
 ) -> dict[str, Any]:
     """执行一次夜间任务。返回汇总 dict（含产物路径与状态）。
 
@@ -548,6 +658,79 @@ def run_nightly(
     }
 
     try:
+        # 0) 交易日闸门：非交易日只记录 skipped 心跳/结果，不抓取、不扫描、不生成信号日报。
+        run_store.heartbeat("trading_calendar")
+        calendar_info, _calendar = _evaluate_trading_calendar(
+            config, run_date, force=ignore_trading_calendar
+        )
+        summary["calendar"] = calendar_info
+        decision = calendar_info.get("decision") or {}
+        if calendar_info.get("enabled") and not decision.get("is_trading_day", True):
+            skip_reason = str(decision.get("reason") or "non_trading_day")
+            finished_at = now.isoformat(timespec="seconds")
+            counts = {
+                "skipped": 1,
+                "daily_buy": 0,
+                "daily_sell": 0,
+                "daily_watch": 0,
+                "daily_errors": 0,
+                "minute_active": 0,
+                "minute_filtered": 0,
+                "minute_invalidated": 0,
+                "errors": 0,
+                "csv_rows": 0,
+            }
+            skip_summary = {
+                **summary,
+                "status": STATUS_SKIPPED,
+                "skipped": True,
+                "skip_reason": skip_reason,
+                "finished_at": finished_at,
+                "elapsed_seconds": round(time.perf_counter() - started, 2),
+                "counts": counts,
+                "data_update": {
+                    "status": "skipped",
+                    "reason": "trading_calendar_gate",
+                },
+                "freshness": None,
+                "files": {},
+                "notify": {
+                    "webhook": "skipped",
+                    "reason": skip_reason,
+                    "new_signals": 0,
+                },
+            }
+            skip_path, manifest_path = _write_skip_artifact(out_dir, skip_summary)
+            skip_summary["files"] = {
+                "skip_json": str(skip_path),
+                "artifacts_manifest": str(manifest_path),
+            }
+            run_store.finish(
+                STATUS_SKIPPED,
+                counts=counts,
+                files=skip_summary["files"],
+                notify=skip_summary["notify"],
+                elapsed_seconds=skip_summary["elapsed_seconds"],
+                extra={
+                    "skip_reason": skip_reason,
+                    "calendar": calendar_info,
+                    "finished_at": finished_at,
+                },
+            )
+            logger.info(
+                "nightly run skipped date=%s reason=%s source=%s",
+                run_date,
+                skip_reason,
+                calendar_info.get("calendar_source"),
+            )
+            _record_nightly_app_log(
+                config,
+                level="INFO",
+                message=f"夜间任务跳过：{skip_reason}",
+                summary=skip_summary,
+            )
+            return skip_summary
+
         # 1) 数据更新（可选，失败不中断）
         command = fetch_command if fetch_command is not None else night_cfg.get("fetch_command", "")
         fetch_result = _run_fetch_command(

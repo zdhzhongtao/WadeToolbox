@@ -27,9 +27,22 @@
     "enabled": true,
     "ledger_file": "../data_archive/runtime/nightly_signals.json"
   },
+  "holidays": {
+    "enabled": true,
+    "dates": [
+      "2027-01-01",
+      "2027-01-02",
+      "2027-01-03"
+    ],
+    "workdays": [],
+    "calendar_file": "ashare_calendar_2027.json",
+    "on_error": "fail_closed",
+    "weekend_closed": true
+  },
   "nightly": {
     "enabled": true,
     "run_time": "17:30",
+    "skip_non_trading_days": true,
     "levels": ["60m", "30m", "15m", "5m"],
     "minute_history_days": 15,
     "max_minute_codes": 0,

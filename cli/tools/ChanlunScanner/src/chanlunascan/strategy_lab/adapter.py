@@ -265,7 +265,12 @@ def run_backtest(req: BacktestRequest) -> BacktestResult:
     if req.compute_metrics and not raw["equity"].empty:
         try:
             from .bt.metrics import equity_metrics  # 延迟导入（matplotlib 非必需）
-            metrics = equity_metrics(raw["equity"], raw["trades"])
+            metrics = equity_metrics(
+                raw["equity"],
+                raw["trades"],
+                req.initial_cash,
+                label=req.strategy_name,
+            )
         except Exception as exc:  # noqa: BLE001 - 指标失败不影响主结果
             metrics = {"error": f"metrics unavailable: {exc}"}
 

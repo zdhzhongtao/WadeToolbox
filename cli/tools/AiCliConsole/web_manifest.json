@@ -72,6 +72,7 @@
       "id": "control-plane",
       "label": "控制面",
       "commands": [
+        "archive-view",
         "hub-view",
         "mem-view",
         "pack-view"
@@ -1607,6 +1608,141 @@
           "required": true
         }
       ]
+    },
+    {
+      "id": "archive-view",
+      "argv": [
+        "archive",
+        "view"
+      ],
+      "label": "知识库（归档 + 报表）",
+      "description": "三态会话列表（已存 ✓ / 推荐存 ★ / 未存）+ 一键存收件箱；知识库报表三块与来源占比",
+      "mode": "read",
+      "output": "json",
+      "auto_run": true,
+      "hide_form": true,
+      "view": "archive",
+      "view_path": "webui/views/archive.js",
+      "params": [
+        {
+          "name": "status",
+          "label": "状态筛选",
+          "kind": "option",
+          "flag": "--status",
+          "type": "enum",
+          "enum": [
+            "all",
+            "recommended",
+            "unsaved",
+            "archived",
+            "saved"
+          ],
+          "default": "all"
+        },
+        {
+          "name": "limit",
+          "label": "返回条数",
+          "kind": "option",
+          "flag": "--limit",
+          "type": "int",
+          "default": 100
+        },
+        {
+          "name": "tab",
+          "label": "页签",
+          "kind": "option",
+          "flag": "--tab",
+          "type": "enum",
+          "enum": [
+            "sessions",
+            "report"
+          ],
+          "default": "sessions"
+        }
+      ]
+    },
+    {
+      "id": "archive-save",
+      "argv": [
+        "archive",
+        "save"
+      ],
+      "label": "归档会话到知识库收件箱",
+      "description": "把指定会话（单条 / 批量 / 全部推荐 / 当前会话）转为带 frontmatter 的 Markdown 落入 _ai/01-收件箱，台账去重",
+      "mode": "write",
+      "menu": false,
+      "confirm": false,
+      "previewable": false,
+      "cancelable": true,
+      "timeout": 120,
+      "output": "json",
+      "result": {
+        "ok_path": "ok"
+      },
+      "params": [
+        {
+          "name": "id",
+          "label": "会话 ID",
+          "kind": "option",
+          "flag": "--id",
+          "type": "string"
+        },
+        {
+          "name": "ids",
+          "label": "批量会话 ID（逗号分隔）",
+          "kind": "option",
+          "flag": "--ids",
+          "type": "string"
+        },
+        {
+          "name": "rec",
+          "label": "归档全部推荐",
+          "kind": "flag",
+          "flag": "--rec",
+          "type": "bool"
+        },
+        {
+          "name": "current",
+          "label": "归档当前会话",
+          "kind": "flag",
+          "flag": "--current",
+          "type": "bool"
+        },
+        {
+          "name": "auto",
+          "label": "仅归档达标会话",
+          "kind": "flag",
+          "flag": "--auto",
+          "type": "bool"
+        },
+        {
+          "name": "title",
+          "label": "覆盖标题",
+          "kind": "option",
+          "flag": "--title",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "id": "archive-report",
+      "argv": [
+        "archive",
+        "report"
+      ],
+      "label": "刷新知识库周报存档",
+      "description": "聚合收件箱待整理数 / 本周捕获 / 最近归档清单与来源占比，写入 _ai/02-知识库/_周报/YYYY-WW.md",
+      "mode": "write",
+      "menu": false,
+      "confirm": false,
+      "previewable": false,
+      "cancelable": true,
+      "timeout": 120,
+      "output": "json",
+      "result": {
+        "ok_path": "ok"
+      },
+      "params": []
     },
     {
       "id": "creds-health-add",

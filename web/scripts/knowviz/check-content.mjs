@@ -16,7 +16,11 @@ const warnings = []
 const fail = (msg) => errors.push(msg)
 const warn = (msg) => warnings.push(msg)
 
-const ALLOWED_LICENSES = ['MIT', 'Apache-2.0', 'ISC', 'BSD-2-Clause', 'BSD-3-Clause', 'MPL-2.0', '0BSD', 'CC0-1.0']
+const ALLOWED_LICENSES = ['MIT', 'Apache-2.0', 'ISC', 'BSD-2-Clause', 'BSD-3-Clause', 'MPL-2.0', '0BSD', 'CC0-1.0',
+  // 已人工确认的宽松许可组合表达式（登记见 THIRD-PARTY-NOTICES.md）：
+  // - dompurify：MPL-2.0 OR Apache-2.0（双许可，任选其一）
+  // - opencc-js：MIT AND Apache-2.0（代码 MIT + 词典数据 Apache-2.0）
+  'MPL-2.0 OR Apache-2.0', '(MPL-2.0 OR Apache-2.0)', 'MIT AND Apache-2.0']
 
 function validateTopicShape(topic) {
   if (!SUBJECTS.includes(topic.subject)) fail(`${topic.id}：未知学科 ${topic.subject}`)

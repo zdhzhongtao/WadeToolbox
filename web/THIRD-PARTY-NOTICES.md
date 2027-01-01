@@ -48,3 +48,14 @@
 ## 教材与内容说明
 
 各知识点的原理讲解、小测、情境引入与模型均为 KnowViz 原创整理，并在页面底部「教材章节映射」中标注对应教材版本与章节位置，供对照学习；未复制任何教材原文或受版权保护的插图。
+
+## WadeToolbox Web 工作区共享依赖（`web/package.json` · toolbox / portal 使用）
+
+`check-content.mjs` 会校验整个工作区 `package.json` 的依赖许可。以下两个包的许可为宽松组合表达式（已人工确认可用，且已加入脚本许可白名单），特此登记：
+
+| 依赖 | 版本 | 许可 | 用途 |
+| --- | --- | --- | --- |
+| [dompurify](https://github.com/cure53/DOMPurify) | 3.5.2 | MPL-2.0 OR Apache-2.0（双许可，任选其一） | HTML 净化防 XSS（toolbox 工具输出渲染） |
+| [opencc-js](https://github.com/theowenyoung/opencc-js) | 1.4.2 | MIT AND Apache-2.0（代码 MIT + 词典数据 Apache-2.0） | 繁简中文转换 |
+
+> 其余工作区依赖均为 MIT / ISC / Apache-2.0 / BSD 等白名单许可，无需逐条登记。未引入任何 LGPL / GPL 依赖。

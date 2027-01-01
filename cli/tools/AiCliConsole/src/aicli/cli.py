@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import json
 import os
 import re
 import sys
@@ -89,6 +90,18 @@ from .memory import (
     search_memory,
     sync_memories,
     update_memory,
+)
+from .kb import (
+    KbError,
+    archive_list,
+    archive_scan,
+    archive_status,
+    build_archive_view,
+    build_report,
+    jot_note,
+    read_clipboard_text,
+    resolve_vault,
+    save_archive,
 )
 from .keys import (
     KeysError,
@@ -1885,6 +1898,199 @@ def _cmd_chat(args: argparse.Namespace) -> int:
     return 1
 
 
+def _read_hook_payload() -> dict | None:
+    """Read an optional JSON payload (e.g. Claude Code Stop hook) from non-tty stdin."""
+    try:
+        if sys.stdin is None or sys.stdin.isatty():
+            return None
+        raw = sys.stdin.read()
+    except Exception:
+        return None
+    text = (raw or "").strip()
+    if not text:
+        return None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _archive_state_badge(item: dict) -> str:
+    state = str(item.get("state") or "")
+    if state == "archived":
+        return "✓已存"
+    if state == "recommended":
+        return "★推荐"
+    return "已评估" if item.get("evaluated") else "未存"
+
+
+def _cmd_archive(args: argparse.Namespace) -> int:
+    paths = get_paths()
+    sub = args.archive_cmd
+    as_json = bool(getattr(args, "json", False))
+    vault = resolve_vault(paths)
+
+    if sub == "scan":
+        res = archive_scan(
+            paths,
+            vault=vault,
+            tool=args.tool,
+            limit=int(args.limit),
+            include_archived=bool(args.all),
+        )
+        if as_json:
+            _out(format_json(res))
+            return 0
+        _out(str(res.get("message") or ""))
+        _out(f"知识库: {res.get('vault')} | 台账: {res.get('ledger_path')}")
+        candidates = res.get("candidates") or []
+        if not candidates:
+            return 0
+        rows = [
+            [
+                str(c["index"]),
+                _archive_state_badge(c),
+                c["tool"],
+                c["project"],
+                str(c["turn_count"]),
+                c["updated_at"] or "-",
+                str(c["score"]),
+                c["title"],
+            ]
+            for c in candidates
+        ]
+        _out(render_table(["序号", "状态", "工具", "项目", "轮次", "更新时间", "分", "标题"], rows))
+        for c in candidates:
+            if c.get("state") == "recommended" and c.get("reasons"):
+                _out(f"  ★ [#{c['index']}] {c['title']} — {'；'.join(c['reasons'])}")
+        _out("\n提示：`aicli archive save <序号>` 单条归档，`aicli archive save --rec` 一键存全部推荐。")
+        return 0
+
+    if sub == "save":
+        payload = _read_hook_payload() if args.current else None
+        ids = [x.strip() for x in (args.ids or "").split(",") if x.strip()]
+        if args.session_id:
+            ids.insert(0, str(args.session_id).strip())
+        ids = ids or None
+        targets = [args.target] if args.target else None
+        res = save_archive(
+            paths,
+            vault=vault,
+            targets=targets,
+            ids=ids,
+            rec=bool(args.rec),
+            current=bool(args.current),
+            auto=bool(args.auto),
+            title=args.title,
+            tool=args.tool,
+            payload=payload,
+        )
+        if getattr(args, "quiet", False) and not as_json:
+            return 0 if res.get("ok") else 1
+        if as_json:
+            _out(format_json(res))
+            return 0 if res.get("ok") else 1
+        _out(str(res.get("message") or ""))
+        for item in res.get("saved") or []:
+            _out(f"  ✓ {item.get('title')} -> {item.get('note_path')}")
+        for item in res.get("skipped") or []:
+            label = item.get("title") or item.get("session_id") or item.get("target") or "-"
+            _out(f"  - {label}: {item.get('message') or item.get('reason')}")
+        if not res.get("ok") and res.get("error"):
+            _out(f"[错误] {res['error']}", err=True)
+        return 0 if res.get("ok") else 1
+
+    if sub == "list":
+        res = archive_list(vault, limit=int(args.limit))
+        if as_json:
+            _out(format_json(res))
+            return 0
+        entries = res.get("entries") or []
+        _out(str(res.get("message") or ""))
+        _out(f"台账: {res.get('ledger_path')}")
+        if entries:
+            rows = [
+                [e["archived_at"] or "-", e["source_label"], e["project"] or "-", e["title"], e["note_path"]]
+                for e in entries
+            ]
+            _out(render_table(["归档时间", "来源", "项目", "标题", "落盘文件"], rows))
+        return 0
+
+    if sub == "status":
+        res = archive_status(paths, vault=vault)
+        if as_json:
+            _out(format_json(res))
+            return 0
+        _out(str(res.get("message") or ""))
+        _out(f"知识库: {res.get('vault')}")
+        _out(f"台账: {res.get('ledger_path')}")
+        if not res.get("indexed"):
+            _out("提示：尚未建立会话索引，可执行 `aicli chat index` 后重新查看。")
+        return 0
+
+    if sub == "report":
+        res = build_report(paths, vault, write=True)
+        if as_json:
+            _out(format_json(res))
+            return 0
+        blocks = res.get("blocks") or {}
+        inbox = blocks.get("inbox") or {}
+        captures = blocks.get("captures") or {}
+        totals = res.get("totals") or {}
+        _out(f"知识库周报 {res.get('week')}（{res.get('week_start')} ~ {res.get('week_end')}）")
+        _out(f"收件箱：待整理 {inbox.get('untriaged', 0)} / 总计 {inbox.get('total', 0)} / 已打标 {inbox.get('tagged', 0)}")
+        _out(f"本周捕获：{captures.get('this_week', 0)}（收件箱本周新增 {captures.get('inbox_this_week', 0)}）")
+        by_source = totals.get("by_source") or []
+        if by_source:
+            _out("已存总量 " + str(totals.get("archived", 0)) + "：" + " | ".join(f"{s['label']} {s['count']}（{s['share']}%）" for s in by_source))
+        else:
+            _out("已存总量 0")
+        _out(f"周报已写入: {res.get('report_path')}")
+        return 0
+
+    if sub == "view":
+        res = build_archive_view(
+            paths,
+            vault=vault,
+            status=args.status,
+            limit=int(args.limit),
+            tab=getattr(args, "tab", "sessions") or "sessions",
+        )
+        _out(format_json(res))
+        return 0
+
+    return 1
+
+
+def _cmd_jot(args: argparse.Namespace) -> int:
+    paths = get_paths()
+    body = ""
+    if args.clip:
+        body = read_clipboard_text()
+    elif args.paste:
+        try:
+            body = sys.stdin.read() if sys.stdin is not None and not sys.stdin.isatty() else ""
+        except Exception:
+            body = ""
+    extra = " ".join(args.body or []).strip()
+    if extra:
+        body = f"{body.rstrip()}\n\n{extra}".strip() if body.strip() else extra
+    res = jot_note(
+        paths,
+        vault=resolve_vault(paths),
+        title=args.title or "",
+        body=body,
+        kind=args.kind,
+    )
+    if args.json:
+        _out(format_json(res))
+        return 0
+    _out(str(res.get("message") or ""))
+    _out(f"文件: {res.get('path')}")
+    return 0
+
+
 def _cmd_doctor(args: argparse.Namespace) -> int:
     paths = get_paths()
     report = run_doctor(paths)
@@ -2648,6 +2854,55 @@ def build_parser() -> argparse.ArgumentParser:
     p_pk_view.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
 
     p_pack.set_defaults(func=_cmd_pack)
+
+    p_archive = sub.add_parser("archive", help="AI 知识库归档：识别推荐会话、一键存入收件箱并台账去重")
+    p_archive.add_argument("--json", action="store_true")
+    archive_sub = p_archive.add_subparsers(dest="archive_cmd", required=True)
+
+    p_ar_scan = archive_sub.add_parser("scan", help="列出未归档候选会话与推荐标记（已存自动跳过）")
+    p_ar_scan.add_argument("--tool", choices=CHAT_TOOLS, help="仅查看指定工具会话")
+    p_ar_scan.add_argument("--limit", type=int, default=50)
+    p_ar_scan.add_argument("--all", action="store_true", help="同时包含已归档会话")
+    p_ar_scan.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_ar_save = archive_sub.add_parser("save", help="归档会话到收件箱：save <序号> / --id / --ids / --rec / --current")
+    p_ar_save.add_argument("target", nargs="?", default=None, help="scan 输出的候选序号（或 session-id）")
+    p_ar_save.add_argument("--id", dest="session_id", default=None, help="按 session-id 归档单条")
+    p_ar_save.add_argument("--ids", default=None, help="批量归档：逗号分隔的 session-id 列表")
+    p_ar_save.add_argument("--rec", action="store_true", help="一键归档全部推荐会话")
+    p_ar_save.add_argument("--current", action="store_true", help="归档当前会话（Stop hook stdin 或按 cwd 定位最新 jsonl）")
+    p_ar_save.add_argument("--auto", action="store_true", help="仅归档达到推荐阈值的会话；未达仅记台账已评估不落盘")
+    p_ar_save.add_argument("-t", "--title", default=None, help="覆盖归档标题（文件名与 frontmatter）")
+    p_ar_save.add_argument("--tool", choices=CHAT_TOOLS, default=None, help="--current 时指定工具（默认 claude）")
+    p_ar_save.add_argument("--quiet", action="store_true", help="静默模式（不输出任何内容，供 Stop hook 使用）")
+    p_ar_save.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_ar_list = archive_sub.add_parser("list", help="全量归档台账：存了哪些、何时、落盘在哪")
+    p_ar_list.add_argument("--limit", type=int, default=100)
+    p_ar_list.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_ar_status = archive_sub.add_parser("status", help="归档状态：已归档 n / 待评估 m / 收件箱未整理 k")
+    p_ar_status.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_ar_report = archive_sub.add_parser("report", help="生成/刷新知识库周报 md（落 _ai/02-知识库/_周报/YYYY-WW.md）")
+    p_ar_report.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_ar_view = archive_sub.add_parser("view", help="供 WadeCliHub「知识库」页面使用的只读聚合接口")
+    p_ar_view.add_argument("--status", choices=("all", "recommended", "unsaved", "archived", "saved"), default="all")
+    p_ar_view.add_argument("--limit", type=int, default=100)
+    p_ar_view.add_argument("--tab", choices=("sessions", "report"), default="sessions")
+    p_ar_view.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+    p_archive.set_defaults(func=_cmd_archive)
+
+    p_jot = sub.add_parser("jot", help="一键速记：标题 / 剪贴板 / 粘贴文本落成收件箱 md")
+    p_jot.add_argument("title", nargs="?", default="", help="速记标题")
+    p_jot.add_argument("body", nargs="*", help="可选正文片段（也可用 -c / -p）")
+    p_jot.add_argument("-c", "--clip", action="store_true", help="使用剪贴板内容作为正文")
+    p_jot.add_argument("-p", "--paste", action="store_true", help="从标准输入读取多行正文")
+    p_jot.add_argument("-k", "--kind", default="inbox", help="frontmatter kind（默认 inbox，如 fix）")
+    p_jot.add_argument("--json", action="store_true")
+    p_jot.set_defaults(func=_cmd_jot)
 
     return parser
 
@@ -3452,6 +3707,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             _out(f"[错误] {msg}", err=True)
         return 2
     except PackError as exc:
+        msg = str(exc)
+        if getattr(args, "json", False):
+            _out(format_json({"ok": False, "error": msg}))
+        else:
+            _out(f"[错误] {msg}", err=True)
+        return 2
+    except KbError as exc:
         msg = str(exc)
         if getattr(args, "json", False):
             _out(format_json({"ok": False, "error": msg}))

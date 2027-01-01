@@ -66,21 +66,15 @@
   </Folder>
   <Folder Name="/SolutionItems/Web/">
     <File Path="web/README.md" />
-    <File Path="web/toolbox/package.json" />
-    <File Path="web/toolbox/README.md" />
+    <File Path="web/package.json" />
+    <File Path="web/apps/toolbox/README.md" />
   </Folder>
   <Folder Name="/SolutionItems/Cli/">
     <File Path="cli/README.md" />
     <File Path="cli/tools/AiCliConsole/README.md" />
+    <File Path="cli/tools/DeskDrop/README.md" />
+    <File Path="cli/tools/DupScan/README.md" />
     <File Path="cli/tools/VaultJanitor/README.md" />
     <File Path="cli/tools/WorkIndex/README.md" />
-  </Folder>
-  <Folder Name="/SolutionItems/Workflows/">
-    <File Path=".github/workflows/ci-mdviewer.yml" />
-    <File Path=".github/workflows/ci-moneycalc.yml" />
-    <File Path=".github/workflows/ci-sheetsplitter.yml" />
-    <File Path=".github/workflows/ci-tablediff.yml" />
-    <File Path=".github/workflows/ci-workenc.yml" />
-    <File Path=".github/workflows/web-pages.yml" />
   </Folder>
 </Solution>
